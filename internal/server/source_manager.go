@@ -25,7 +25,7 @@ const (
 )
 
 type sourceManagerServerInterface interface {
-	runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, rep repo.Repository, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
+	runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, rep repo.Repository, willExhaustRetriesOnFailure bool, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
 	runQueuedVerifyOnce(ctx context.Context, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) error
 	refreshScheduler(reason string)
 	// lastVerificationTime returns when src was last verified in mode's bucket ("new" is its own bucket,
@@ -279,19 +279,30 @@ func (s *sourceManager) runLocal(ctx context.Context) {
 	}
 }
 
-// runAttempt is the one place a retry-tier cycle advances, for both Snapshot and Verify: run attempt(), then
-// update retry's cycle accordingly (see advanceRetryState), refresh this source's cached policy/snapshot
-// state, and nudge the scheduler so whatever the next due time now is takes effect immediately.
-func (s *sourceManager) runAttempt(ctx context.Context, kind string, scheduled bool, retry *retryState, periodEstimateReadLocked func(time.Time) (time.Duration, bool), attempt func(ctx context.Context) error) {
-	err := attempt(ctx)
+// runAttempt is the one place a retry-tier cycle advances, for both Snapshot and Verify: preview whether a
+// failure of the upcoming attempt would exhaust the retry-tier cycle (so attempt can tell a caller that
+// still has a retry queued apart from one that's genuinely out of automatic retries -- see
+// wouldExhaustOnFailure), run attempt(), then update retry's cycle for real (see advanceRetryState), refresh
+// this source's cached policy/snapshot state, and nudge the scheduler so whatever the next due time now is
+// takes effect immediately.
+func (s *sourceManager) runAttempt(ctx context.Context, kind string, scheduled bool, retry *retryState, periodEstimateReadLocked func(time.Time) (time.Duration, bool), attempt func(ctx context.Context, willExhaustRetriesOnFailure bool) error) {
+	periodEstimate := func() (time.Duration, bool) {
+		return periodEstimateReadLocked(clock.Now())
+	}
+
+	s.sourceMutex.RLock()
+	rs := *retry
+	s.sourceMutex.RUnlock()
+
+	willExhaust := wouldExhaustOnFailure(rs, s.server.retryTierSettings(), scheduled, periodEstimate)
+
+	err := attempt(ctx, willExhaust)
 	if err != nil {
 		userLog(ctx).Errorf("%s error: %v", kind, err)
 	}
 
 	s.sourceMutex.Lock()
-	*retry = advanceRetryState(*retry, s.server.retryTierSettings(), err != nil, scheduled, func() (time.Duration, bool) {
-		return periodEstimateReadLocked(clock.Now())
-	})
+	*retry = advanceRetryState(*retry, s.server.retryTierSettings(), err != nil, scheduled, periodEstimate)
 	s.sourceMutex.Unlock()
 
 	s.refreshStatus(ctx)
@@ -304,8 +315,8 @@ func (s *sourceManager) runAttempt(ctx context.Context, kind string, scheduled b
 func (s *sourceManager) runScheduledSnapshot(ctx context.Context, scheduled bool) {
 	defer s.setSnapshotInProgress(false)
 
-	s.runAttempt(ctx, "snapshot", scheduled, &s.snapshotRetry, s.snapshotPeriodEstimateReadLocked, func(ctx context.Context) error {
-		return s.server.runSnapshotTask(ctx, s.src, s.rep, s.snapshotInternal)
+	s.runAttempt(ctx, "snapshot", scheduled, &s.snapshotRetry, s.snapshotPeriodEstimateReadLocked, func(ctx context.Context, willExhaust bool) error {
+		return s.server.runSnapshotTask(ctx, s.src, s.rep, willExhaust, s.snapshotInternal)
 	})
 }
 
@@ -322,7 +333,7 @@ func (s *sourceManager) runScheduledVerify(ctx context.Context, scheduled bool) 
 		return
 	}
 
-	s.runAttempt(ctx, "verify", scheduled, &s.verifyRetry, s.verifyPeriodEstimateReadLocked, func(ctx context.Context) error {
+	s.runAttempt(ctx, "verify", scheduled, &s.verifyRetry, s.verifyPeriodEstimateReadLocked, func(ctx context.Context, _ bool) error {
 		s.markVerifyAttempted()
 		return s.server.runQueuedVerifyOnce(ctx, s.rep, m, mode, percent)
 	})

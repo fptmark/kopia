@@ -1170,7 +1170,7 @@ func savedWithoutID(r *notifydata.ManifestWithError) bool {
 	return r.Saved && r.Manifest.ID == ""
 }
 
-func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, rep repo.Repository, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error {
+func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, rep repo.Repository, willExhaustRetriesOnFailure bool, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error {
 	if !s.beginUpload(ctx, src) {
 		return nil
 	}
@@ -1198,6 +1198,9 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, r
 		}), "snapshot task")
 	if err != nil {
 		result.Error = err.Error()
+		// RetryInProgress suppresses this failure's contribution to notification severity while an
+		// automatic retry is already queued (docs/retry-tiers.md) -- see OverallStatusCode.
+		result.RetryInProgress = !willExhaustRetriesOnFailure
 	}
 
 	if savedWithoutID(&result) {

@@ -23,7 +23,7 @@ type stubSourceManagerServer struct {
 	rt           retryTierSettings // zero value: retryTierSettings() fills in the defaults
 }
 
-func (s *stubSourceManagerServer) runSnapshotTask(context.Context, snapshot.SourceInfo, repo.Repository, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
+func (s *stubSourceManagerServer) runSnapshotTask(context.Context, snapshot.SourceInfo, repo.Repository, bool, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
 	return nil
 }
 

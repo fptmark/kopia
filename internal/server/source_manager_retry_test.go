@@ -32,10 +32,16 @@ type retryTestSMServer struct {
 	calls     int
 	rt        retryTierSettings
 	sm        *sourceManager
+
+	// willExhaustCalls records the willExhaustRetriesOnFailure argument runSnapshotTask was given on each
+	// call, in order -- so a test can confirm it previews the retry-tier cycle correctly (false while a
+	// burst retry is still queued, true only on the attempt that would actually exhaust it).
+	willExhaustCalls []bool
 }
 
-func (s *retryTestSMServer) runSnapshotTask(context.Context, snapshot.SourceInfo, repo.Repository, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
+func (s *retryTestSMServer) runSnapshotTask(_ context.Context, _ snapshot.SourceInfo, _ repo.Repository, willExhaustRetriesOnFailure bool, _ func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
 	s.calls++
+	s.willExhaustCalls = append(s.willExhaustCalls, willExhaustRetriesOnFailure)
 
 	s.sm.sourceMutex.Lock()
 	s.sm.lastAttemptedSnapshotTime = fs.UTCTimestampFromTime(clock.Now())
@@ -122,6 +128,9 @@ func TestRunScheduledSnapshotOftenGivesUpAfterBurst(t *testing.T) {
 	next, ok = sm.getNextSnapshotTime()
 	require.True(t, ok)
 	require.True(t, next.After(clock.Now().Add(time.Minute)), "budget exhausted: natural (1h) schedule applies, not another 1-minute retry")
+
+	require.Equal(t, []bool{false, false, false, true}, srv.willExhaustCalls,
+		"a notification should stay suppressed for the first 3 (another retry is already queued), and fire only on the 4th, which genuinely exhausts the budget")
 }
 
 func TestRunScheduledSnapshotOccasionalEscalates(t *testing.T) {
@@ -150,6 +159,11 @@ func TestRunScheduledSnapshotOccasionalEscalates(t *testing.T) {
 	next, ok := sm.getNextSnapshotTime()
 	require.True(t, ok)
 	require.True(t, next.After(clock.Now().Add(5*time.Minute)), "budget exhausted: natural (4h, floored) schedule applies")
+
+	wantExhaustCalls := make([]bool, 9)
+	wantExhaustCalls[8] = true
+	require.Equal(t, wantExhaustCalls, srv.willExhaustCalls,
+		"suppressed for all 8 burst attempts (3 often + 5 occasional retries each already queued), fires only on the 9th")
 }
 
 func TestRunScheduledSnapshotSucceedsPartway(t *testing.T) {
@@ -174,6 +188,7 @@ func TestRunScheduledSnapshotManualTriggerNeverRetries(t *testing.T) {
 	sm.runScheduledSnapshot(ctx, false)
 
 	require.Equal(t, 1, srv.calls, "a manual trigger reports its own failure, no automatic retry")
+	require.Equal(t, []bool{true}, srv.willExhaustCalls, "a manual attempt never retries, so its failure is always final")
 
 	next, ok := sm.getNextSnapshotTime()
 	require.True(t, ok)

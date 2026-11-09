@@ -58,7 +58,7 @@ func TestScheduleIsAtomicAgainstARapidSecondCall(t *testing.T) {
 // verification history, so the verify schedule is just "not due" throughout.
 type noopSMServer struct{}
 
-func (noopSMServer) runSnapshotTask(context.Context, snapshot.SourceInfo, repo.Repository, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
+func (noopSMServer) runSnapshotTask(context.Context, snapshot.SourceInfo, repo.Repository, bool, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
 	return nil
 }
 

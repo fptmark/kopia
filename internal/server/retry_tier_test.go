@@ -150,6 +150,46 @@ func TestAdvanceRetryState(t *testing.T) {
 	})
 }
 
+func TestWouldExhaustOnFailure(t *testing.T) {
+	rt := retryTierSettingsFromPreferences(serverapi.UIPreferences{
+		OftenRetryCount: 3, OftenRetryIntervalMinutes: 1,
+		OccasionalRetryCount: 5, OccasionalRetryIntervalMinutes: 5,
+	})
+
+	oftenEstimate := func() (time.Duration, bool) { return 30 * time.Minute, true }
+	occasionalEstimate := func() (time.Duration, bool) { return 4 * time.Hour, true }
+
+	t.Run("manual is always final: no automatic retry to wait for", func(t *testing.T) {
+		require.True(t, wouldExhaustOnFailure(retryState{}, rt, false, oftenEstimate))
+		require.True(t, wouldExhaustOnFailure(retryState{often: true, attemptsUsed: 1}, rt, false, oftenEstimate))
+	})
+
+	t.Run("scheduled, fresh cycle, often: not exhausted until the often budget (3) is used up", func(t *testing.T) {
+		require.False(t, wouldExhaustOnFailure(retryState{}, rt, true, oftenEstimate))
+		require.False(t, wouldExhaustOnFailure(retryState{often: true, attemptsUsed: 1}, rt, true, oftenEstimate))
+		require.False(t, wouldExhaustOnFailure(retryState{often: true, attemptsUsed: 2}, rt, true, oftenEstimate))
+		require.True(t, wouldExhaustOnFailure(retryState{often: true, attemptsUsed: 3}, rt, true, oftenEstimate), "the 4th attempt would use up the 3-retry often budget")
+	})
+
+	t.Run("scheduled, fresh cycle, occasional: not exhausted until the combined budget (8) is used up", func(t *testing.T) {
+		require.False(t, wouldExhaustOnFailure(retryState{}, rt, true, occasionalEstimate))
+		require.False(t, wouldExhaustOnFailure(retryState{often: false, attemptsUsed: 7}, rt, true, occasionalEstimate))
+		require.True(t, wouldExhaustOnFailure(retryState{often: false, attemptsUsed: 8}, rt, true, occasionalEstimate))
+	})
+
+	t.Run("an active cycle keeps its own tier, not reclassified from the current estimate", func(t *testing.T) {
+		// occasionalEstimate would classify fresh as "often" if consulted -- it must not be, the cycle is
+		// already running as occasional.
+		require.False(t, wouldExhaustOnFailure(retryState{often: false, attemptsUsed: 6}, rt, true, oftenEstimate))
+	})
+
+	t.Run("doesn't mutate rs", func(t *testing.T) {
+		rs := retryState{often: true, attemptsUsed: 1}
+		_ = wouldExhaustOnFailure(rs, rt, true, oftenEstimate)
+		require.Equal(t, retryState{often: true, attemptsUsed: 1}, rs)
+	})
+}
+
 func TestRetryDueTime(t *testing.T) {
 	rt := retryTierSettingsFromPreferences(serverapi.UIPreferences{
 		OftenRetryCount: 3, OftenRetryIntervalMinutes: 1,

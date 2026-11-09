@@ -205,6 +205,25 @@ func advanceRetryState(rs retryState, rt retryTierSettings, failed, scheduled bo
 	return rs
 }
 
+// wouldExhaustOnFailure previews what advanceRetryState would decide if the upcoming attempt fails, without
+// mutating rs -- callers need this before the attempt's outcome is known, to decide whether a failure is
+// still mid-burst (another automatic retry already queued) or would be the final one (no more retries, so a
+// failure notification is actually warranted). A manual (non-scheduled) attempt always reports true: manual
+// attempts never retry (see advanceRetryState), so any manual failure is already final.
+func wouldExhaustOnFailure(rs retryState, rt retryTierSettings, scheduled bool, periodEstimate func() (time.Duration, bool)) bool {
+	if !scheduled {
+		return true
+	}
+
+	often := rs.often
+	if rs.attemptsUsed == 0 {
+		period, ok := periodEstimate()
+		often = !ok || rt.isOften(period)
+	}
+
+	return rs.attemptsUsed+1 > len(rt.retryDelays(often))
+}
+
 // retryDueTime reports the due time an active retry-tier cycle implies -- lastAttempted plus the tier's next
 // delay -- or ok=false when no cycle is active (or it's gone stale, e.g. the retry-tier preferences changed
 // mid-cycle and shortened the burst past attemptsUsed) and the natural schedule applies instead.

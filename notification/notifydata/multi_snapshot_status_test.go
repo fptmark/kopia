@@ -10,6 +10,7 @@ import (
 	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/snapshot"
+	"github.com/kopia/kopia/snapshot/upload"
 )
 
 func TestOverallStatus(t *testing.T) {
@@ -122,6 +123,14 @@ func TestOverallStatus(t *testing.T) {
 			expected:     "Successfully created 2 snapshots",
 			expectedCode: notifydata.StatusCodeSuccess,
 		},
+		{
+			name: "limit reached is a warning, not silent",
+			snapshots: []*notifydata.ManifestWithError{
+				{Manifest: snapshot.Manifest{IncompleteReason: "limit reached"}},
+			},
+			expected:     "Successfully created a snapshot of ",
+			expectedCode: notifydata.StatusCodeWarnings,
+		},
 	}
 
 	for _, tt := range tests {
@@ -130,6 +139,46 @@ func TestOverallStatus(t *testing.T) {
 			require.Equal(t, tt.expected, mss.OverallStatus())
 			require.Equal(t, tt.expectedCode, mss.OverallStatusCode())
 			testRoundTrip(t, &mss)
+		})
+	}
+}
+
+// TestOverallStatusWithRetryInProgress covers RetryInProgress's effect on severity and the human-readable
+// summary -- kept separate from TestOverallStatus because RetryInProgress is deliberately not serialized
+// (json:"-", this server's own in-flight bookkeeping, not part of the snapshot's record), so it can't go
+// through that table's testRoundTrip check.
+func TestOverallStatusWithRetryInProgress(t *testing.T) {
+	tests := []struct {
+		name         string
+		snapshots    []*notifydata.ManifestWithError
+		expected     string
+		expectedCode string
+	}{
+		{
+			name: "a fatal error still mid-retry-burst does not escalate the report",
+			snapshots: []*notifydata.ManifestWithError{
+				{Manifest: snapshot.Manifest{}, Error: "fatal error", RetryInProgress: true},
+				{Manifest: snapshot.Manifest{}},
+			},
+			expected:     "Successfully created 2 snapshots",
+			expectedCode: notifydata.StatusCodeSuccess,
+		},
+		{
+			name: "a fatal error whose retry budget is exhausted still escalates, even alongside a mid-burst one",
+			snapshots: []*notifydata.ManifestWithError{
+				{Manifest: snapshot.Manifest{}, Error: "fatal error", RetryInProgress: true},
+				{Manifest: snapshot.Manifest{}, Error: "fatal error", RetryInProgress: false},
+			},
+			expected:     "Failed to create 1 of 2 snapshots",
+			expectedCode: notifydata.StatusCodeFatal,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mss := notifydata.MultiSnapshotStatus{Snapshots: tt.snapshots}
+			require.Equal(t, tt.expected, mss.OverallStatus())
+			require.Equal(t, tt.expectedCode, mss.OverallStatusCode())
 		})
 	}
 }
@@ -155,6 +204,24 @@ func TestStatusCode(t *testing.T) {
 				},
 			},
 			expected: notifydata.StatusCodeIncomplete,
+		},
+		{
+			name: "canceled is quiet, like a plain success",
+			manifest: notifydata.ManifestWithError{
+				Manifest: snapshot.Manifest{
+					IncompleteReason: upload.IncompleteReasonCanceled,
+				},
+			},
+			expected: notifydata.StatusCodeIncomplete,
+		},
+		{
+			name: "limit reached is a warning, unlike a plain cancel",
+			manifest: notifydata.ManifestWithError{
+				Manifest: snapshot.Manifest{
+					IncompleteReason: upload.IncompleteReasonLimitReached,
+				},
+			},
+			expected: notifydata.StatusCodeWarnings,
 		},
 		{
 			name: "fatal error in dir summary",

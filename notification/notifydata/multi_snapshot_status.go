@@ -6,6 +6,7 @@ import (
 
 	"github.com/kopia/kopia/internal/grpcapi"
 	"github.com/kopia/kopia/snapshot"
+	"github.com/kopia/kopia/snapshot/upload"
 )
 
 const durationPrecision = 100 * time.Millisecond
@@ -18,6 +19,12 @@ type ManifestWithError struct {
 	Error string `json:"error"` // will be present if there was an error
 
 	Saved bool `json:"-"` // the snapshot manifest was written to the repository, so Manifest.ID must be set
+
+	// RetryInProgress is true when Error is set but the source's automatic retry-tier cycle (see
+	// docs/retry-tiers.md) has not yet been exhausted -- another attempt is already queued soon, so this
+	// failure alone should not escalate notification severity (see OverallStatusCode). Not serialized: it
+	// is this server's own in-flight retry bookkeeping, not part of the snapshot's record.
+	RetryInProgress bool `json:"-"`
 }
 
 // StartTimestamp returns the start time of the snapshot.
@@ -139,6 +146,13 @@ func (m *ManifestWithError) StatusCode() string {
 		return StatusCodeFatal
 	}
 
+	// "limit reached" means a configured policy limit cut the snapshot short -- worth a warning, unlike
+	// "canceled" (an intentional stop: pause, shutdown, or an explicit cancel request) or "checkpoint" (an
+	// intermediate save during a still-running upload), neither of which the user needs telling about.
+	if m.Manifest.IncompleteReason == upload.IncompleteReasonLimitReached {
+		return StatusCodeWarnings
+	}
+
 	if m.Manifest.IncompleteReason != "" {
 		return StatusCodeIncomplete
 	}
@@ -173,7 +187,12 @@ func (m MultiSnapshotStatus) OverallStatusCode() string {
 	for _, s := range m.Snapshots {
 		switch s.StatusCode() {
 		case StatusCodeFatal:
-			hasErrors = true
+			// A failure that's still mid-retry-burst doesn't, by itself, make this report worth sending --
+			// see RetryInProgress and docs/retry-tiers.md. It still shows up in the report's own data
+			// (Error stays set) if something else in the batch does escalate severity.
+			if !s.RetryInProgress {
+				hasErrors = true
+			}
 		case StatusCodeWarnings:
 			hasWarnings = true
 		}
@@ -200,7 +219,11 @@ func (m MultiSnapshotStatus) OverallStatus() string {
 	for _, s := range m.Snapshots {
 		switch s.StatusCode() {
 		case StatusCodeFatal:
-			numErrors++
+			// Mirrors OverallStatusCode: a failure still mid-retry-burst isn't a counted failure in the
+			// human-readable summary either -- it's not yet final.
+			if !s.RetryInProgress {
+				numErrors++
+			}
 		case StatusCodeSuccess:
 			numSuccess++
 		}
