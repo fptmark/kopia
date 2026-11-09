@@ -700,12 +700,6 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 	}
 
 	if s.rep != nil {
-		// stop previous scheduler asynchronously to avoid deadlock when
-		// scheduler is inside s.getSchedulerItems which needs a lock, which we're holding right now.
-		go s.sched.Stop()
-
-		s.sched = nil
-
 		s.unmountAllLocked(ctx)
 
 		// close previous source managers
@@ -766,11 +760,10 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 		s.verify.Store(startVerifier(ctx, s, s.rep))
 	}
 
-	s.sched = scheduler.Start(context.WithoutCancel(ctx), s.getSchedulerItems, scheduler.Options{
-		TimeNow:        clock.Now,
-		Debug:          s.options.DebugScheduler,
-		RefreshChannel: s.schedulerRefresh,
-	})
+	// the scheduler itself is started once in New() and stopped only in Close() -- it runs for the whole
+	// process lifetime now, not 1:1 with a single repo's connection. Nudge it to pick up this repo's items
+	// right away instead of waiting out whatever it's currently sleeping until.
+	s.refreshScheduler("repository connected")
 
 	return nil
 }
@@ -1496,5 +1489,26 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 		go s.maintainTaskHistory(ctx)
 	}
 
+	// The scheduler runs for the whole process lifetime (stopped only by Close), not 1:1 with a single
+	// repo's connection -- multiple repos share it, and it must already be running before the first
+	// ConnectRepo/SetRepository call so getSchedulerItems picks up that repo's items without a restart.
+	// Safe to start with zero repos connected: getSchedulerItems degrades to just the "refresh" item
+	// (refreshLocked no-ops with s.rep == nil), and the scheduler sleeps until the next refreshScheduler
+	// call or its 8h idle ceiling, whichever comes first.
+	s.sched = scheduler.Start(context.WithoutCancel(ctx), s.getSchedulerItems, scheduler.Options{
+		TimeNow:        clock.Now,
+		Debug:          options.DebugScheduler,
+		RefreshChannel: s.schedulerRefresh,
+	})
+
 	return s, nil
+}
+
+// Close stops the scheduler and releases process-lifetime resources. Unlike SetRepository/DisconnectRepo,
+// which tear down one repo's connection, Close shuts the Server down entirely and must only be called once,
+// after every repo has been disconnected.
+func (s *Server) Close(ctx context.Context) error {
+	s.sched.Stop()
+
+	return nil
 }
