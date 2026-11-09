@@ -556,7 +556,9 @@ func (r *grpcRepositoryClient) NewWriter(ctx context.Context, opt WriteSessionOp
 		return nil, nil, err
 	}
 
-	w.addRef()
+	if err := w.addRef(); err != nil {
+		return nil, nil, errors.Wrap(err, "unable to open writer")
+	}
 
 	return ctx, w, nil
 }

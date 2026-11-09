@@ -318,7 +318,9 @@ func (r *directRepository) NewDirectWriter(ctx context.Context, opt WriteSession
 		sm:                                  r.sm,
 	}
 
-	w.addRef()
+	if err := w.addRef(); err != nil {
+		return nil, nil, errors.Wrap(err, "unable to open writer")
+	}
 
 	return ctx, w, nil
 }
