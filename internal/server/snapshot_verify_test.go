@@ -288,22 +288,22 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenTheSettingIsOn(t *testing.T
 
 	// off: nothing happens, whatever the outcome of the snapshot
 	writePrefs(t, s, `{"verifyNewData":false}`)
-	s.verifyNewData(ctx, m, nil)
+	s.verifyNewData(ctx, s.rep, m, nil)
 	idle()
 	require.Empty(t, recorded())
 
 	// on, but the snapshot failed or was not saved: nothing to read back
 	writePrefs(t, s, `{"verifyNewData":true}`)
-	s.verifyNewData(ctx, m, errTest)
+	s.verifyNewData(ctx, s.rep, m, errTest)
 
 	unsaved := *m
 	unsaved.ID = ""
-	s.verifyNewData(ctx, &unsaved, nil)
+	s.verifyNewData(ctx, s.rep, &unsaved, nil)
 	idle()
 	require.Empty(t, recorded())
 
 	// on: the data the snapshot added is read back and the result kept
-	s.verifyNewData(ctx, m, nil)
+	s.verifyNewData(ctx, s.rep, m, nil)
 	idle()
 
 	got := recorded()
@@ -314,7 +314,7 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenTheSettingIsOn(t *testing.T
 
 	// on, in sample mode: the share the setting names is read back instead
 	writePrefs(t, s, `{"verifyNewData":true,"verifyEachMode":"sample","verifyEachPercent":50}`)
-	s.verifyNewData(ctx, m, nil)
+	s.verifyNewData(ctx, s.rep, m, nil)
 	idle()
 
 	got = recorded() // the added-data result stays beside the sample one

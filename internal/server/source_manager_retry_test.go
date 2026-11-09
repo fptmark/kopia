@@ -34,7 +34,7 @@ type retryTestSMServer struct {
 	sm        *sourceManager
 }
 
-func (s *retryTestSMServer) runSnapshotTask(context.Context, snapshot.SourceInfo, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
+func (s *retryTestSMServer) runSnapshotTask(context.Context, snapshot.SourceInfo, repo.Repository, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
 	s.calls++
 
 	s.sm.sourceMutex.Lock()

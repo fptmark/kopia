@@ -25,7 +25,7 @@ const (
 )
 
 type sourceManagerServerInterface interface {
-	runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
+	runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, rep repo.Repository, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
 	runQueuedVerifyOnce(ctx context.Context, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) error
 	refreshScheduler(reason string)
 	// lastVerificationTime returns when src was last verified in mode's bucket ("new" is its own bucket,
@@ -305,7 +305,7 @@ func (s *sourceManager) runScheduledSnapshot(ctx context.Context, scheduled bool
 	defer s.setSnapshotInProgress(false)
 
 	s.runAttempt(ctx, "snapshot", scheduled, &s.snapshotRetry, s.snapshotPeriodEstimateReadLocked, func(ctx context.Context) error {
-		return s.server.runSnapshotTask(ctx, s.src, s.snapshotInternal)
+		return s.server.runSnapshotTask(ctx, s.src, s.rep, s.snapshotInternal)
 	})
 }
 

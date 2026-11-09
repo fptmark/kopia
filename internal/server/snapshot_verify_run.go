@@ -306,7 +306,7 @@ func (s *Server) runSnapshotVerify(ctx context.Context, ctrl uitask.Controller, 
 }
 
 // verifyNewData verifies a snapshot just saved, in the mode the setting names, when the setting asks for it and the snapshot was saved.
-func (s *Server) verifyNewData(ctx context.Context, m *snapshot.Manifest, snapshotErr error) {
+func (s *Server) verifyNewData(ctx context.Context, rep repo.Repository, m *snapshot.Manifest, snapshotErr error) {
 	if snapshotErr != nil || m.ID == "" || m.IncompleteReason != "" || m.RootEntry == nil {
 		return
 	}
@@ -315,10 +315,6 @@ func (s *Server) verifyNewData(ctx context.Context, m *snapshot.Manifest, snapsh
 	if err != nil || !prefs.VerifyNewData {
 		return
 	}
-
-	s.serverMutex.RLock()
-	rep := s.rep
-	s.serverMutex.RUnlock()
 
 	if rep == nil {
 		return

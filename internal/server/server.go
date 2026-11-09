@@ -1090,7 +1090,7 @@ func savedWithoutID(r *notifydata.ManifestWithError) bool {
 	return r.Saved && r.Manifest.ID == ""
 }
 
-func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error {
+func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, rep repo.Repository, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error {
 	if !s.beginUpload(ctx, src) {
 		return nil
 	}
@@ -1125,7 +1125,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, i
 	}
 
 	s.recordSnapshotResult(ctx, taskID, src, &result.Manifest)
-	s.verifyNewData(ctx, &result.Manifest, err)
+	s.verifyNewData(ctx, rep, &result.Manifest, err)
 
 	var failedCount, totalFiles int64
 

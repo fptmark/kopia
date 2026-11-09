@@ -64,7 +64,7 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenTheSettingIsOn(t *testing.T
 
 	// setting off: the snapshot is saved, nothing is verified
 	writePrefs(t, s, `{"verifyNewData":false}`)
-	require.NoError(t, s.runSnapshotTask(ctx, src, sm.snapshotInternal))
+	require.NoError(t, s.runSnapshotTask(ctx, src, s.rep, sm.snapshotInternal))
 	idle()
 
 	first := snapshotIDs()
@@ -77,7 +77,7 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenTheSettingIsOn(t *testing.T
 	// setting on: the next snapshot is verified, under its own ID
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "d.txt"), []byte("a new file"), 0o600))
 	writePrefs(t, s, `{"verifyNewData":true}`)
-	require.NoError(t, s.runSnapshotTask(ctx, src, sm.snapshotInternal))
+	require.NoError(t, s.runSnapshotTask(ctx, src, s.rep, sm.snapshotInternal))
 
 	require.Eventually(t, func() bool { return len(s.snapVerifs.list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 
@@ -100,7 +100,7 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenTheSettingIsOn(t *testing.T
 	// sample mode: the setting's share is read back instead
 	writePrefs(t, s, `{"verifyNewData":true,"verifyEachMode":"sample","verifyEachPercent":50}`)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "e.txt"), []byte("another"), 0o600))
-	require.NoError(t, s.runSnapshotTask(ctx, src, sm.snapshotInternal))
+	require.NoError(t, s.runSnapshotTask(ctx, src, s.rep, sm.snapshotInternal))
 	idle()
 
 	var third string
