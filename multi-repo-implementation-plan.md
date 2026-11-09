@@ -1,0 +1,246 @@
+# Multi-repo support, Stage 1: `Server` holds N connected repos internally
+
+**Status: not started — under review. This is a staged plan; Stage 1 is the only
+part designed in detail below. Later stages are listed for context only.**
+
+## Context
+
+The backup server currently targets exactly one source-of-everything repository.
+We're building toward a repository-management feature (add/edit/delete several
+named repos, each source eventually 1:1 targeted to one — already mocked up in
+the GUI) backed by a single server process holding several connected
+repositories at once, rather than one process per repository (decided: keeps
+one deploy/one admin UI; the isolation cost is accepted deliberately).
+
+This is a large change (confirmed via codebase investigation: `Server.rep` and
+its co-located singular state are read at 118+ call sites across 22 files,
+with the HTTP routing layer alone accounting for 95 of them). It is being
+staged rather than done in one pass. **This plan is Stage 1 only**: make
+`Server` able to correctly hold, schedule, and execute tasks for several
+connected repositories in memory, with collision-safe keys — pure internal
+plumbing, fully unit-testable, with **no user-facing change yet**. The
+existing single-repo REST API, CLI, and GUI keep working exactly as today,
+now routed internally through one well-known repo ID. Later stages (HTTP
+routing/repo-ID-in-request-path, REST API reshape to `/api/v1/repos/{id}/*`,
+persisted repo registry + per-repo config files, CLI startup loop, GUI
+rewiring, a known storage-usage caching bug at `api_repo.go:416-421`,
+TaskHistory/notification/exclusions repo-tagging, and source↔repo 1:1
+assignment) are explicitly out of scope here and not designed in this plan.
+
+Grounded in three rounds of codebase investigation plus a Plan-agent
+validation pass against the actual files — not assumption.
+
+## Full staged roadmap (context only — only Stage 1 is designed here)
+
+1. **Stage 1 (this plan)** — `Server` holds N repos internally, collision-safe
+   keys, one shared scheduler. No user-facing change.
+2. **Stage 2** — HTTP routing: thread a repo ID through requests
+   (`requestContext`, mux/route changes), reshape REST API to
+   `/api/v1/repos/{id}/*`.
+3. **Stage 3** — Fix collision-prone shared state once it's actually
+   reachable from more than one repo: the `api_repo.go:416-421` package-level
+   storage-usage globals, `TaskHistory`/notification/exclusions repo-tagging.
+4. **Stage 4** — Persisted repo registry (JSON, next to the existing
+   `task-history.db` — same "local, server-side, non-repo-resident" pattern
+   already used there) + per-repo `repository.config` file paths + CLI
+   startup loop connecting each registered repo independently (using the
+   already-existing `RetryInitRepository` helper for partial-failure
+   tolerance — no new retry mechanism needed).
+5. **Stage 5** — GUI: wire the already-built repository-management mockup to
+   real endpoints; generalize `NextApp.jsx`'s single `{connected, description}`
+   state to a list.
+6. **Stage 6 (separate, later topic)** — source↔repo 1:1 assignment UI/backend.
+
+## Stage 1 approach
+
+### New types (`server.go`)
+
+```go
+type connectedRepo struct {
+    id         string
+    rep        repo.Repository
+    maint      *srvMaintenance
+    verify     atomic.Pointer[verifier]   // stays atomic — load-bearing lock-free read, see server.go:104-107
+    snapVerifs snapVerifyRegistry
+    configFile string
+
+    sourceManagers map[snapshot.SourceInfo]*sourceManager   // scoped to THIS repo — no composite key needed
+    mounts         map[object.ID]mount.Controller            // scoped to THIS repo — same reasoning
+}
+```
+
+Nesting `sourceManagers`/`mounts` *inside* `connectedRepo` (rather than a
+server-wide map keyed by a new composite `{repo, SourceInfo}`/`{repo, object.ID}`
+type) is simpler, avoids inventing a new key type, and makes per-repo teardown
+trivial (drop the whole bucket). This is what fixes the real collision risk
+found during investigation: today `Server.sourceManagers map[SourceInfo]...`
+and `Server.mounts map[object.ID]...` have no repo discriminator at all, so
+two different repos producing the same `SourceInfo` or `object.ID` would
+silently conflate state.
+
+`connectErr`/an in-flight-connect task ID are deliberately **not** added to
+`connectedRepo` in Stage 1 — `initRepositoryTaskID` stays exactly as it is
+today (a single `Server`-level field). Per-repo async-connect tracking is a
+later-stage concern once something actually drives concurrent connects; adding
+it now would be speculative design with no caller to exercise it.
+
+`Server.repos map[string]*connectedRepo` replaces the `rep`/`maint`/`verify`/
+`snapVerifs`/`sourceManagers`/`mounts` fields. Guarded by the existing
+`serverMutex` — adequate for Stage 1 (nothing here adds concurrent cross-repo
+HTTP traffic yet; per-repo locking is premature until the HTTP layer actually
+threads repo IDs through requests in Stage 2).
+
+Add `const legacyRepoID = "default"` and a `s.legacyRepo() *connectedRepo`
+helper. Every call site that is **not** being touched in Stage 1 (the entire
+HTTP/gRPC routing layer, `isLocal`) resolves through this one well-known ID
+internally — this is what lets the existing single-repo API/CLI/GUI keep
+working unchanged while the internals become multi-repo-capable. This is a
+documented, deliberate invariant for Stage 1 (at most one repo is ever
+actually connected through the legacy path), not a permanent design — a
+`// TODO(stage-2)` comment should mark it for removal once the HTTP layer
+gains real repo routing.
+
+### Scheduler lifecycle moves to `Server`, not per-repo
+
+Today the scheduler is created/destroyed *inside* `SetRepository`
+(`server.go:672-674` stop, `717-721` start), 1:1 with the one repo's
+lifetime — including an async `go s.sched.Stop()` specifically to dodge a
+self-deadlock (`getSchedulerItems` needs the same lock `SetRepository` holds).
+Since multiple repos must share **one** scheduler (no new timers — already
+decided elsewhere in this project), the scheduler now starts once in `New()`
+and stops only on process shutdown via a new `Server.Close(ctx)` — never on
+a single repo's disconnect. This also deletes the async-stop deadlock-dodge
+entirely, since the scheduler no longer stops/restarts on every connect.
+
+`getSchedulerItems` (`server.go:1328-1371`) is restructured to loop over
+`s.repos`, flattening every connected repo's maintenance item plus every
+connected repo's sources' items into one combined list for the one
+`scheduler.Scheduler`. `scheduler.Item{Description, NextTime, Trigger}` has
+no repo concept and needs no changes — confirmed via direct read of
+`scheduler/scheduler.go`.
+
+### Replace `SetRepository` with `ConnectRepo`/`DisconnectRepo`
+
+```go
+func (s *Server) ConnectRepo(ctx context.Context, id string, rep repo.Repository) error
+func (s *Server) DisconnectRepo(ctx context.Context, id string) error
+func (s *Server) Close(ctx context.Context) error   // new: stops the scheduler, tears down every repos entry
+```
+
+Each operates on exactly `s.repos[id]`, tearing down only that entry's prior
+state on replace — not a global swap. No backward-compat shim is kept for
+`SetRepository`; its small number of real callers are updated directly:
+
+- `api_repo.go` — `handleRepoCreate` (line 131) and `disconnect()` (line 380)
+  call `ConnectRepo(ctx, legacyRepoID, ...)` / `DisconnectRepo(ctx, legacyRepoID)`.
+- `cli/command_server_start.go:262` — `defer srv.SetRepository(ctx, nil)`
+  becomes `defer srv.DisconnectRepo(ctx, legacyRepoID)` **plus** a new
+  `defer srv.Close(ctx)` for scheduler shutdown (previously an implicit side
+  effect of the old teardown branch — now has to be explicit since
+  `DisconnectRepo` deliberately does not stop the shared scheduler).
+- `internal/servertesting/servertesting.go:61,64` — the single choke point
+  used by nearly every external `server_test`-package test; same rename, plus
+  `t.Cleanup` must also call `Close`.
+
+### Fix a real bug while in here, not after
+
+`Server.runSnapshotTask` (`server.go:1093-1139`, called from `sourceManager`
+as `s.server.runSnapshotTask(ctx, s.src, s.snapshotInternal)`) takes **no
+`rep` parameter**, even though `sourceManager` already holds its own correct
+`rep` field. It calls `verifyNewData` (`snapshot_verify_run.go:309-343`),
+which independently re-reads `s.rep` under `serverMutex.RLock()` instead of
+using the source manager's own repo. Harmless today (only one repo exists);
+once `Server.rep` is gone, this has nothing correct to fall back to. Fix:
+thread `rep` explicitly through `sourceManagerServerInterface.runSnapshotTask`
+→ `Server.runSnapshotTask` → `verifyNewData`, mirroring how
+`runQueuedVerifyOnce` already does it correctly.
+
+### Restructure the per-repo procedures (the actual bulk of this diff)
+
+`refreshLocked` (502-537), `syncSourcesLocked` (740-807),
+`stopAllSourceManagersLocked` (726-737), and `isLocal` (1286-1288) are
+currently written as single-repo, top-to-bottom procedures against
+`s.rep`/`s.sourceManagers`. These become per-`connectedRepo` operations,
+called from an outer loop over `s.repos` that lives in `Refresh()`/
+`refreshLocked` and in `ConnectRepo`. This is the real bulk of the Stage 1
+change — bigger than the struct/field renames themselves.
+
+`grpc_session.go:88`'s direct `s.rep.(repo.DirectRepository)` read becomes
+`s.legacyRepo().rep.(repo.DirectRepository)`.
+
+`serverInterface` method signatures used by HTTP handlers
+(`getOrCreateSourceManager`, `deleteSourceManager`, `snapshotAllSourceManagers`,
+`getMountController`, `listMounts`, `deleteMount` — `request_context.go:19-40`,
+called from ~15 sites across `api_sources.go`/`api_snapshots.go`/
+`api_tasks_upcoming.go`/`api_mount.go`) **do not change** — they resolve
+`legacyRepoID` internally. This is what keeps the entire existing HTTP API
+compiling and working unchanged in Stage 1.
+
+### `maxParallelSnapshots` — keep deriving from the (single, legacy) repo's policy for now
+
+Already decided elsewhere: stays one global value, not per-repo. It's
+currently set in `syncSourcesLocked` from the connected repo's own policy
+(`userhostPol.UploadPolicy.MaxParallelSnapshots`). Since Stage 1 only ever
+has one repo live through the API anyway, deriving it from `legacyRepoID`'s
+policy (today's exact behavior, just scoped to one bucket) costs nothing now
+and avoids inventing a new server-config knob for a value nobody can
+correctly set per-N-repos yet. Leave a `// TODO(stage-2)`: once the admin UI
+can connect a real second repo, this needs a real decision (explicit
+server-level config vs. min/max across repos) — don't decide it here.
+
+## Critical files
+
+- `server/internal/server/server.go` — `connectedRepo`, `Server.repos`,
+  `legacyRepoID`/`legacyRepo()`, `ConnectRepo`/`DisconnectRepo`/`Close`,
+  restructured `refreshLocked`/`syncSourcesLocked`/`stopAllSourceManagersLocked`/
+  `isLocal`/`getSchedulerItems`/`getOrCreateSourceManager`/`deleteSourceManager`/
+  `snapshotAllSourceManagers`. Scheduler start moves into `New()`.
+- `server/internal/server/snapshot_verify_run.go` — `verifyNewData` takes
+  `rep` as a parameter instead of reading `s.rep`.
+- `server/internal/server/source_manager.go` — pass the source manager's own
+  `rep` through `runSnapshotTask`.
+- `server/internal/server/request_context.go` — no signature changes;
+  `captureRequestContext` resolves `legacyRepoID` internally.
+- `server/internal/server/grpc_session.go` — `s.rep` → `s.legacyRepo().rep`.
+- `server/internal/server/api_repo.go` — update the 2 `SetRepository`/
+  `disconnect` call sites.
+- `server/cli/command_server_start.go` — rename + add `Close`.
+- `server/internal/servertesting/servertesting.go` — rename + `Close` in
+  `t.Cleanup`.
+- Tests touching fields directly, to fix: `snapshot_pipeline_test.go:36,123`
+  (`s.rep = env.Repository`), `snapshot_verify_test.go:223,257-259,261,276,279`
+  (`s.snapVerifs.*`, `s.rep = env.Repository`) — these need to install a
+  `connectedRepo{rep: env.Repository}` into `s.repos[legacyRepoID]` instead.
+  `task_history_test.go:33` is unaffected (never touches `rep`).
+
+## Verification
+
+1. `go build ./...` (or at least `./server/...`) compiles clean.
+2. `go test ./server/internal/server/...` — the full existing package test
+   suite must keep passing after the field/test updates above.
+3. `go test ./server/internal/servertesting/...` if it has its own tests.
+4. **New test**: connect two repos under two different IDs via `ConnectRepo`
+   with deliberately colliding `snapshot.SourceInfo` values (and separately,
+   colliding `object.ID` mount requests) across them; assert no
+   cross-contamination between the two repos' `sourceManagers`/`mounts`
+   buckets. This is the actual point of Stage 1 and isn't exercised by any
+   existing test today.
+5. Manual smoke check: `kopia server start` against a real single repo
+   (today's exact workflow) still connects, lists sources, and runs a
+   snapshot/verify/maintenance cycle identically — since Stage 1 adds no new
+   user-facing surface, this is a regression check, not new functionality to
+   demo.
+6. Grep `server/internal/server/*_test.go` for any other direct `.rep =`/
+   `.sourceManagers`/`.mounts`/`.maint`/`.verify`/`.snapVerifs` field pokes
+   beyond the two files already identified, in case something was missed.
+
+## Scope summary (why this is a staged plan, not a quick feature)
+
+Even Stage 1 alone touches 8+ files and is, by a fair margin, the biggest
+single-file diff (`server.go`) of anything done in this project so far — and
+it deliberately defers the two largest remaining pieces (HTTP routing/API
+reshape, and a persisted repo registry + CLI startup loop) to later stages
+specifically to keep this slice reviewable. The full roadmap above is six
+stages; Stage 1 is scoped to be safely abandonable or paused after landing,
+since it changes no user-facing behavior and is fully covered by the existing
++ one new test.
