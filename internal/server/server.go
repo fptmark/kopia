@@ -136,7 +136,40 @@ type Server struct {
 	// +checklocks:nextRefreshTimeLock
 	nextRefreshTime time.Time
 
+	// repos holds every connected repository, keyed by repo ID. Stage 1 of multi-repo support: populated
+	// alongside (not yet instead of) the singular rep/maint/verify/snapVerifs/sourceManagers/mounts fields
+	// above -- see connectedRepo and legacyRepo() below. See multi-repo-implementation-plan.md.
+	// +checklocks:serverMutex
+	repos map[string]*connectedRepo
+
 	grpcServerState
+}
+
+// connectedRepo holds everything specific to one connected repository. sourceManagers and mounts are
+// nested here (rather than keyed server-wide by a new composite {repo, SourceInfo}/{repo, object.ID} type)
+// so that two different repos producing the same SourceInfo or object.ID can never collide, and so a
+// per-repo teardown is just dropping the whole struct.
+type connectedRepo struct {
+	id         string
+	rep        repo.Repository
+	maint      *srvMaintenance
+	verify     atomic.Pointer[verifier] // stays atomic -- see the comment on Server.verify above
+	snapVerifs snapVerifyRegistry
+
+	sourceManagers map[snapshot.SourceInfo]*sourceManager
+	mounts         map[object.ID]mount.Controller
+}
+
+// legacyRepoID is the fixed ID every repo connects under today, since nothing yet lets more than one repo
+// be connected at once (the entire HTTP/gRPC routing layer, and anything else not yet threaded through
+// connectedRepo, resolves through this one well-known ID). Stops being needed once Stage 2 threads a real
+// repo ID through HTTP requests. // TODO(stage-2): remove once request routing carries its own repo ID.
+const legacyRepoID = "default"
+
+// legacyRepo returns the one repo connected under legacyRepoID, or nil if none is connected.
+// +checklocksread:s.serverMutex
+func (s *Server) legacyRepo() *connectedRepo {
+	return s.repos[legacyRepoID]
 }
 
 // SetupHTMLUIAPIHandlers registers API requests required by the HTMLUI.
@@ -694,6 +727,10 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 			v.stop()
 			s.verify.Store(nil)
 		}
+
+		// dual-write: whatever was connected under legacyRepoID is now fully torn down above. See
+		// connectedRepo's doc comment -- not yet read by anything except legacyRepo() -> isLocal.
+		delete(s.repos, legacyRepoID)
 	}
 
 	s.rep = rep
@@ -701,14 +738,29 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 		return nil
 	}
 
+	// dual-write, early: legacyRepo() must already resolve s.rep before syncSourcesLocked runs, since it
+	// calls isLocal (the one real reader so far) partway through. verify/snapVerifs are deliberately left
+	// as their zero value -- both embed atomic/mutex types that must never be value-copied out of
+	// s.verify/s.snapVerifs, and nothing reads connectedRepo.verify/.snapVerifs yet. sourceManagers/mounts
+	// share the same long-lived map s.rep's other readers already use, so both stay in sync automatically.
+	// maint is filled in below once maybeStartMaintenanceManager actually runs.
+	s.repos[legacyRepoID] = &connectedRepo{
+		id:             legacyRepoID,
+		rep:            s.rep,
+		sourceManagers: s.sourceManagers,
+		mounts:         s.mounts,
+	}
+
 	if err := s.syncSourcesLocked(ctx); err != nil {
 		s.stopAllSourceManagersLocked(ctx)
 		s.rep = nil
+		delete(s.repos, legacyRepoID)
 
 		return err
 	}
 
 	s.maint = maybeStartMaintenanceManager(ctx, s.rep, s, s.options.MinMaintenanceInterval)
+	s.repos[legacyRepoID].maint = s.maint
 
 	if s.options.EnableVerifier {
 		s.verify.Store(startVerifier(ctx, s, s.rep))
@@ -1284,7 +1336,9 @@ func humanizeMaintenanceFieldName(s string) string {
 
 // +checklocksread:s.serverMutex
 func (s *Server) isLocal(src snapshot.SourceInfo) bool {
-	return s.rep.ClientOptions().Hostname == src.Host && !s.rep.ClientOptions().ReadOnly
+	rep := s.legacyRepo().rep
+
+	return rep.ClientOptions().Hostname == src.Host && !rep.ClientOptions().ReadOnly
 }
 
 func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.SourceInfo) *sourceManager {
@@ -1410,6 +1464,7 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 		rootctx:              ctx,
 		options:              *options,
 		sourceManagers:       map[snapshot.SourceInfo]*sourceManager{},
+		repos:                map[string]*connectedRepo{},
 		maxParallelSnapshots: 1,
 		grpcServerState:      makeGRPCServerState(options.MaxConcurrency),
 		authenticator:        options.Authenticator,
