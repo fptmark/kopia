@@ -96,20 +96,23 @@ type Server struct {
 	// +checklocks:parallelSnapshotsMutex
 	pendingMultiSnapshotStatus notifydata.MultiSnapshotStatus
 
-	// +checklocks:serverMutex
-	maint *srvMaintenance
-
 	// verify is read lock-free (currentVerifier is called from deep inside code that already holds
 	// serverMutex as a writer, e.g. syncSourcesLocked via sourceManager scheduling) -- an RLock there
 	// would deadlock against serverMutex's own non-reentrant Lock. Writes still happen only inside
 	// setRepositoryLocked, which already serializes them under the write lock. Deliberately NOT moved into
 	// connectedRepo/s.repos: that's a plain map, so reading it lock-free (as currentVerifier's callers
-	// require) would race against ConnectRepo/DisconnectRepo's writes. Stays Server-scoped, single-repo,
-	// until a later stage actually needs a second repo's verifier and solves that properly.
+	// require) would race against ConnectRepo/DisconnectRepo's writes. Stays Server-scoped, single-repo --
+	// unlike maint, this is a real known limitation, not just unexercised: connecting a second id while
+	// EnableVerifier is on and a first id is already connected would leak the first repo's verifier and
+	// misattribute its stop to whichever id disconnects next. Safe today only because nothing real ever
+	// connects a second id (Stage 1's documented invariant); a later stage must solve this properly before
+	// that invariant can be relaxed.
 	verify atomic.Pointer[verifier]
 
 	// snapVerifs tracks the read-back verifications of single snapshots that are queued or running. Stays
-	// Server-scoped for the same reason verify does -- see its comment above.
+	// Server-scoped: unlike maint/verify it has no connect/disconnect lifecycle of its own (nothing ever
+	// reassigns it), so it isn't corrupted by multiple connects the way verify is -- just not yet scoped
+	// per-repo the way the "one at a time, same storage" reasoning behind it eventually calls for.
 	snapVerifs snapVerifyRegistry
 
 	// notifier receives events for the notification destinations; notifyHub is the real one (nil in tests).
@@ -144,14 +147,16 @@ type Server struct {
 	grpcServerState
 }
 
-// connectedRepo holds the state specific to one connected repository that genuinely needs per-repo
-// isolation: sourceManagers and mounts are nested here (rather than keyed server-wide by a new composite
-// {repo, SourceInfo}/{repo, object.ID} type) so that two different repos producing the same SourceInfo or
-// object.ID can never collide, and so a per-repo teardown is just dropping the whole struct. maint, verify
-// and snapVerifs deliberately do NOT live here -- see the doc comments on Server.verify/Server.snapVerifs.
+// connectedRepo holds the state specific to one connected repository. sourceManagers and mounts are
+// nested here (rather than keyed server-wide by a new composite {repo, SourceInfo}/{repo, object.ID} type)
+// so that two different repos producing the same SourceInfo or object.ID can never collide, and so a
+// per-repo teardown is just dropping the whole struct. maint lives here too -- every access already goes
+// through serverMutex, so nothing stops it being per-repo like rep/sourceManagers/mounts. verify and
+// snapVerifs deliberately do NOT live here -- see the doc comments on Server.verify/Server.snapVerifs.
 type connectedRepo struct {
-	id  string
-	rep repo.Repository
+	id    string
+	rep   repo.Repository
+	maint *srvMaintenance
 
 	sourceManagers map[snapshot.SourceInfo]*sourceManager
 	mounts         map[object.ID]mount.Controller
@@ -553,6 +558,10 @@ func (s *Server) refreshLocked(ctx context.Context) error {
 		if err := s.syncSourcesLocked(ctx, cr); err != nil {
 			return errors.Wrap(err, "unable to sync sources")
 		}
+
+		if cr.maint != nil {
+			cr.maint.refresh(ctx, false)
+		}
 	}
 
 	if s.authenticator != nil {
@@ -565,10 +574,6 @@ func (s *Server) refreshLocked(ctx context.Context) error {
 		if err := s.authorizer.Refresh(ctx); err != nil {
 			userLog(ctx).Errorf("unable to refresh authorizer: %v", err)
 		}
-	}
-
-	if s.maint != nil {
-		s.maint.refresh(ctx, false)
 	}
 
 	return nil
@@ -748,9 +753,8 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 		}
 
 		// stop maintenance manager
-		if s.maint != nil {
-			s.maint.stop(ctx)
-			s.maint = nil
+		if existing.maint != nil {
+			existing.maint.stop(ctx)
 		}
 
 		if v := s.verify.Load(); v != nil {
@@ -782,7 +786,7 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 		return err
 	}
 
-	s.maint = maybeStartMaintenanceManager(ctx, rep, s, s.options.MinMaintenanceInterval)
+	cr.maint = maybeStartMaintenanceManager(ctx, rep, s, s.options.MinMaintenanceInterval)
 
 	if s.options.EnableVerifier {
 		s.verify.Store(startVerifier(ctx, s, rep))
@@ -1434,16 +1438,16 @@ func (s *Server) getSchedulerItems(ctx context.Context, now time.Time) []schedul
 		NextTime:    nrt,
 	})
 
-	if s.maint != nil {
-		// If we have a direct repository, add an item to run maintenance.
-		// If we're the owner then nextMaintenanceTime will be zero.
-		if nextMaintenanceTime := s.maint.nextMaintenanceTime(); !nextMaintenanceTime.IsZero() {
-			result = append(result, scheduler.Item{Description: "maintenance", NextTime: nextMaintenanceTime, Trigger: s.maint.trigger})
-		}
-	}
-
-	// add next snapshot time for all local sources, across every connected repo
+	// add a maintenance item, and next snapshot/verify times for all local sources, for every connected repo
 	for _, cr := range s.repos {
+		if cr.maint != nil {
+			// If we have a direct repository, add an item to run maintenance.
+			// If we're the owner then nextMaintenanceTime will be zero.
+			if nextMaintenanceTime := cr.maint.nextMaintenanceTime(); !nextMaintenanceTime.IsZero() {
+				result = append(result, scheduler.Item{Description: "maintenance", NextTime: nextMaintenanceTime, Trigger: cr.maint.trigger})
+			}
+		}
+
 		for _, sm := range cr.sourceManagers {
 			if !s.isLocal(sm.src, cr) {
 				continue
