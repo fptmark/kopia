@@ -59,7 +59,11 @@ type Info struct {
 	ProgressInfo string                  `json:"progressInfo"`
 	ErrorMessage string                  `json:"errorMessage,omitempty"`
 	// CancelReason is set when the server itself canceled this task (not a user clicking Stop), e.g. because
-	// the machine looked like it had just woken from sleep. Empty for a plain user cancellation.
+	// storage stopped responding. Empty for a plain user cancellation. A non-empty CancelReason turns the
+	// task's result into a failure (see Manager.completeTask) even if the task wound down through the same
+	// graceful-cancel path a user Stop uses and returned no error of its own -- a user Stop is a deliberate,
+	// successful stop; a reasoned cancellation is the server giving up, which should retry like any other
+	// failure.
 	CancelReason string `json:"cancelReason,omitempty"`
 	Counters     map[string]CounterValue `json:"counters"`
 	// FailedFiles is how many files a finished snapshot could not back up (from the task history).

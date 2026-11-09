@@ -4,6 +4,7 @@ package uitask
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -102,9 +103,8 @@ func (m *Manager) Run(ctx context.Context, kind, description string, task TaskFu
 	defer stopWatchdog()
 
 	err := task(ctx, r)
-	m.completeTask(r, err)
 
-	return err
+	return m.completeTask(r, err)
 }
 
 // watchForStall cancels taskID, with a clear CancelReason, the first time reporter goes stallTimeout()
@@ -296,12 +296,21 @@ func (m *Manager) startTask(r *runningTaskInfo) string {
 	return taskID
 }
 
-func (m *Manager) completeTask(r *runningTaskInfo, err error) {
+func (m *Manager) completeTask(r *runningTaskInfo, err error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	if r.Status == StatusCanceling && err == nil && r.CancelReason != "" {
+		// the task wound down through the same graceful-cancel path a user Stop uses, so it returned no
+		// error of its own -- but this cancellation was the server's own initiative (CancelReason is only
+		// ever set by CancelTaskWithReason, never by a plain user Stop), so it's a real failure, not a
+		// deliberate stop. Without this, a reasoned cancellation looks identical to success to every caller
+		// upstream (retry scheduling included), and nothing ever retries it.
+		err = errors.New(r.CancelReason)
+	}
 
 	if err != nil {
 		r.ErrorMessage = err.Error()
@@ -349,6 +358,8 @@ func (m *Manager) completeTask(r *runningTaskInfo, err error) {
 
 		delete(m.finished, oldestID)
 	}
+
+	return err
 }
 
 // NewManager creates new UI Task Manager.

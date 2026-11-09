@@ -85,6 +85,66 @@ func TestRunDoesNotCancelATaskThatKeepsTicking(t *testing.T) {
 	require.Empty(t, tasks[0].CancelReason)
 }
 
+// TestRunTurnsAReasonedCancellationIntoAFailure covers the real-world case TestRunCancelsATaskThatStalls
+// doesn't: kopia's actual upload cancellation (ctrl.OnCancel(uploader.Cancel)) winds down gracefully and
+// returns no error of its own, by design -- correct for a deliberate user Stop, but a stall-triggered
+// CancelTaskWithReason must still come back as a failure, or nothing ever retries it (this was a real bug:
+// a storage-stall abort was indistinguishable from success to retry scheduling).
+func TestRunTurnsAReasonedCancellationIntoAFailure(t *testing.T) {
+	withShortStallPolling(t)
+
+	m := NewManager(false)
+	m.StallTimeout = func() time.Duration { return 20 * time.Millisecond }
+
+	canceled := make(chan struct{})
+
+	err := m.Run(context.Background(), "Snapshot", "stalls, then winds down gracefully", func(ctx context.Context, ctrl Controller) error {
+		ctrl.OnCancel(func() { close(canceled) })
+
+		<-canceled
+
+		// mirrors kopia's real uploader.Cancel: a graceful cancel returns no error of its own.
+		return nil
+	})
+
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no response from storage")
+
+	tasks := m.ListTasks()
+	require.Len(t, tasks, 1)
+	require.Equal(t, StatusCanceled, tasks[0].Status)
+	require.Contains(t, tasks[0].CancelReason, "no response from storage")
+}
+
+// TestRunDoesNotFailAPlainUserCancel is the companion case: a plain CancelTask (no reason) must still look
+// like a clean stop, not a failure, even when the task function itself returns nil on cancellation.
+func TestRunDoesNotFailAPlainUserCancel(t *testing.T) {
+	m := NewManager(false)
+
+	taskIDCh := make(chan string, 1)
+
+	go func() {
+		m.CancelTask(<-taskIDCh)
+	}()
+
+	err := m.Run(context.Background(), "Snapshot", "user stops this one", func(ctx context.Context, ctrl Controller) error {
+		taskIDCh <- ctrl.CurrentTaskID()
+
+		canceled := make(chan struct{})
+		ctrl.OnCancel(func() { close(canceled) })
+		<-canceled
+
+		return nil
+	})
+
+	require.NoError(t, err)
+
+	tasks := m.ListTasks()
+	require.Len(t, tasks, 1)
+	require.Equal(t, StatusCanceled, tasks[0].Status)
+	require.Empty(t, tasks[0].CancelReason)
+}
+
 // TestRunWithoutStallTimeoutUsesTheDefault documents that a nil StallTimeout (the zero value most callers,
 // and every pre-existing test, actually have) does not mean "disabled" -- it falls back to
 // defaultStallTimeout, not a 0s (immediately-stall-everything) or infinite timeout.
