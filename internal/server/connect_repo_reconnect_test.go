@@ -69,8 +69,8 @@ func TestConnectRepoReplacesAnAlreadyConnectedRepoCleanly(t *testing.T) {
 	require.NoError(t, s.ConnectRepo(ctx, LegacyRepoID, wrapped1))
 
 	s.serverMutex.RLock()
-	_, hasSrc1 := s.sourceManagers[src1]
-	numManagers := len(s.sourceManagers)
+	_, hasSrc1 := s.legacyRepo().sourceManagers[src1]
+	numManagers := len(s.legacyRepo().sourceManagers)
 	s.serverMutex.RUnlock()
 
 	require.True(t, hasSrc1, "connecting env1 should create a source manager for its source")
@@ -80,10 +80,10 @@ func TestConnectRepoReplacesAnAlreadyConnectedRepoCleanly(t *testing.T) {
 	require.NoError(t, s.ConnectRepo(ctx, LegacyRepoID, env2.Repository))
 
 	s.serverMutex.RLock()
-	_, stillHasSrc1 := s.sourceManagers[src1]
-	_, hasSrc2 := s.sourceManagers[src2]
-	numManagersAfter := len(s.sourceManagers)
-	currentRep := s.rep
+	_, stillHasSrc1 := s.legacyRepo().sourceManagers[src1]
+	_, hasSrc2 := s.legacyRepo().sourceManagers[src2]
+	numManagersAfter := len(s.legacyRepo().sourceManagers)
+	currentRep := s.legacyRepo().rep
 	s.serverMutex.RUnlock()
 
 	require.False(t, stillHasSrc1, "the first repo's source manager must not survive the switch")

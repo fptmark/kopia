@@ -97,17 +97,19 @@ type Server struct {
 	pendingMultiSnapshotStatus notifydata.MultiSnapshotStatus
 
 	// +checklocks:serverMutex
-	rep repo.Repository
-	// +checklocks:serverMutex
 	maint *srvMaintenance
 
 	// verify is read lock-free (currentVerifier is called from deep inside code that already holds
 	// serverMutex as a writer, e.g. syncSourcesLocked via sourceManager scheduling) -- an RLock there
 	// would deadlock against serverMutex's own non-reentrant Lock. Writes still happen only inside
-	// setRepositoryLocked, which already serializes them under the write lock.
+	// setRepositoryLocked, which already serializes them under the write lock. Deliberately NOT moved into
+	// connectedRepo/s.repos: that's a plain map, so reading it lock-free (as currentVerifier's callers
+	// require) would race against ConnectRepo/DisconnectRepo's writes. Stays Server-scoped, single-repo,
+	// until a later stage actually needs a second repo's verifier and solves that properly.
 	verify atomic.Pointer[verifier]
 
-	// snapVerifs tracks the read-back verifications of single snapshots that are queued or running.
+	// snapVerifs tracks the read-back verifications of single snapshots that are queued or running. Stays
+	// Server-scoped for the same reason verify does -- see its comment above.
 	snapVerifs snapVerifyRegistry
 
 	// notifier receives events for the notification destinations; notifyHub is the real one (nil in tests).
@@ -117,10 +119,6 @@ type Server struct {
 	ignored *ignoreerr.Store
 	// exclusions holds the exclusion rules (nil when there is no preferences file).
 	exclusions *exclusion.Store
-	// +checklocks:serverMutex
-	sourceManagers map[snapshot.SourceInfo]*sourceManager
-	// +checklocks:serverMutex
-	mounts map[object.ID]mount.Controller
 
 	taskmgr              *uitask.Manager
 	authCookieSigningKey []byte
@@ -136,25 +134,24 @@ type Server struct {
 	// +checklocks:nextRefreshTimeLock
 	nextRefreshTime time.Time
 
-	// repos holds every connected repository, keyed by repo ID. Stage 1 of multi-repo support: populated
-	// alongside (not yet instead of) the singular rep/maint/verify/snapVerifs/sourceManagers/mounts fields
-	// above -- see connectedRepo and legacyRepo() below. See multi-repo-implementation-plan.md.
+	// repos holds every connected repository, keyed by repo ID. This is now the sole owner of rep,
+	// sourceManagers and mounts -- the real collision-risk state the multi-repo investigation flagged
+	// (SourceInfo/object.ID have no repo discriminator of their own). maint/verify/snapVerifs stay
+	// Server-scoped instead -- see their doc comments above for why. See multi-repo-implementation-plan.md.
 	// +checklocks:serverMutex
 	repos map[string]*connectedRepo
 
 	grpcServerState
 }
 
-// connectedRepo holds everything specific to one connected repository. sourceManagers and mounts are
-// nested here (rather than keyed server-wide by a new composite {repo, SourceInfo}/{repo, object.ID} type)
-// so that two different repos producing the same SourceInfo or object.ID can never collide, and so a
-// per-repo teardown is just dropping the whole struct.
+// connectedRepo holds the state specific to one connected repository that genuinely needs per-repo
+// isolation: sourceManagers and mounts are nested here (rather than keyed server-wide by a new composite
+// {repo, SourceInfo}/{repo, object.ID} type) so that two different repos producing the same SourceInfo or
+// object.ID can never collide, and so a per-repo teardown is just dropping the whole struct. maint, verify
+// and snapVerifs deliberately do NOT live here -- see the doc comments on Server.verify/Server.snapVerifs.
 type connectedRepo struct {
-	id         string
-	rep        repo.Repository
-	maint      *srvMaintenance
-	verify     atomic.Pointer[verifier] // stays atomic -- see the comment on Server.verify above
-	snapVerifs snapVerifyRegistry
+	id  string
+	rep repo.Repository
 
 	sourceManagers map[snapshot.SourceInfo]*sourceManager
 	mounts         map[object.ID]mount.Controller
@@ -370,10 +367,16 @@ func (s *Server) captureRequestContext(w http.ResponseWriter, r *http.Request) r
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
 
+	var rep repo.Repository
+
+	if cr := s.legacyRepo(); cr != nil {
+		rep = cr.rep
+	}
+
 	return requestContext{
 		w:   w,
 		req: r,
-		rep: s.rep,
+		rep: rep,
 		srv: s,
 	}
 }
@@ -534,7 +537,7 @@ func (s *Server) Refresh() {
 
 // +checklocks:s.serverMutex
 func (s *Server) refreshLocked(ctx context.Context) error {
-	if s.rep == nil {
+	if len(s.repos) == 0 {
 		return nil
 	}
 
@@ -542,8 +545,14 @@ func (s *Server) refreshLocked(ctx context.Context) error {
 	s.nextRefreshTime = clock.Now().Add(s.options.RefreshInterval)
 	s.nextRefreshTimeLock.Unlock()
 
-	if err := s.rep.Refresh(ctx); err != nil {
-		return errors.Wrap(err, "unable to refresh repository")
+	for _, cr := range s.repos {
+		if err := cr.rep.Refresh(ctx); err != nil {
+			return errors.Wrap(err, "unable to refresh repository")
+		}
+
+		if err := s.syncSourcesLocked(ctx, cr); err != nil {
+			return errors.Wrap(err, "unable to sync sources")
+		}
 	}
 
 	if s.authenticator != nil {
@@ -556,10 +565,6 @@ func (s *Server) refreshLocked(ctx context.Context) error {
 		if err := s.authorizer.Refresh(ctx); err != nil {
 			userLog(ctx).Errorf("unable to refresh authorizer: %v", err)
 		}
-	}
-
-	if err := s.syncSourcesLocked(ctx); err != nil {
-		return errors.Wrap(err, "unable to sync sources")
 	}
 
 	if s.maint != nil {
@@ -658,7 +663,13 @@ func (s *Server) endUpload(ctx context.Context, src snapshot.SourceInfo, mwe *no
 
 func (s *Server) sendSnapshotReport(st notifydata.MultiSnapshotStatus) {
 	s.serverMutex.Lock()
-	rep := s.rep
+
+	var rep repo.Repository
+
+	if cr := s.legacyRepo(); cr != nil {
+		rep = cr.rep
+	}
+
 	s.serverMutex.Unlock()
 
 	// send the notification without blocking if we still have the repository
@@ -709,27 +720,30 @@ func (s *Server) DisconnectRepo(ctx context.Context, id string) error {
 	return s.setRepositoryLocked(ctx, id, nil)
 }
 
-// setRepositoryLocked is ConnectRepo/DisconnectRepo's shared core (rep nil means disconnect). id is only
-// load-bearing for the s.repos dual-write below -- the teardown/reconnect logic it wraps still operates on
-// the singular rep/maint/verify/sourceManagers/mounts fields, unconditionally, regardless of id. That's
-// fine as long as only one id is ever actually in use (true of every caller today); it stops being fine,
-// and this whole function needs to become id-indexed throughout, once a second id can really be connected.
+// setRepositoryLocked is ConnectRepo/DisconnectRepo's shared core (rep nil means disconnect). s.repos[id]
+// is the sole owner of this repo's rep/sourceManagers/mounts; maint/verify are still Server-scoped
+// singular fields (see their doc comments), so this function still only supports one id actually being
+// connected at a time -- replacing id A while id B is connected would incorrectly tear down B's
+// maint/verify. True multi-repo maint/verify is a later stage's problem; every caller today only ever
+// uses LegacyRepoID, so this invariant always holds in practice.
 // +checklocks:s.serverMutex
 func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Repository) error {
-	if s.rep == rep {
+	existing := s.repos[id]
+
+	if existing != nil && existing.rep == rep {
 		// nothing to do
 		return nil
 	}
 
-	if s.rep != nil {
-		s.unmountAllLocked(ctx)
+	if existing != nil {
+		s.unmountAllLocked(ctx, existing)
 
 		// close previous source managers
 		userLog(ctx).Debug("stopping all source managers")
-		s.stopAllSourceManagersLocked(ctx)
+		s.stopAllSourceManagersLocked(ctx, existing)
 		userLog(ctx).Debug("stopped all source managers")
 
-		if err := s.rep.Close(ctx); err != nil {
+		if err := existing.rep.Close(ctx); err != nil {
 			return errors.Wrap(err, "unable to close previous repository")
 		}
 
@@ -744,42 +758,34 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 			s.verify.Store(nil)
 		}
 
-		// dual-write: whatever was connected under id is now fully torn down above. See connectedRepo's
-		// doc comment -- not yet read by anything except legacyRepo() -> isLocal.
 		delete(s.repos, id)
 	}
 
-	s.rep = rep
-	if s.rep == nil {
+	if rep == nil {
 		return nil
 	}
 
-	// dual-write, early: legacyRepo() must already resolve s.rep before syncSourcesLocked runs, since it
-	// calls isLocal (the one real reader so far) partway through. verify/snapVerifs are deliberately left
-	// as their zero value -- both embed atomic/mutex types that must never be value-copied out of
-	// s.verify/s.snapVerifs, and nothing reads connectedRepo.verify/.snapVerifs yet. sourceManagers/mounts
-	// share the same long-lived map s.rep's other readers already use, so both stay in sync automatically.
-	// maint is filled in below once maybeStartMaintenanceManager actually runs.
-	s.repos[id] = &connectedRepo{
+	cr := &connectedRepo{
 		id:             id,
-		rep:            s.rep,
-		sourceManagers: s.sourceManagers,
-		mounts:         s.mounts,
+		rep:            rep,
+		sourceManagers: map[snapshot.SourceInfo]*sourceManager{},
+		mounts:         map[object.ID]mount.Controller{},
 	}
+	// cr must already be reachable via s.repos[id] before syncSourcesLocked runs, since it calls isLocal
+	// partway through, which needs cr.
+	s.repos[id] = cr
 
-	if err := s.syncSourcesLocked(ctx); err != nil {
-		s.stopAllSourceManagersLocked(ctx)
-		s.rep = nil
+	if err := s.syncSourcesLocked(ctx, cr); err != nil {
+		s.stopAllSourceManagersLocked(ctx, cr)
 		delete(s.repos, id)
 
 		return err
 	}
 
-	s.maint = maybeStartMaintenanceManager(ctx, s.rep, s, s.options.MinMaintenanceInterval)
-	s.repos[id].maint = s.maint
+	s.maint = maybeStartMaintenanceManager(ctx, rep, s, s.options.MinMaintenanceInterval)
 
 	if s.options.EnableVerifier {
-		s.verify.Store(startVerifier(ctx, s, s.rep))
+		s.verify.Store(startVerifier(ctx, s, rep))
 	}
 
 	// the scheduler itself is started once in New() and stopped only in Close() -- it runs for the whole
@@ -791,58 +797,59 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 }
 
 // +checklocks:s.serverMutex
-func (s *Server) stopAllSourceManagersLocked(ctx context.Context) {
-	for _, sm := range s.sourceManagers {
+func (s *Server) stopAllSourceManagersLocked(ctx context.Context, cr *connectedRepo) {
+	for _, sm := range cr.sourceManagers {
 		sm.stop(ctx)
 	}
 
-	for _, sm := range s.sourceManagers {
+	for _, sm := range cr.sourceManagers {
 		sm.waitUntilStopped()
 	}
 
-	s.sourceManagers = map[snapshot.SourceInfo]*sourceManager{}
+	cr.sourceManagers = map[snapshot.SourceInfo]*sourceManager{}
 }
 
 // +checklocks:s.serverMutex
-func (s *Server) syncSourcesLocked(ctx context.Context) error {
+func (s *Server) syncSourcesLocked(ctx context.Context, cr *connectedRepo) error {
 	sources := map[snapshot.SourceInfo]bool{}
 
-	if s.rep != nil {
-		snapshotSources, err := snapshot.ListSources(ctx, s.rep)
-		if err != nil {
-			return errors.Wrap(err, "unable to list sources")
-		}
+	snapshotSources, err := snapshot.ListSources(ctx, cr.rep)
+	if err != nil {
+		return errors.Wrap(err, "unable to list sources")
+	}
 
-		policies, err := policy.ListPolicies(ctx, s.rep)
-		if err != nil {
-			return errors.Wrap(err, "unable to list sources")
-		}
+	policies, err := policy.ListPolicies(ctx, cr.rep)
+	if err != nil {
+		return errors.Wrap(err, "unable to list sources")
+	}
 
-		// user@host policy
-		userhostPol, _, _, err := policy.GetEffectivePolicy(ctx, s.rep, snapshot.SourceInfo{
-			UserName: s.rep.ClientOptions().Username,
-			Host:     s.rep.ClientOptions().Hostname,
-		})
-		if err != nil {
-			return errors.Wrap(err, "unable to get user policy")
-		}
+	// user@host policy
+	userhostPol, _, _, err := policy.GetEffectivePolicy(ctx, cr.rep, snapshot.SourceInfo{
+		UserName: cr.rep.ClientOptions().Username,
+		Host:     cr.rep.ClientOptions().Hostname,
+	})
+	if err != nil {
+		return errors.Wrap(err, "unable to get user policy")
+	}
 
-		s.setMaxParallelSnapshotsLocked(userhostPol.UploadPolicy.MaxParallelSnapshots.OrDefault(1))
+	// TODO(stage-N): derived from whichever connectedRepo syncs last when more than one is ever actually
+	// connected -- fine today since only LegacyRepoID exists, but needs a real per-N-repos decision
+	// (explicit server-level config vs. min/max across repos) once a second repo can really connect.
+	s.setMaxParallelSnapshotsLocked(userhostPol.UploadPolicy.MaxParallelSnapshots.OrDefault(1))
 
-		for _, ss := range snapshotSources {
-			sources[ss] = true
-		}
+	for _, ss := range snapshotSources {
+		sources[ss] = true
+	}
 
-		for _, pol := range policies {
-			if pol.Target().Path != "" && pol.Target().Host != "" && pol.Target().UserName != "" {
-				sources[pol.Target()] = true
-			}
+	for _, pol := range policies {
+		if pol.Target().Path != "" && pol.Target().Host != "" && pol.Target().UserName != "" {
+			sources[pol.Target()] = true
 		}
 	}
 
 	// copy existing sources to a map, from which we will remove sources that are found
 	// in the repository
-	oldSourceManagers := maps.Clone(s.sourceManagers)
+	oldSourceManagers := maps.Clone(cr.sourceManagers)
 
 	for src := range sources {
 		if sm, ok := oldSourceManagers[src]; ok {
@@ -850,10 +857,10 @@ func (s *Server) syncSourcesLocked(ctx context.Context) error {
 			delete(oldSourceManagers, src)
 			sm.refreshStatus(ctx)
 		} else {
-			sm := newSourceManager(src, s, s.rep)
-			s.sourceManagers[src] = sm
+			sm := newSourceManager(src, s, cr.rep)
+			cr.sourceManagers[src] = sm
 
-			sm.start(ctx, s.isLocal(src))
+			sm.start(ctx, s.isLocal(src, cr))
 		}
 	}
 
@@ -865,7 +872,7 @@ func (s *Server) syncSourcesLocked(ctx context.Context) error {
 
 	for src, sm := range oldSourceManagers {
 		sm.waitUntilStopped()
-		delete(s.sourceManagers, src)
+		delete(cr.sourceManagers, src)
 	}
 
 	s.refreshScheduler("sources refreshed")
@@ -1352,31 +1359,40 @@ func humanizeMaintenanceFieldName(s string) string {
 }
 
 // +checklocksread:s.serverMutex
-func (s *Server) isLocal(src snapshot.SourceInfo) bool {
-	rep := s.legacyRepo().rep
-
-	return rep.ClientOptions().Hostname == src.Host && !rep.ClientOptions().ReadOnly
+func (s *Server) isLocal(src snapshot.SourceInfo, cr *connectedRepo) bool {
+	return cr.rep.ClientOptions().Hostname == src.Host && !cr.rep.ClientOptions().ReadOnly
 }
 
+// getOrCreateSourceManager, deleteSourceManager and snapshotAllSourceManagers keep their pre-multi-repo
+// signatures -- callers (HTTP handlers, via serverInterface) have no repo ID to pass yet, since request
+// routing doesn't carry one until a later stage. They resolve LegacyRepoID internally instead.
 func (s *Server) getOrCreateSourceManager(ctx context.Context, src snapshot.SourceInfo) *sourceManager {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
 
-	if s.sourceManagers[src] == nil {
-		userLog(ctx).Debugf("creating source manager for %v", src)
-		sm := newSourceManager(src, s, s.rep)
-		s.sourceManagers[src] = sm
+	cr := s.legacyRepo()
 
-		sm.start(ctx, s.isLocal(src))
+	if cr.sourceManagers[src] == nil {
+		userLog(ctx).Debugf("creating source manager for %v", src)
+		sm := newSourceManager(src, s, cr.rep)
+		cr.sourceManagers[src] = sm
+
+		sm.start(ctx, s.isLocal(src, cr))
 	}
 
-	return s.sourceManagers[src]
+	return cr.sourceManagers[src]
 }
 
 func (s *Server) deleteSourceManager(ctx context.Context, src snapshot.SourceInfo) bool {
 	s.serverMutex.Lock()
-	sm := s.sourceManagers[src]
-	delete(s.sourceManagers, src)
+
+	var sm *sourceManager
+
+	if cr := s.legacyRepo(); cr != nil {
+		sm = cr.sourceManagers[src]
+		delete(cr.sourceManagers, src)
+	}
+
 	s.serverMutex.Unlock()
 
 	if sm == nil {
@@ -1393,7 +1409,12 @@ func (s *Server) snapshotAllSourceManagers() map[snapshot.SourceInfo]*sourceMana
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
 
-	return maps.Clone(s.sourceManagers)
+	cr := s.legacyRepo()
+	if cr == nil {
+		return map[snapshot.SourceInfo]*sourceManager{}
+	}
+
+	return maps.Clone(cr.sourceManagers)
 }
 
 func (s *Server) getSchedulerItems(ctx context.Context, now time.Time) []scheduler.Item {
@@ -1421,20 +1442,22 @@ func (s *Server) getSchedulerItems(ctx context.Context, now time.Time) []schedul
 		}
 	}
 
-	// add next snapshot time for all local sources
-	for _, sm := range s.sourceManagers {
-		if !s.isLocal(sm.src) {
-			continue
-		}
+	// add next snapshot time for all local sources, across every connected repo
+	for _, cr := range s.repos {
+		for _, sm := range cr.sourceManagers {
+			if !s.isLocal(sm.src, cr) {
+				continue
+			}
 
-		if nst, ok := sm.getNextSnapshotTime(); ok {
-			result = append(result, scheduler.Item{Description: fmt.Sprintf("snapshot %q", sm.src.Path), NextTime: nst, Trigger: sm.scheduleAutomaticSnapshot})
-		} else {
-			userLog(ctx).Debugf("no snapshot scheduled for %v %v %v", sm.src, nst, now)
-		}
+			if nst, ok := sm.getNextSnapshotTime(); ok {
+				result = append(result, scheduler.Item{Description: fmt.Sprintf("snapshot %q", sm.src.Path), NextTime: nst, Trigger: sm.scheduleAutomaticSnapshot})
+			} else {
+				userLog(ctx).Debugf("no snapshot scheduled for %v %v %v", sm.src, nst, now)
+			}
 
-		if nvt, ok := sm.getNextVerifyTime(); ok {
-			result = append(result, scheduler.Item{Description: fmt.Sprintf("verify %q", sm.src.Path), NextTime: nvt, Trigger: sm.scheduleAutomaticVerify})
+			if nvt, ok := sm.getNextVerifyTime(); ok {
+				result = append(result, scheduler.Item{Description: fmt.Sprintf("verify %q", sm.src.Path), NextTime: nvt, Trigger: sm.scheduleAutomaticVerify})
+			}
 		}
 	}
 
@@ -1480,14 +1503,12 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 	s := &Server{
 		rootctx:              ctx,
 		options:              *options,
-		sourceManagers:       map[snapshot.SourceInfo]*sourceManager{},
 		repos:                map[string]*connectedRepo{},
 		maxParallelSnapshots: 1,
 		grpcServerState:      makeGRPCServerState(options.MaxConcurrency),
 		authenticator:        options.Authenticator,
 		authorizer:           options.Authorizer,
 		taskmgr:              uitask.NewManager(options.PersistentLogs),
-		mounts:               map[object.ID]mount.Controller{},
 		authCookieSigningKey: []byte(options.AuthCookieSigningKey),
 		nextRefreshTime:      clock.Now().Add(options.RefreshInterval),
 		schedulerRefresh:     make(chan string, 1),

@@ -85,7 +85,17 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 	ctx := srv.Context()
 
 	s.serverMutex.RLock()
-	dr, ok := s.rep.(repo.DirectRepository)
+	cr := s.legacyRepo()
+
+	var (
+		dr repo.DirectRepository
+		ok bool
+	)
+
+	if cr != nil {
+		dr, ok = cr.rep.(repo.DirectRepository)
+	}
+
 	s.serverMutex.RUnlock()
 
 	if !ok {

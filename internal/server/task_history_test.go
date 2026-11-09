@@ -15,9 +15,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/fs"
+	"github.com/kopia/kopia/internal/mount"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/uitask"
+	"github.com/kopia/kopia/repo"
+	"github.com/kopia/kopia/repo/object"
 	"github.com/kopia/kopia/snapshot"
 )
 
@@ -36,11 +39,24 @@ func newHistoryServer(t *testing.T) (*Server, *taskstore.Store, string) {
 			TaskHistoryBackupFile: filepath.Join(dir, "task-history.backup.sqlite"),
 		},
 		taskmgr: uitask.NewManager(false),
+		repos:   map[string]*connectedRepo{},
 	}
 
 	require.NoError(t, s.taskmgr.SetHistory(h))
 
 	return s, h, dir
+}
+
+// installTestRepo installs rep as the connected legacy repo directly on a *Server built via newHistoryServer
+// (the struct-literal pattern, bypassing ConnectRepo). These tests want precise control over the server's
+// state without running ConnectRepo's full connect sequence (sync sources, start maintenance/verify).
+func installTestRepo(s *Server, rep repo.Repository) {
+	s.repos[LegacyRepoID] = &connectedRepo{
+		id:             LegacyRepoID,
+		rep:            rep,
+		sourceManagers: map[snapshot.SourceInfo]*sourceManager{},
+		mounts:         map[object.ID]mount.Controller{},
+	}
 }
 
 func callAPI(t *testing.T, s *Server, handler func(context.Context, requestContext) (any, *apiError), query string) (any, *apiError) {
