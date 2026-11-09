@@ -1,7 +1,37 @@
 # Multi-repo support, Stage 1: `Server` holds N connected repos internally
 
-**Status: not started — under review. This is a staged plan; Stage 1 is the only
-part designed in detail below. Later stages are listed for context only.**
+**Status: Stage 1 complete and committed (6 incremental steps, each its own
+build+test+commit — see `scheduler-design.md` §10 and the `server` submodule
+history). `go build`/`go vet`/`go test -race` all green across
+`internal/server`, `internal/servertesting`, and `cli`. This is a staged
+plan; Stage 1 is the only part designed in detail below. Later stages are
+listed for context only and not started.**
+
+### Stage 1 completion notes (deviations from the original sketch, and why)
+
+- **`maint` moved into `connectedRepo`, as originally sketched.** Every
+  access already goes through `serverMutex` (checked directly: `Lock` in
+  `refreshLocked`/`setRepositoryLocked`, `RLock` in `getSchedulerItems`), so
+  there was no reason to keep it singular. Confirmed necessary, not just
+  tidy: the step 6 capstone test (connecting two repos under two different
+  ids) caught a real bug where a singular `s.maint` was silently overwritten
+  on the second connect, leaking the first repo's maintenance manager and
+  misattributing its stop to the wrong repo's disconnect.
+- **`verify` and `snapVerifs` deliberately did NOT move into `connectedRepo`**,
+  unlike the original sketch. `verify` is read lock-free by design
+  (`currentVerifier()` is called from deep inside code that already holds
+  `serverMutex` as a writer, so an `RLock` there would deadlock) — moving it
+  into a plain map read would trade that deadlock for a real data race
+  against `ConnectRepo`/`DisconnectRepo`'s writes, not merely a style
+  concern. This is a known, documented, currently-unreachable limitation:
+  enabling the verifier and connecting a second id would hit the same
+  leak/misattribution bug `maint` had, still unfixed for `verify`. Safe only
+  because nothing real ever connects a second id in Stage 1-3. `snapVerifs`
+  has no connect/disconnect lifecycle of its own (nothing reassigns it), so
+  it isn't corrupted the way `maint` was — it just isn't scoped per-repo yet,
+  which its own "same storage" reasoning eventually calls for.
+- A later stage must solve `verify`'s synchronization properly before a
+  second repo can safely enable the verifier.
 
 ## Context
 
