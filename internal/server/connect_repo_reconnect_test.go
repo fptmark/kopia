@@ -31,15 +31,14 @@ func (r *closeTrackingRepo) Close(ctx context.Context) error {
 	return r.Repository.Close(ctx)
 }
 
-// TestSetRepositoryReplacesAnAlreadyConnectedRepoCleanly covers the one branch of SetRepository that has
-// zero test coverage anywhere in the project today, unit or e2e: calling it a second time, with a
-// different non-nil repo, while a repo is already connected. Every existing caller (every servertesting-
-// based test, the CLI, the e2e suite) only ever connects once and disconnects once; nothing reconnects an
-// in-process *Server. This is exactly the branch Stage 1's multi-repo work restructures next (the async
-// go s.sched.Stop() deadlock-dodge already removed from it, SetRepository itself about to be renamed to
-// ConnectRepo/DisconnectRepo), so it needs a real regression check across that change, not a test written
-// after the fact that can't prove anything about what used to happen.
-func TestSetRepositoryReplacesAnAlreadyConnectedRepoCleanly(t *testing.T) {
+// TestConnectRepoReplacesAnAlreadyConnectedRepoCleanly covers the one branch of ConnectRepo (formerly
+// SetRepository) that had zero test coverage anywhere in the project before this test, unit or e2e: calling
+// it a second time, with a different repo, while a repo is already connected under the same id. Every
+// existing caller (every servertesting-based test, the CLI, the e2e suite) only ever connects once and
+// disconnects once; nothing reconnects an in-process *Server. Originally written against the old
+// SetRepository, before it was split into ConnectRepo/DisconnectRepo and the async go s.sched.Stop()
+// deadlock-dodge was removed, so it served as a real regression check across that change.
+func TestConnectRepoReplacesAnAlreadyConnectedRepoCleanly(t *testing.T) {
 	ctx, env1 := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
 	_, env2 := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
 
@@ -67,7 +66,7 @@ func TestSetRepositoryReplacesAnAlreadyConnectedRepoCleanly(t *testing.T) {
 
 	wrapped1 := &closeTrackingRepo{Repository: env1.Repository}
 
-	require.NoError(t, s.SetRepository(ctx, wrapped1))
+	require.NoError(t, s.ConnectRepo(ctx, LegacyRepoID, wrapped1))
 
 	s.serverMutex.RLock()
 	_, hasSrc1 := s.sourceManagers[src1]
@@ -78,7 +77,7 @@ func TestSetRepositoryReplacesAnAlreadyConnectedRepoCleanly(t *testing.T) {
 	require.Equal(t, 1, numManagers)
 
 	// Connect a second, different repo WITHOUT disconnecting first -- the branch with no coverage today.
-	require.NoError(t, s.SetRepository(ctx, env2.Repository))
+	require.NoError(t, s.ConnectRepo(ctx, LegacyRepoID, env2.Repository))
 
 	s.serverMutex.RLock()
 	_, stillHasSrc1 := s.sourceManagers[src1]
@@ -93,5 +92,5 @@ func TestSetRepositoryReplacesAnAlreadyConnectedRepoCleanly(t *testing.T) {
 	require.Same(t, env2.Repository, currentRep)
 	require.True(t, wrapped1.closed.Load(), "the replaced repository should have been closed")
 
-	require.NoError(t, s.SetRepository(ctx, nil))
+	require.NoError(t, s.DisconnectRepo(ctx, LegacyRepoID))
 }

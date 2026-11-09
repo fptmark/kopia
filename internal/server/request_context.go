@@ -34,7 +34,7 @@ type serverInterface interface {
 	getOrCreateSourceManager(ctx context.Context, src snapshot.SourceInfo) *sourceManager
 	getInitRepositoryTaskID() string
 	getConnectOptions(cliOpts repo.ClientOptions) *repo.ConnectOptions
-	SetRepository(ctx context.Context, rep repo.Repository) error
+	ConnectRepo(ctx context.Context, id string, rep repo.Repository) error
 	InitRepositoryAsync(ctx context.Context, mode string, initializer InitRepositoryFunc, wait bool) (string, error)
 	rootContext() context.Context
 }

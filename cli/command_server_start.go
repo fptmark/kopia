@@ -258,9 +258,13 @@ func (c *commandServerStart) run(ctx context.Context) (reterr error) {
 	}
 
 	defer func() {
-		// cleanup: disconnect repository
-		if err := srv.SetRepository(ctx, nil); err != nil {
+		// cleanup: disconnect repository, then stop the scheduler and release process-lifetime resources.
+		if err := srv.DisconnectRepo(ctx, server.LegacyRepoID); err != nil {
 			reterr = stderrors.Join(reterr, errors.Wrap(err, "error disconnecting repository"))
+		}
+
+		if err := srv.Close(ctx); err != nil {
+			reterr = stderrors.Join(reterr, errors.Wrap(err, "error closing server"))
 		}
 	}()
 

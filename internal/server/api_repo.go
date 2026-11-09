@@ -128,7 +128,7 @@ func handleRepoCreate(ctx context.Context, rc requestContext) (any, *apiError) {
 		return nil, repoErrorToAPIError(err)
 	}
 
-	err = rc.srv.SetRepository(ctx, newRepo)
+	err = rc.srv.ConnectRepo(ctx, LegacyRepoID, newRepo)
 	if err != nil {
 		return nil, repoErrorToAPIError(err)
 	}
@@ -377,7 +377,7 @@ func handleRepoDisconnect(ctx context.Context, rc requestContext) (any, *apiErro
 }
 
 func (s *Server) disconnect(ctx context.Context) error {
-	if err := s.SetRepository(ctx, nil); err != nil {
+	if err := s.DisconnectRepo(ctx, LegacyRepoID); err != nil {
 		return err
 	}
 

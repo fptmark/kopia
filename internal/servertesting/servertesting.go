@@ -58,13 +58,13 @@ func StartServerContext(ctx context.Context, t *testing.T, env *repotesting.Envi
 
 	require.NoError(t, err)
 
-	s.SetRepository(ctx, env.Repository)
+	s.ConnectRepo(ctx, server.LegacyRepoID, env.Repository)
 
 	// ensure we disconnect the repository, then stop the scheduler (started by server.New, running for the
 	// whole process/test lifetime since Stage 1 of multi-repo support -- see connectedRepo's doc comment),
 	// before shutting down the server.
 	t.Cleanup(func() {
-		s.SetRepository(ctx, nil)
+		s.DisconnectRepo(ctx, server.LegacyRepoID)
 		_ = s.Close(ctx)
 	})
 

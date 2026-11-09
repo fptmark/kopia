@@ -104,7 +104,7 @@ type Server struct {
 	// verify is read lock-free (currentVerifier is called from deep inside code that already holds
 	// serverMutex as a writer, e.g. syncSourcesLocked via sourceManager scheduling) -- an RLock there
 	// would deadlock against serverMutex's own non-reentrant Lock. Writes still happen only inside
-	// SetRepository, which already serializes them under the write lock.
+	// setRepositoryLocked, which already serializes them under the write lock.
 	verify atomic.Pointer[verifier]
 
 	// snapVerifs tracks the read-back verifications of single snapshots that are queued or running.
@@ -160,16 +160,16 @@ type connectedRepo struct {
 	mounts         map[object.ID]mount.Controller
 }
 
-// legacyRepoID is the fixed ID every repo connects under today, since nothing yet lets more than one repo
+// LegacyRepoID is the fixed ID every repo connects under today, since nothing yet lets more than one repo
 // be connected at once (the entire HTTP/gRPC routing layer, and anything else not yet threaded through
 // connectedRepo, resolves through this one well-known ID). Stops being needed once Stage 2 threads a real
 // repo ID through HTTP requests. // TODO(stage-2): remove once request routing carries its own repo ID.
-const legacyRepoID = "default"
+const LegacyRepoID = "default"
 
-// legacyRepo returns the one repo connected under legacyRepoID, or nil if none is connected.
+// legacyRepo returns the one repo connected under LegacyRepoID, or nil if none is connected.
 // +checklocksread:s.serverMutex
 func (s *Server) legacyRepo() *connectedRepo {
-	return s.repos[legacyRepoID]
+	return s.repos[LegacyRepoID]
 }
 
 // SetupHTMLUIAPIHandlers registers API requests required by the HTMLUI.
@@ -688,12 +688,34 @@ func (s *Server) notificationTemplateOptions() notifytemplate.Options {
 	return s.options.NotifyTemplateOptions
 }
 
-// SetRepository sets the repository (nil is allowed and indicates server that is not
-// connected to the repository).
-func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
+// ConnectRepo connects rep under id, replacing (tearing down first) whatever was previously connected
+// under that id, if anything.
+func (s *Server) ConnectRepo(ctx context.Context, id string, rep repo.Repository) error {
+	if rep == nil {
+		return errors.New("rep must not be nil; use DisconnectRepo to disconnect")
+	}
+
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
 
+	return s.setRepositoryLocked(ctx, id, rep)
+}
+
+// DisconnectRepo disconnects whatever is connected under id, if anything.
+func (s *Server) DisconnectRepo(ctx context.Context, id string) error {
+	s.serverMutex.Lock()
+	defer s.serverMutex.Unlock()
+
+	return s.setRepositoryLocked(ctx, id, nil)
+}
+
+// setRepositoryLocked is ConnectRepo/DisconnectRepo's shared core (rep nil means disconnect). id is only
+// load-bearing for the s.repos dual-write below -- the teardown/reconnect logic it wraps still operates on
+// the singular rep/maint/verify/sourceManagers/mounts fields, unconditionally, regardless of id. That's
+// fine as long as only one id is ever actually in use (true of every caller today); it stops being fine,
+// and this whole function needs to become id-indexed throughout, once a second id can really be connected.
+// +checklocks:s.serverMutex
+func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Repository) error {
 	if s.rep == rep {
 		// nothing to do
 		return nil
@@ -722,9 +744,9 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 			s.verify.Store(nil)
 		}
 
-		// dual-write: whatever was connected under legacyRepoID is now fully torn down above. See
-		// connectedRepo's doc comment -- not yet read by anything except legacyRepo() -> isLocal.
-		delete(s.repos, legacyRepoID)
+		// dual-write: whatever was connected under id is now fully torn down above. See connectedRepo's
+		// doc comment -- not yet read by anything except legacyRepo() -> isLocal.
+		delete(s.repos, id)
 	}
 
 	s.rep = rep
@@ -738,8 +760,8 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 	// s.verify/s.snapVerifs, and nothing reads connectedRepo.verify/.snapVerifs yet. sourceManagers/mounts
 	// share the same long-lived map s.rep's other readers already use, so both stay in sync automatically.
 	// maint is filled in below once maybeStartMaintenanceManager actually runs.
-	s.repos[legacyRepoID] = &connectedRepo{
-		id:             legacyRepoID,
+	s.repos[id] = &connectedRepo{
+		id:             id,
 		rep:            s.rep,
 		sourceManagers: s.sourceManagers,
 		mounts:         s.mounts,
@@ -748,13 +770,13 @@ func (s *Server) SetRepository(ctx context.Context, rep repo.Repository) error {
 	if err := s.syncSourcesLocked(ctx); err != nil {
 		s.stopAllSourceManagersLocked(ctx)
 		s.rep = nil
-		delete(s.repos, legacyRepoID)
+		delete(s.repos, id)
 
 		return err
 	}
 
 	s.maint = maybeStartMaintenanceManager(ctx, s.rep, s, s.options.MinMaintenanceInterval)
-	s.repos[legacyRepoID].maint = s.maint
+	s.repos[id].maint = s.maint
 
 	if s.options.EnableVerifier {
 		s.verify.Store(startVerifier(ctx, s, s.rep))
@@ -1077,9 +1099,11 @@ func (s *Server) InitRepositoryAsync(ctx context.Context, mode string, initializ
 
 		if rep == nil {
 			userLog(ctx).Info("Repository not configured.")
-		}
 
-		if err = s.SetRepository(ctx, rep); err != nil {
+			if err = s.DisconnectRepo(ctx, LegacyRepoID); err != nil {
+				return errors.Wrap(err, "error disconnecting repository")
+			}
+		} else if err = s.ConnectRepo(ctx, LegacyRepoID, rep); err != nil {
 			return errors.Wrap(err, "error connecting to repository")
 		}
 
@@ -1491,7 +1515,7 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 
 	// The scheduler runs for the whole process lifetime (stopped only by Close), not 1:1 with a single
 	// repo's connection -- multiple repos share it, and it must already be running before the first
-	// ConnectRepo/SetRepository call so getSchedulerItems picks up that repo's items without a restart.
+	// ConnectRepo call so getSchedulerItems picks up that repo's items without a restart.
 	// Safe to start with zero repos connected: getSchedulerItems degrades to just the "refresh" item
 	// (refreshLocked no-ops with s.rep == nil), and the scheduler sleeps until the next refreshScheduler
 	// call or its 8h idle ceiling, whichever comes first.
@@ -1504,7 +1528,7 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 	return s, nil
 }
 
-// Close stops the scheduler and releases process-lifetime resources. Unlike SetRepository/DisconnectRepo,
+// Close stops the scheduler and releases process-lifetime resources. Unlike DisconnectRepo,
 // which tear down one repo's connection, Close shuts the Server down entirely and must only be called once,
 // after every repo has been disconnected.
 func (s *Server) Close(ctx context.Context) error {
