@@ -75,10 +75,12 @@ type Controller interface {
 // TaskFunc represents a task function.
 type TaskFunc func(ctx context.Context, ctrl Controller) error
 
-// Run executes the provided task in the current goroutine while allowing it to be externally examined and canceled.
-func (m *Manager) Run(ctx context.Context, kind, description string, task TaskFunc) error {
+// Run executes the provided task in the current goroutine while allowing it to be externally examined and
+// canceled. id is the connected-repo id this task runs against (see Info.RepoID).
+func (m *Manager) Run(ctx context.Context, id, kind, description string, task TaskFunc) error {
 	r := &runningTaskInfo{
 		Info: Info{
+			RepoID:      id,
 			Kind:        kind,
 			Description: description,
 			Status:      StatusRunning,

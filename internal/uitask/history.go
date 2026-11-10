@@ -11,6 +11,7 @@ import (
 
 // TaskQuery selects tasks from the task history. Zero values mean "no restriction".
 type TaskQuery struct {
+	RepoID string    // exact connected-repo id (see Info.RepoID); empty means every repo
 	Status string    // exact status, e.g. FAILED
 	Kind   string    // exact kind, e.g. Snapshot
 	Text   string    // case-insensitive text found in the description or the error

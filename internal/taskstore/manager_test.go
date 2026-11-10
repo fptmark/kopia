@@ -36,11 +36,11 @@ func TestHistorySurvivesRestart(t *testing.T) {
 
 	m, s := newManager(t, path)
 
-	require.NoError(t, m.Run(ctx, "Snapshot", "first", func(ctx context.Context, ctrl uitask.Controller) error {
+	require.NoError(t, m.Run(ctx, "r1", "Snapshot", "first", func(ctx context.Context, ctrl uitask.Controller) error {
 		ctrl.ReportCounters(map[string]uitask.CounterValue{"Files": uitask.SimpleCounter(12)})
 		return nil
 	}))
-	require.Error(t, m.Run(ctx, "Snapshot", "second fails", func(context.Context, uitask.Controller) error {
+	require.Error(t, m.Run(ctx, "r1", "Snapshot", "second fails", func(context.Context, uitask.Controller) error {
 		return errors.New("kaboom")
 	}))
 	require.NoError(t, s.Close())
@@ -70,7 +70,7 @@ func TestHistorySurvivesRestart(t *testing.T) {
 	// new tasks continue the numbering instead of reusing IDs
 	var newID string
 
-	require.NoError(t, m2.Run(ctx, "Snapshot", "third", func(_ context.Context, ctrl uitask.Controller) error {
+	require.NoError(t, m2.Run(ctx, "r1", "Snapshot", "third", func(_ context.Context, ctrl uitask.Controller) error {
 		newID = ctrl.CurrentTaskID()
 		return nil
 	}))
@@ -91,7 +91,7 @@ func TestHistoryKeepsMoreThanTheInMemoryLimit(t *testing.T) {
 	const n = 120 // the in-memory list keeps only 50 finished tasks
 
 	for i := 0; i < n; i++ {
-		require.NoError(t, m.Run(ctx, "Snapshot", "task", func(context.Context, uitask.Controller) error { return nil }))
+		require.NoError(t, m.Run(ctx, "r1", "Snapshot", "task", func(context.Context, uitask.Controller) error { return nil }))
 	}
 
 	require.Len(t, m.ListTasks(), 50)
@@ -112,7 +112,7 @@ func TestLogsOfOldTasksAreAvailable(t *testing.T) {
 	ctx := context.Background()
 
 	m, s := newManager(t, path)
-	require.NoError(t, m.Run(ctx, "Maintenance", "with log", func(ctx context.Context, _ uitask.Controller) error {
+	require.NoError(t, m.Run(ctx, "r1", "Maintenance", "with log", func(ctx context.Context, _ uitask.Controller) error {
 		logger := loggerFor(ctx)
 		logger.Infof("hello from the task")
 
@@ -135,7 +135,7 @@ func TestRunningTaskIsListedOnceAndFirst(t *testing.T) {
 
 	defer s.Close() //nolint:errcheck
 
-	require.NoError(t, m.Run(ctx, "Snapshot", "done", func(context.Context, uitask.Controller) error { return nil }))
+	require.NoError(t, m.Run(ctx, "r1", "Snapshot", "done", func(context.Context, uitask.Controller) error { return nil }))
 
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -144,7 +144,7 @@ func TestRunningTaskIsListedOnceAndFirst(t *testing.T) {
 	go func() {
 		defer close(done)
 
-		_ = m.Run(ctx, "Snapshot", "in progress", func(context.Context, uitask.Controller) error {
+		_ = m.Run(ctx, "r1", "Snapshot", "in progress", func(context.Context, uitask.Controller) error {
 			close(started)
 			<-release
 
@@ -179,8 +179,8 @@ func TestQueryWithoutHistoryUsesMemory(t *testing.T) {
 	ctx := context.Background()
 	m := uitask.NewManager(false)
 
-	require.NoError(t, m.Run(ctx, "Snapshot", "a", func(context.Context, uitask.Controller) error { return nil }))
-	require.Error(t, m.Run(ctx, "Restore", "b", func(context.Context, uitask.Controller) error { return errors.New("x") }))
+	require.NoError(t, m.Run(ctx, "r1", "Snapshot", "a", func(context.Context, uitask.Controller) error { return nil }))
+	require.Error(t, m.Run(ctx, "r1", "Restore", "b", func(context.Context, uitask.Controller) error { return errors.New("x") }))
 
 	got, total, err := m.QueryTasks(ctx, uitask.TaskQuery{Status: "FAILED"})
 	require.NoError(t, err)

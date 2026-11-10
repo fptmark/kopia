@@ -54,7 +54,7 @@ func testUITaskInternal(t *testing.T, ctx context.Context, m *uitask.Manager) {
 
 	var tid1a, tid1, tid2, tid3, tid4, tid5 string
 
-	m.Run(ctx, "some-kind", "test-1", func(ctx context.Context, ctrl uitask.Controller) error {
+	m.Run(ctx, "r1", "some-kind", "test-1", func(ctx context.Context, ctrl uitask.Controller) error {
 		tid1a = ctrl.CurrentTaskID()
 
 		tsk, ok := m.GetTask(tid1a)
@@ -161,7 +161,7 @@ func testUITaskInternal(t *testing.T, ctx context.Context, m *uitask.Manager) {
 		"eee",
 	})
 
-	m.Run(ctx, "some-kind", "test-2", func(ctx context.Context, ctrl uitask.Controller) error {
+	m.Run(ctx, "r1", "some-kind", "test-2", func(ctx context.Context, ctrl uitask.Controller) error {
 		tid2 = ctrl.CurrentTaskID()
 		verifyTaskList(t, m, map[string]uitask.Status{
 			tid1: uitask.StatusSuccess,
@@ -171,7 +171,7 @@ func testUITaskInternal(t *testing.T, ctx context.Context, m *uitask.Manager) {
 		return nil
 	})
 
-	m.Run(ctx, "some-kind", "test-3", func(ctx context.Context, ctrl uitask.Controller) error {
+	m.Run(ctx, "r1", "some-kind", "test-3", func(ctx context.Context, ctrl uitask.Controller) error {
 		tid3 = ctrl.CurrentTaskID()
 		verifyTaskList(t, m, map[string]uitask.Status{
 			tid1: uitask.StatusSuccess,
@@ -195,7 +195,7 @@ func testUITaskInternal(t *testing.T, ctx context.Context, m *uitask.Manager) {
 		tid3: uitask.StatusFailed,
 	})
 
-	m.Run(ctx, "some-kind", "test-4", func(ctx context.Context, ctrl uitask.Controller) error {
+	m.Run(ctx, "r1", "some-kind", "test-4", func(ctx context.Context, ctrl uitask.Controller) error {
 		tid4 = ctrl.CurrentTaskID()
 		return nil
 	})
@@ -207,7 +207,7 @@ func testUITaskInternal(t *testing.T, ctx context.Context, m *uitask.Manager) {
 		tid4: uitask.StatusSuccess,
 	})
 
-	m.Run(ctx, "some-kind", "test-5", func(ctx context.Context, ctrl uitask.Controller) error {
+	m.Run(ctx, "r1", "some-kind", "test-5", func(ctx context.Context, ctrl uitask.Controller) error {
 		tid5 = ctrl.CurrentTaskID()
 		return nil
 	})
@@ -269,7 +269,7 @@ func TestUITaskCancel_AfterOnCancel(t *testing.T) {
 
 	var tid string
 
-	m.Run(ctx, "some-kind", "test-1", func(ctx context.Context, ctrl uitask.Controller) error {
+	m.Run(ctx, "r1", "some-kind", "test-1", func(ctx context.Context, ctrl uitask.Controller) error {
 		tid = ctrl.CurrentTaskID()
 
 		// send my task ID to the goroutine which will cancel our task
@@ -310,7 +310,7 @@ func TestUITaskCancel_BeforeOnCancel(t *testing.T) {
 
 	var tid string
 
-	m.Run(ctx, "some-kind", "test-1", func(ctx context.Context, ctrl uitask.Controller) error {
+	m.Run(ctx, "r1", "some-kind", "test-1", func(ctx context.Context, ctrl uitask.Controller) error {
 		// send my task ID to the goroutine which will cancel our task
 		tid = ctrl.CurrentTaskID()
 		ch <- tid

@@ -33,7 +33,7 @@ func TestRunCancelsATaskThatStalls(t *testing.T) {
 
 	canceledCtx := make(chan struct{})
 
-	err := m.Run(context.Background(), "Verify", "stalls forever", func(ctx context.Context, ctrl Controller) error {
+	err := m.Run(context.Background(), "r1", "Verify", "stalls forever", func(ctx context.Context, ctrl Controller) error {
 		ctx, cancel := context.WithCancel(ctx)
 		ctrl.OnCancel(cancel)
 
@@ -68,7 +68,7 @@ func TestRunDoesNotCancelATaskThatKeepsTicking(t *testing.T) {
 
 	const ticks = 8
 
-	err := m.Run(context.Background(), "Verify", "keeps making progress", func(ctx context.Context, _ Controller) error {
+	err := m.Run(context.Background(), "r1", "Verify", "keeps making progress", func(ctx context.Context, _ Controller) error {
 		for range ticks {
 			time.Sleep(5 * time.Millisecond)
 			taskprogress.Tick(ctx)
@@ -98,7 +98,7 @@ func TestRunTurnsAReasonedCancellationIntoAFailure(t *testing.T) {
 
 	canceled := make(chan struct{})
 
-	err := m.Run(context.Background(), "Snapshot", "stalls, then winds down gracefully", func(ctx context.Context, ctrl Controller) error {
+	err := m.Run(context.Background(), "r1", "Snapshot", "stalls, then winds down gracefully", func(ctx context.Context, ctrl Controller) error {
 		ctrl.OnCancel(func() { close(canceled) })
 
 		<-canceled
@@ -127,7 +127,7 @@ func TestRunDoesNotFailAPlainUserCancel(t *testing.T) {
 		m.CancelTask(<-taskIDCh)
 	}()
 
-	err := m.Run(context.Background(), "Snapshot", "user stops this one", func(ctx context.Context, ctrl Controller) error {
+	err := m.Run(context.Background(), "r1", "Snapshot", "user stops this one", func(ctx context.Context, ctrl Controller) error {
 		taskIDCh <- ctrl.CurrentTaskID()
 
 		canceled := make(chan struct{})
@@ -161,7 +161,7 @@ func TestWatchForStallStopsItsGoroutineWhenTheTaskFinishesNormally(t *testing.T)
 	m := NewManager(false)
 	m.StallTimeout = func() time.Duration { return time.Hour } // would never fire within this test
 
-	err := m.Run(context.Background(), "Snapshot", "finishes fast", func(context.Context, Controller) error {
+	err := m.Run(context.Background(), "r1", "Snapshot", "finishes fast", func(context.Context, Controller) error {
 		return errors.New("boom")
 	})
 

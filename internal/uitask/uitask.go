@@ -50,7 +50,10 @@ const (
 
 // Info represents information about a task (running or finished).
 type Info struct {
-	TaskID       string                  `json:"id"`
+	TaskID string `json:"id"`
+	// RepoID is the connected-repo id this task ran against (see server.LegacyRepoID/requestContext.repoID
+	// in internal/server -- uitask has no dependency on that package, so this is just a plain string here).
+	RepoID       string                  `json:"repoId,omitempty"`
 	StartTime    time.Time               `json:"startTime"`
 	EndTime      *time.Time              `json:"endTime,omitempty"`
 	Kind         string                  `json:"kind"` // Maintenance, Snapshot, Restore, etc.
