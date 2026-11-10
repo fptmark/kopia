@@ -27,7 +27,7 @@ func handleTasksUpcoming(ctx context.Context, rc requestContext) (any, *apiError
 
 	out := []serverapi.UpcomingTask{}
 
-	for src, sm := range rc.srv.snapshotAllSourceManagers() {
+	for src, sm := range rc.srv.snapshotAllSourceManagers(rc.repoID) {
 		policies, err := policy.GetPolicyHierarchy(ctx, rc.rep, src, nil)
 		if err != nil {
 			continue

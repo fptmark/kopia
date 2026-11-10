@@ -27,7 +27,7 @@ func handleSourcesList(_ context.Context, rc requestContext) (any, *apiError) {
 		MultiUser:     multiUser,
 	}
 
-	for src, v := range rc.srv.snapshotAllSourceManagers() {
+	for src, v := range rc.srv.snapshotAllSourceManagers(rc.repoID) {
 		if sourceMatchesURLFilter(src, rc.req.URL.Query()) {
 			st := v.Status()
 			st.Overdue = sourceOverdue(st, clock.Now())
@@ -85,7 +85,7 @@ func handleSourcesCreate(ctx context.Context, rc requestContext) (any, *apiError
 		return nil, internalServerError(errors.Wrap(err, "unable to set initial policy"))
 	}
 
-	manager := rc.srv.getOrCreateSourceManager(ctx, sourceInfo)
+	manager := rc.srv.getOrCreateSourceManager(ctx, rc.repoID, sourceInfo)
 
 	if req.CreateSnapshot {
 		resp.SnapshotStarted = true

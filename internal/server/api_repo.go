@@ -128,7 +128,7 @@ func handleRepoCreate(ctx context.Context, rc requestContext) (any, *apiError) {
 		return nil, repoErrorToAPIError(err)
 	}
 
-	err = rc.srv.ConnectRepo(ctx, LegacyRepoID, newRepo)
+	err = rc.srv.ConnectRepo(ctx, rc.repoID, newRepo)
 	if err != nil {
 		return nil, repoErrorToAPIError(err)
 	}
@@ -201,7 +201,7 @@ func handleRepoConnect(ctx context.Context, rc requestContext) (any, *apiError) 
 	connOpts := rc.srv.getConnectOptions(req.ClientOptions)
 	opts := rc.srv.getOptions()
 
-	asyncTaskID, err := rc.srv.InitRepositoryAsync(ctx, "Connect",
+	asyncTaskID, err := rc.srv.InitRepositoryAsync(ctx, rc.repoID, "Connect",
 		func(ctx context.Context) (repo.Repository, error) {
 			if req.APIServer != nil {
 				return connectAPIServerAndOpen(ctx, req.APIServer, req.Password, connOpts, opts)
@@ -369,15 +369,15 @@ func connectAndOpen(ctx context.Context, conn blob.ConnectionInfo, password stri
 }
 
 func handleRepoDisconnect(ctx context.Context, rc requestContext) (any, *apiError) {
-	if err := rc.srv.disconnect(ctx); err != nil {
+	if err := rc.srv.disconnect(ctx, rc.repoID); err != nil {
 		return nil, internalServerError(err)
 	}
 
 	return &serverapi.Empty{}, nil
 }
 
-func (s *Server) disconnect(ctx context.Context) error {
-	if err := s.DisconnectRepo(ctx, LegacyRepoID); err != nil {
+func (s *Server) disconnect(ctx context.Context, id string) error {
+	if err := s.DisconnectRepo(ctx, id); err != nil {
 		return err
 	}
 

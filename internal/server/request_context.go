@@ -17,25 +17,25 @@ import (
 
 //nolint:interfacebloat
 type serverInterface interface {
-	deleteSourceManager(ctx context.Context, src snapshot.SourceInfo) bool
+	deleteSourceManager(ctx context.Context, id string, src snapshot.SourceInfo) bool
 	generateShortTermAuthCookie(username string, now time.Time) (string, error)
 	isAuthCookieValid(username, cookieValue string) bool
 	getAuthorizer() auth.Authorizer
 	getAuthenticator() auth.Authenticator
 	getOptions() *Options
-	snapshotAllSourceManagers() map[snapshot.SourceInfo]*sourceManager
+	snapshotAllSourceManagers(id string) map[snapshot.SourceInfo]*sourceManager
 	taskManager() *uitask.Manager
 	Refresh()
-	getMountController(ctx context.Context, rep repo.Repository, oid object.ID, createIfNotFound bool) (mount.Controller, error)
-	deleteMount(oid object.ID)
-	listMounts() map[object.ID]mount.Controller
-	disconnect(ctx context.Context) error
+	getMountController(ctx context.Context, id string, rep repo.Repository, oid object.ID, createIfNotFound bool) (mount.Controller, error)
+	deleteMount(id string, oid object.ID)
+	listMounts(id string) map[object.ID]mount.Controller
+	disconnect(ctx context.Context, id string) error
 	requestShutdown(ctx context.Context)
-	getOrCreateSourceManager(ctx context.Context, src snapshot.SourceInfo) *sourceManager
+	getOrCreateSourceManager(ctx context.Context, id string, src snapshot.SourceInfo) *sourceManager
 	getInitRepositoryTaskID() string
 	getConnectOptions(cliOpts repo.ClientOptions) *repo.ConnectOptions
 	ConnectRepo(ctx context.Context, id string, rep repo.Repository) error
-	InitRepositoryAsync(ctx context.Context, mode string, initializer InitRepositoryFunc, wait bool) (string, error)
+	InitRepositoryAsync(ctx context.Context, id string, mode string, initializer InitRepositoryFunc, wait bool) (string, error)
 	rootContext() context.Context
 }
 
@@ -45,6 +45,11 @@ type requestContext struct {
 	body []byte
 	rep  repo.Repository
 	srv  serverInterface
+
+	// repoID is the connected-repo id this request resolved to: whatever {repoID} the matched route
+	// supplied, or LegacyRepoID when the route carries none (every route does, until a later step
+	// registers the /api/v1/repos/{repoID}/... alias -- see captureRequestContext).
+	repoID string
 }
 
 func (r *requestContext) muxVar(s string) string {

@@ -19,7 +19,7 @@ func handleMountCreate(ctx context.Context, rc requestContext) (any, *apiError) 
 		return nil, requestError(serverapi.ErrorMalformedRequest, "unable to parse OID")
 	}
 
-	c, err := rc.srv.getMountController(ctx, rc.rep, oid, true)
+	c, err := rc.srv.getMountController(ctx, rc.repoID, rc.rep, oid, true)
 	if err != nil {
 		return nil, internalServerError(err)
 	}
@@ -38,7 +38,7 @@ func handleMountGet(ctx context.Context, rc requestContext) (any, *apiError) {
 		return nil, requestError(serverapi.ErrorMalformedRequest, "invalid root object ID")
 	}
 
-	c, err := rc.srv.getMountController(ctx, rc.rep, oid, false)
+	c, err := rc.srv.getMountController(ctx, rc.repoID, rc.rep, oid, false)
 	if err != nil {
 		return nil, internalServerError(err)
 	}
@@ -59,7 +59,7 @@ func handleMountDelete(ctx context.Context, rc requestContext) (any, *apiError) 
 		return nil, requestError(serverapi.ErrorMalformedRequest, "invalid root object ID")
 	}
 
-	c, err := rc.srv.getMountController(ctx, rc.rep, oid, false)
+	c, err := rc.srv.getMountController(ctx, rc.repoID, rc.rep, oid, false)
 	if err != nil {
 		return nil, internalServerError(err)
 	}
@@ -72,7 +72,7 @@ func handleMountDelete(ctx context.Context, rc requestContext) (any, *apiError) 
 		return nil, internalServerError(err)
 	}
 
-	rc.srv.deleteMount(oid)
+	rc.srv.deleteMount(rc.repoID, oid)
 
 	return &serverapi.Empty{}, nil
 }
@@ -82,7 +82,7 @@ func handleMountList(_ context.Context, rc requestContext) (any, *apiError) {
 		Items: []*serverapi.MountedSnapshot{},
 	}
 
-	for oid, c := range rc.srv.listMounts() {
+	for oid, c := range rc.srv.listMounts(rc.repoID) {
 		res.Items = append(res.Items, &serverapi.MountedSnapshot{
 			Path: c.MountPath(),
 			Root: oid,

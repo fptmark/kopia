@@ -222,7 +222,7 @@ func (c *commandServerStart) initRepositoryPossiblyAsync(ctx context.Context, sr
 		initialize = server.RetryInitRepository(initialize)
 	}
 
-	if _, err := srv.InitRepositoryAsync(ctx, "Open", initialize, !c.asyncRepoConnect); err != nil {
+	if _, err := srv.InitRepositoryAsync(ctx, server.LegacyRepoID, "Open", initialize, !c.asyncRepoConnect); err != nil {
 		return errors.Wrap(err, "unable to initialize repository")
 	}
 

@@ -12,15 +12,14 @@ import (
 	"github.com/kopia/kopia/snapshot/snapshotfs"
 )
 
-// getMountController, listMounts and deleteMount keep their pre-multi-repo signatures -- callers (HTTP
-// handlers, via serverInterface) have no repo ID to pass yet, since request routing doesn't carry one
-// until a later stage. They resolve LegacyRepoID internally instead, and gracefully no-op (as they always
-// have) when nothing is connected.
-func (s *Server) getMountController(ctx context.Context, rep repo.Repository, oid object.ID, createIfNotFound bool) (mount.Controller, error) {
+// getMountController, listMounts and deleteMount take the connected-repo id their caller resolved (see
+// requestContext.repoID) instead of always resolving LegacyRepoID themselves, and gracefully no-op (as
+// they always have) when nothing is connected under that id.
+func (s *Server) getMountController(ctx context.Context, id string, rep repo.Repository, oid object.ID, createIfNotFound bool) (mount.Controller, error) {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
 
-	cr := s.legacyRepo()
+	cr := s.repos[id]
 	if cr == nil {
 		return nil, errors.New("not connected to a repository")
 	}
@@ -46,11 +45,11 @@ func (s *Server) getMountController(ctx context.Context, rep repo.Repository, oi
 	return c, nil
 }
 
-func (s *Server) listMounts() map[object.ID]mount.Controller {
+func (s *Server) listMounts(id string) map[object.ID]mount.Controller {
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
 
-	cr := s.legacyRepo()
+	cr := s.repos[id]
 	if cr == nil {
 		return map[object.ID]mount.Controller{}
 	}
@@ -58,11 +57,11 @@ func (s *Server) listMounts() map[object.ID]mount.Controller {
 	return maps.Clone(cr.mounts)
 }
 
-func (s *Server) deleteMount(oid object.ID) {
+func (s *Server) deleteMount(id string, oid object.ID) {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
 
-	if cr := s.legacyRepo(); cr != nil {
+	if cr := s.repos[id]; cr != nil {
 		delete(cr.mounts, oid)
 	}
 }

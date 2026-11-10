@@ -113,14 +113,14 @@ func handleDeleteSnapshots(ctx context.Context, rc requestContext) (any, *apiErr
 		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request")
 	}
 
-	sm := rc.srv.snapshotAllSourceManagers()[req.SourceInfo]
+	sm := rc.srv.snapshotAllSourceManagers(rc.repoID)[req.SourceInfo]
 	if sm == nil {
 		return nil, requestError(serverapi.ErrorNotFound, "unknown source")
 	}
 
 	// stop source manager and remove from map
 	if req.DeleteSourceAndPolicy {
-		if !rc.srv.deleteSourceManager(ctx, req.SourceInfo) {
+		if !rc.srv.deleteSourceManager(ctx, rc.repoID, req.SourceInfo) {
 			return nil, requestError(serverapi.ErrorNotFound, "unknown source")
 		}
 	}
@@ -246,19 +246,19 @@ func forAllSourceManagersMatchingURLFilter(ctx context.Context, managers map[sna
 }
 
 func handleUpload(ctx context.Context, rc requestContext) (any, *apiError) {
-	return forAllSourceManagersMatchingURLFilter(ctx, rc.srv.snapshotAllSourceManagers(), (*sourceManager).upload, rc.req.URL.Query())
+	return forAllSourceManagersMatchingURLFilter(ctx, rc.srv.snapshotAllSourceManagers(rc.repoID), (*sourceManager).upload, rc.req.URL.Query())
 }
 
 func handleCancel(ctx context.Context, rc requestContext) (any, *apiError) {
-	return forAllSourceManagersMatchingURLFilter(ctx, rc.srv.snapshotAllSourceManagers(), (*sourceManager).cancel, rc.req.URL.Query())
+	return forAllSourceManagersMatchingURLFilter(ctx, rc.srv.snapshotAllSourceManagers(rc.repoID), (*sourceManager).cancel, rc.req.URL.Query())
 }
 
 func handlePause(ctx context.Context, rc requestContext) (any, *apiError) {
-	return forAllSourceManagersMatchingURLFilter(ctx, rc.srv.snapshotAllSourceManagers(), (*sourceManager).pause, rc.req.URL.Query())
+	return forAllSourceManagersMatchingURLFilter(ctx, rc.srv.snapshotAllSourceManagers(rc.repoID), (*sourceManager).pause, rc.req.URL.Query())
 }
 
 func handleResume(ctx context.Context, rc requestContext) (any, *apiError) {
-	return forAllSourceManagersMatchingURLFilter(ctx, rc.srv.snapshotAllSourceManagers(), (*sourceManager).resume, rc.req.URL.Query())
+	return forAllSourceManagersMatchingURLFilter(ctx, rc.srv.snapshotAllSourceManagers(rc.repoID), (*sourceManager).resume, rc.req.URL.Query())
 }
 
 func uniqueSnapshots(rows []*serverapi.Snapshot) []*serverapi.Snapshot {
