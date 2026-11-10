@@ -61,7 +61,7 @@ func exclusionTarget(si snapshot.SourceInfo) string {
 }
 
 // localSources lists the snapshot sources of this host and user that are known to the server or have a policy.
-func (s *Server) exclusionSources(ctx context.Context, rep repo.Repository) ([]snapshot.SourceInfo, error) {
+func (s *Server) exclusionSources(ctx context.Context, id string, rep repo.Repository) ([]snapshot.SourceInfo, error) {
 	opts := rep.ClientOptions()
 	seen := map[snapshot.SourceInfo]bool{}
 
@@ -71,7 +71,7 @@ func (s *Server) exclusionSources(ctx context.Context, rep repo.Repository) ([]s
 		}
 	}
 
-	for si := range s.snapshotAllSourceManagers() {
+	for si := range s.snapshotAllSourceManagers(id) {
 		add(si)
 	}
 
@@ -145,7 +145,7 @@ func setDefinedIgnore(ctx context.Context, rep repo.Repository, si snapshot.Sour
 }
 
 // ensureExclusionsImported sets the rules up from the ignore lists the policies have now, once.
-func (s *Server) ensureExclusionsImported(ctx context.Context, rep repo.Repository) error {
+func (s *Server) ensureExclusionsImported(ctx context.Context, id string, rep repo.Repository) error {
 	store := s.exclusions
 	if store == nil || store.Imported() {
 		return nil
@@ -156,7 +156,7 @@ func (s *Server) ensureExclusionsImported(ctx context.Context, rep repo.Reposito
 		return err
 	}
 
-	sources, err := s.exclusionSources(ctx, rep)
+	sources, err := s.exclusionSources(ctx, id, rep)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ type exclusionDrift struct {
 }
 
 // exclusionDriftReport compares, for the global policy and every source, the list Kopia uses with the rules.
-func (s *Server) exclusionDriftReport(ctx context.Context, rep repo.Repository) ([]exclusionDrift, error) {
+func (s *Server) exclusionDriftReport(ctx context.Context, id string, rep repo.Repository) ([]exclusionDrift, error) {
 	store := s.exclusions
 	out := []exclusionDrift{}
 
@@ -287,7 +287,7 @@ func (s *Server) exclusionDriftReport(ctx context.Context, rep repo.Repository) 
 
 	check(policy.GlobalPolicySourceInfo, store.GlobalPatterns(), global)
 
-	sources, err := s.exclusionSources(ctx, rep)
+	sources, err := s.exclusionSources(ctx, id, rep)
 	if err != nil {
 		return nil, err
 	}
@@ -318,12 +318,12 @@ func exclusionDriftSummary(d []exclusionDrift) string {
 // exclusionCheck is the health check that Kopia's policies still say what the rules say. It reports nothing
 // (ok is false) when the rules are not set up or not imported yet, since there is nothing to compare with, and
 // it only fails once the rules have been applied: before that the policies are expected to differ.
-func (s *Server) exclusionCheck(ctx context.Context, rep repo.Repository) (verifyCheck, bool) {
+func (s *Server) exclusionCheck(ctx context.Context, id string, rep repo.Repository) (verifyCheck, bool) {
 	if s.exclusions == nil || !s.exclusions.Imported() {
 		return verifyCheck{}, false
 	}
 
-	drift, err := s.exclusionDriftReport(ctx, rep)
+	drift, err := s.exclusionDriftReport(ctx, id, rep)
 	if err != nil {
 		return failed(checkExclusions, "unable to compare: "+err.Error()), true
 	}

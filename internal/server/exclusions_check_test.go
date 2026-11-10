@@ -40,13 +40,13 @@ func TestExclusionHealthCheckWaitsForTheRulesToBeApplied(t *testing.T) {
 	srv := &Server{exclusions: store}
 
 	// nothing is set up yet: no check
-	_, ok := srv.exclusionCheck(ctx, env.Repository)
+	_, ok := srv.exclusionCheck(ctx, LegacyRepoID, env.Repository)
 	require.False(t, ok)
 
-	require.NoError(t, srv.ensureExclusionsImported(ctx, env.Repository))
+	require.NoError(t, srv.ensureExclusionsImported(ctx, LegacyRepoID, env.Repository))
 
 	// /home does not follow the global rule, but nothing has been applied, so that is not a failure
-	c, ok := srv.exclusionCheck(ctx, env.Repository)
+	c, ok := srv.exclusionCheck(ctx, LegacyRepoID, env.Repository)
 	require.True(t, ok)
 	require.True(t, c.OK, c.Detail)
 	require.Contains(t, c.Detail, "not applied")
@@ -54,7 +54,7 @@ func TestExclusionHealthCheckWaitsForTheRulesToBeApplied(t *testing.T) {
 	_, err = srv.applyExclusions(ctx, env.Repository, []snapshot.SourceInfo{home}, true)
 	require.NoError(t, err)
 
-	c, _ = srv.exclusionCheck(ctx, env.Repository)
+	c, _ = srv.exclusionCheck(ctx, LegacyRepoID, env.Repository)
 	require.True(t, c.OK, c.Detail)
 	require.Contains(t, c.Detail, "in force")
 
@@ -68,7 +68,7 @@ func TestExclusionHealthCheckWaitsForTheRulesToBeApplied(t *testing.T) {
 		return policy.SetPolicy(ctx, w, policy.GlobalPolicySourceInfo, g)
 	}))
 
-	c, _ = srv.exclusionCheck(ctx, env.Repository)
+	c, _ = srv.exclusionCheck(ctx, LegacyRepoID, env.Repository)
 	require.False(t, c.OK)
 	require.Contains(t, c.Detail, "missing")
 }

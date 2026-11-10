@@ -149,7 +149,9 @@ func freshnessLimit(p policy.SchedulingPolicy) time.Duration {
 
 // limitFor returns the freshness limit of a source, following its current schedule.
 func (v *verifier) limitFor(src snapshot.SourceInfo) time.Duration {
-	if sm, ok := v.srv.snapshotAllSourceManagers()[src]; ok {
+	// verify is still Server-scoped, single-repo (see its doc comment in server.go), so it always targets
+	// LegacyRepoID -- the same existing, documented limitation, not a new one.
+	if sm, ok := v.srv.snapshotAllSourceManagers(LegacyRepoID)[src]; ok {
 		return freshnessLimit(sm.Status().SchedulingPolicy)
 	}
 
@@ -721,7 +723,7 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 
 	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.srv.ignoredErrors())...)
 
-	if c, ok := v.srv.exclusionCheck(ctx, v.rep); ok {
+	if c, ok := v.srv.exclusionCheck(ctx, LegacyRepoID, v.rep); ok {
 		checks = append(checks, c)
 	}
 

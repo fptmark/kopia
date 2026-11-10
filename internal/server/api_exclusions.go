@@ -54,16 +54,16 @@ func handleExclusionsList(ctx context.Context, rc requestContext) (any, *apiErro
 		return nil, apiErr
 	}
 
-	if err := srv.ensureExclusionsImported(ctx, rc.rep); err != nil {
+	if err := srv.ensureExclusionsImported(ctx, rc.repoID, rc.rep); err != nil {
 		return nil, internalServerError(err)
 	}
 
-	sources, err := srv.exclusionSources(ctx, rc.rep)
+	sources, err := srv.exclusionSources(ctx, rc.repoID, rc.rep)
 	if err != nil {
 		return nil, internalServerError(err)
 	}
 
-	drift, err := srv.exclusionDriftReport(ctx, rc.rep)
+	drift, err := srv.exclusionDriftReport(ctx, rc.repoID, rc.rep)
 	if err != nil {
 		return nil, internalServerError(err)
 	}
@@ -116,8 +116,8 @@ type exclusionAddResponse struct {
 }
 
 // sourcesAffectedBy returns the sources a change to these rules touches, and whether the global policy is.
-func (s *Server) sourcesAffectedBy(ctx context.Context, rep repo.Repository, rules []exclusion.Rule) (srcs []snapshot.SourceInfo, global bool, _ error) {
-	all, err := s.exclusionSources(ctx, rep)
+func (s *Server) sourcesAffectedBy(ctx context.Context, id string, rep repo.Repository, rules []exclusion.Rule) (srcs []snapshot.SourceInfo, global bool, _ error) {
+	all, err := s.exclusionSources(ctx, id, rep)
 	if err != nil {
 		return nil, false, err
 	}
@@ -169,7 +169,7 @@ func handleExclusionsAdd(ctx context.Context, rc requestContext) (any, *apiError
 		}
 	}
 
-	if err := srv.ensureExclusionsImported(ctx, rc.rep); err != nil {
+	if err := srv.ensureExclusionsImported(ctx, rc.repoID, rc.rep); err != nil {
 		return nil, internalServerError(err)
 	}
 
@@ -195,7 +195,7 @@ func handleExclusionsAdd(ctx context.Context, rc requestContext) (any, *apiError
 		return out, nil
 	}
 
-	srcs, global, err := srv.sourcesAffectedBy(ctx, rc.rep, touched)
+	srcs, global, err := srv.sourcesAffectedBy(ctx, rc.repoID, rc.rep, touched)
 	if err != nil {
 		return nil, internalServerError(err)
 	}
@@ -234,7 +234,7 @@ func handleExclusionsRemove(ctx context.Context, rc requestContext) (any, *apiEr
 
 	out := &exclusionRemoveResponse{Removed: rule, Changes: []exclusionChange{}}
 
-	srcs, global, err := srv.sourcesAffectedBy(ctx, rc.rep, []exclusion.Rule{rule})
+	srcs, global, err := srv.sourcesAffectedBy(ctx, rc.repoID, rc.rep, []exclusion.Rule{rule})
 	if err != nil {
 		return nil, internalServerError(err)
 	}
@@ -307,7 +307,7 @@ func handleExclusionsReconcile(ctx context.Context, rc requestContext) (any, *ap
 		}
 	}
 
-	all, err := srv.exclusionSources(ctx, rc.rep)
+	all, err := srv.exclusionSources(ctx, rc.repoID, rc.rep)
 	if err != nil {
 		return nil, internalServerError(err)
 	}
@@ -545,7 +545,7 @@ func handleExclusionsCovered(ctx context.Context, rc requestContext) (any, *apiE
 		return nil, requestError(serverapi.ErrorMalformedRequest, "a source and up to 2000 paths are required")
 	}
 
-	if err := srv.ensureExclusionsImported(ctx, rc.rep); err != nil {
+	if err := srv.ensureExclusionsImported(ctx, rc.repoID, rc.rep); err != nil {
 		return nil, internalServerError(err)
 	}
 
