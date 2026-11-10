@@ -220,8 +220,35 @@ const schemaV9 = `
 ALTER TABLE tasks ADD COLUMN cancel_reason TEXT NOT NULL DEFAULT '';
 `
 
+// schemaV10 adds a repo_id column to the three tables that have no other way to tell which connected repo
+// a row belongs to: tasks, snapshot_verifications, and storage_usage (see multi-repo-implementation-plan.md's
+// Stage 3b notes for why these three and not the other seven -- the rest are FK-scoped to one of these
+// three, or are notifyHub's own exclusive tables left for a later stage). Existing rows backfill to
+// "default" -- server.LegacyRepoID's literal value, hardcoded here rather than imported to avoid a
+// taskstore -> server import cycle; it's the one repo id that has ever written anything before this
+// migration. storage_usage's natural key changes from computed_at alone to (repo_id, computed_at), since
+// two repos recording at the same instant would otherwise still collide -- SQLite's ALTER TABLE can't
+// change a PRIMARY KEY, so that table is rebuilt instead.
+const schemaV10 = `
+ALTER TABLE tasks ADD COLUMN repo_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE snapshot_verifications ADD COLUMN repo_id TEXT NOT NULL DEFAULT 'default';
+
+CREATE TABLE storage_usage_new (
+	repo_id     TEXT    NOT NULL DEFAULT 'default',
+	computed_at INTEGER NOT NULL, -- unix nanoseconds, UTC
+	total_bytes INTEGER NOT NULL,
+	blob_count  INTEGER NOT NULL,
+	elapsed_ms  INTEGER NOT NULL,
+	PRIMARY KEY (repo_id, computed_at)
+);
+INSERT INTO storage_usage_new (repo_id, computed_at, total_bytes, blob_count, elapsed_ms)
+	SELECT 'default', computed_at, total_bytes, blob_count, elapsed_ms FROM storage_usage;
+DROP TABLE storage_usage;
+ALTER TABLE storage_usage_new RENAME TO storage_usage;
+`
+
 // migrations are applied in order; the database version is the number applied.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9} //nolint:gochecknoglobals
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10} //nolint:gochecknoglobals
 
 func (s *Store) migrate() error {
 	var v int
