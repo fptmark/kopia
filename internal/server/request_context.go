@@ -32,7 +32,7 @@ type serverInterface interface {
 	disconnect(ctx context.Context, id string) error
 	requestShutdown(ctx context.Context)
 	getOrCreateSourceManager(ctx context.Context, id string, src snapshot.SourceInfo) *sourceManager
-	getInitRepositoryTaskID() string
+	getInitRepositoryTaskID(id string) string
 	getConnectOptions(cliOpts repo.ClientOptions) *repo.ConnectOptions
 	ConnectRepo(ctx context.Context, id string, rep repo.Repository) error
 	InitRepositoryAsync(ctx context.Context, id string, mode string, initializer InitRepositoryFunc, wait bool) (string, error)

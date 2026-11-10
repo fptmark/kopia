@@ -79,7 +79,10 @@ type Server struct {
 
 	initTaskMutex sync.Mutex
 	// +checklocks:initTaskMutex
-	initRepositoryTaskID string // non-empty - repository is currently being opened.
+	// initRepositoryTaskID is keyed by repo id; a non-empty entry means that repo is currently being
+	// opened. Per-id so two concurrent InitRepositoryAsync calls for two different ids don't clobber or
+	// clear each other's task id (see InitRepositoryAsync/getInitRepositoryTaskID).
+	initRepositoryTaskID map[string]string
 
 	serverMutex sync.RWMutex
 
@@ -1067,18 +1070,18 @@ type Options struct {
 // InitRepositoryFunc is a function that attempts to connect to/open repository.
 type InitRepositoryFunc func(ctx context.Context) (repo.Repository, error)
 
-func (s *Server) setInitRepositoryTaskID(taskID string) {
+func (s *Server) setInitRepositoryTaskID(id, taskID string) {
 	s.initTaskMutex.Lock()
 	defer s.initTaskMutex.Unlock()
 
-	s.initRepositoryTaskID = taskID
+	s.initRepositoryTaskID[id] = taskID
 }
 
-func (s *Server) getInitRepositoryTaskID() string {
+func (s *Server) getInitRepositoryTaskID(id string) string {
 	s.initTaskMutex.Lock()
 	defer s.initTaskMutex.Unlock()
 
-	return s.initRepositoryTaskID
+	return s.initRepositoryTaskID[id]
 }
 
 // InitRepositoryAsync starts a task that initializes the repository by invoking the provided callback
@@ -1095,10 +1098,10 @@ func (s *Server) InitRepositoryAsync(ctx context.Context, id, mode string, initi
 	go s.taskmgr.Run(ctx, "Repository", mode, func(ctx context.Context, ctrl uitask.Controller) error {
 		// we're still holding a lock, until wg.Done(), so no lock around this is needed.
 		taskID = ctrl.CurrentTaskID()
-		s.setInitRepositoryTaskID(taskID)
+		s.setInitRepositoryTaskID(id, taskID)
 		wg.Done()
 
-		defer s.setInitRepositoryTaskID("")
+		defer s.setInitRepositoryTaskID(id, "")
 
 		cctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -1525,6 +1528,7 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 		rootctx:              ctx,
 		options:              *options,
 		repos:                map[string]*connectedRepo{},
+		initRepositoryTaskID: map[string]string{},
 		maxParallelSnapshots: 1,
 		grpcServerState:      makeGRPCServerState(options.MaxConcurrency),
 		authenticator:        options.Authenticator,
