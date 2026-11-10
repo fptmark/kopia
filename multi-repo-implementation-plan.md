@@ -3,9 +3,49 @@
 **Status: Stage 1 complete and committed (6 incremental steps, each its own
 build+test+commit — see `scheduler-design.md` §10 and the `server` submodule
 history). `go build`/`go vet`/`go test -race` all green across
-`internal/server`, `internal/servertesting`, and `cli`. This is a staged
-plan; Stage 1 is the only part designed in detail below. Later stages are
-listed for context only and not started.**
+`internal/server`, `internal/servertesting`, and `cli`. Stage 2 (below) is
+also complete. This is a staged plan; Stages 1 and 2 are the only parts
+designed in detail. Later stages are listed for context only and not
+started.**
+
+## Stage 2: thread a repo ID through HTTP requests — complete
+
+Full design, deviations, and deferred items are in the Stage 2 plan
+(`/Users/markmalamut/.claude/plans/reactive-painting-moon.md` at the time it
+was written; summarized here since that file isn't part of this repo).
+
+**What shipped:** `requestContext.repoID` + `captureRequestContext` resolve
+`mux.Vars(r)["repoID"]`, falling back to `LegacyRepoID` when absent. A new
+`registerAPI` helper registers every route in `SetupHTMLUIAPIHandlers`/
+`SetupControlAPIHandlers` twice: once at its existing path (unchanged
+behavior) and once nested under `/api/v1/repos/{repoID}/...` (new). The six
+source/mount accessor methods, `InitRepositoryAsync`, and `disconnect` all
+take an explicit `id string` now instead of resolving `LegacyRepoID`
+internally. New capstone test (`multi_repo_routing_test.go`) proves this
+through real HTTP requests against the real `mux.Router`, not just internal
+struct pokes.
+
+**Deviations/corrections found during implementation** (beyond the
+additive-aliasing decision made before starting, which held as planned):
+- The `id` threading went one layer deeper than the six accessor methods
+  alone: `exclusions.go`'s `exclusionSources`/`ensureExclusionsImported`/
+  `exclusionDriftReport`/`exclusionCheck` and `api_exclusions.go`'s
+  `sourcesAffectedBy` all transitively call `snapshotAllSourceManagers`, so
+  each needed the same `id string` parameter threaded through. Caught by the
+  compiler (`go vet`), not missed silently.
+- `verifier.go`'s two call sites of now-id-taking methods
+  (`snapshotAllSourceManagers`, `exclusionCheck`) pass `LegacyRepoID`
+  explicitly — correct and unchanged behavior, since `verify` stays
+  Server-scoped/single-repo per Stage 1's own documented limitation.
+- One test file did need an edit after all (the plan's "no existing tests
+  need editing" claim was accurate for the six accessor methods and
+  `InitRepositoryAsync`/`disconnect`, but not for this exclusions chain
+  found during implementation): `exclusions_check_test.go`'s direct calls to
+  `exclusionCheck`/`ensureExclusionsImported` needed `LegacyRepoID` added.
+- `disconnect(ctx, id)` turned out to have exactly one caller
+  (`handleRepoDisconnect`), not two as planned — `requestShutdown` (the
+  server's full-process shutdown path) is a separate, unrelated mechanism
+  that never called `disconnect` at all.
 
 ### Stage 1 completion notes (deviations from the original sketch, and why)
 
