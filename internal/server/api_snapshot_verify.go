@@ -86,7 +86,7 @@ func handleSnapshotsVerify(ctx context.Context, rc requestContext) (any, *apiErr
 			return nil, requestError(serverapi.ErrorMalformedRequest, "an incomplete snapshot cannot be verified")
 		}
 
-		if srv.startSnapshotVerify(ctx, rc.rep, m, req.Mode, req.Percent) {
+		if srv.startSnapshotVerify(ctx, rc.repoID, rc.rep, m, req.Mode, req.Percent) {
 			out.Started = append(out.Started, string(m.ID))
 		} else {
 			out.Skipped = append(out.Skipped, string(m.ID))

@@ -113,7 +113,7 @@ func (g *snapVerifyRegistry) list(ids []string) []runningVerify {
 
 // startSnapshotVerify queues the verification of one snapshot as a Verify task and returns at once. It reports
 // false when that verification is already queued or running.
-func (s *Server) startSnapshotVerify(ctx context.Context, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) bool {
+func (s *Server) startSnapshotVerify(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) bool {
 	rv := &runningVerify{
 		SnapshotID: string(m.ID), Source: m.Source.String(), Mode: mode, Percent: percent, State: "queued", StartedAt: clock.Now(),
 	}
@@ -127,7 +127,7 @@ func (s *Server) startSnapshotVerify(ctx context.Context, rep repo.Repository, m
 	go func() {
 		defer s.snapVerifs.remove(rv)
 
-		_ = s.runQueuedVerify(ctx, rep, m, rv)
+		_ = s.runQueuedVerify(ctx, id, rep, m, rv)
 	}()
 
 	return true
@@ -137,7 +137,7 @@ func (s *Server) startSnapshotVerify(ctx context.Context, rep repo.Repository, m
 // own (the scheduled-verify retry loop, which needs a fresh one per attempt): it reports false instead of
 // running when the same snapshot+mode is already queued or running elsewhere (e.g. a manual Verify click
 // racing the same cycle), rather than silently skipping the attempt.
-func (s *Server) runQueuedVerifyOnce(ctx context.Context, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) error {
+func (s *Server) runQueuedVerifyOnce(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) error {
 	rv := &runningVerify{
 		SnapshotID: string(m.ID), Source: m.Source.String(), Mode: mode, Percent: percent, State: "queued", StartedAt: clock.Now(),
 	}
@@ -148,13 +148,13 @@ func (s *Server) runQueuedVerifyOnce(ctx context.Context, rep repo.Repository, m
 
 	defer s.snapVerifs.remove(rv)
 
-	return s.runQueuedVerify(ctx, rep, m, rv)
+	return s.runQueuedVerify(ctx, id, rep, m, rv)
 }
 
 // runQueuedVerify waits its turn (one verify at a time against the repo: they all read from the same
 // storage, and two at once would only slow each other down), then runs it as a recorded task and returns
 // the task's error.
-func (s *Server) runQueuedVerify(ctx context.Context, rep repo.Repository, m *snapshot.Manifest, rv *runningVerify) error {
+func (s *Server) runQueuedVerify(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, rv *runningVerify) error {
 	gate := s.snapVerifs.turn()
 	gate <- struct{}{}
 
@@ -169,8 +169,8 @@ func (s *Server) runQueuedVerify(ctx context.Context, rep repo.Repository, m *sn
 
 	desc := fmt.Sprintf("Verify snapshot of %v from %v (%v)", m.Source.Path, m.StartTime.ToTime().Local().Format("2006-01-02 15:04"), describeVerifyMode(rv.Mode, rv.Percent))
 
-	return s.taskmgr.Run(ctx, "Verify", desc, func(ctx context.Context, ctrl uitask.Controller) error {
-		return s.runSnapshotVerify(ctx, ctrl, rep, m, rv)
+	return s.taskmgr.Run(ctx, id, "Verify", desc, func(ctx context.Context, ctrl uitask.Controller) error {
+		return s.runSnapshotVerify(ctx, id, ctrl, rep, m, rv)
 	})
 }
 
@@ -185,7 +185,7 @@ func describeVerifyMode(mode string, percent float64) string {
 	}
 }
 
-func (s *Server) runSnapshotVerify(ctx context.Context, ctrl uitask.Controller, rep repo.Repository, m *snapshot.Manifest, rv *runningVerify) error {
+func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.Controller, rep repo.Repository, m *snapshot.Manifest, rv *runningVerify) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -306,7 +306,7 @@ func (s *Server) runSnapshotVerify(ctx context.Context, ctrl uitask.Controller, 
 }
 
 // verifyNewData verifies a snapshot just saved, in the mode the setting names, when the setting asks for it and the snapshot was saved.
-func (s *Server) verifyNewData(ctx context.Context, rep repo.Repository, m *snapshot.Manifest, snapshotErr error) {
+func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, snapshotErr error) {
 	if snapshotErr != nil || m.ID == "" || m.IncompleteReason != "" || m.RootEntry == nil {
 		return
 	}
@@ -335,5 +335,5 @@ func (s *Server) verifyNewData(ctx context.Context, rep repo.Repository, m *snap
 		}
 	}
 
-	s.startSnapshotVerify(ctx, rep, &cp, mode, percent)
+	s.startSnapshotVerify(ctx, id, rep, &cp, mode, percent)
 }

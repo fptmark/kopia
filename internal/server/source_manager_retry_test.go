@@ -39,7 +39,7 @@ type retryTestSMServer struct {
 	willExhaustCalls []bool
 }
 
-func (s *retryTestSMServer) runSnapshotTask(_ context.Context, _ snapshot.SourceInfo, _ repo.Repository, willExhaustRetriesOnFailure bool, _ func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
+func (s *retryTestSMServer) runSnapshotTask(_ context.Context, _ string, _ snapshot.SourceInfo, _ repo.Repository, willExhaustRetriesOnFailure bool, _ func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
 	s.calls++
 	s.willExhaustCalls = append(s.willExhaustCalls, willExhaustRetriesOnFailure)
 
@@ -54,7 +54,7 @@ func (s *retryTestSMServer) runSnapshotTask(_ context.Context, _ snapshot.Source
 	return nil
 }
 
-func (s *retryTestSMServer) runQueuedVerifyOnce(context.Context, repo.Repository, *snapshot.Manifest, string, float64) error {
+func (s *retryTestSMServer) runQueuedVerifyOnce(context.Context, string, repo.Repository, *snapshot.Manifest, string, float64) error {
 	s.calls++
 	if s.calls <= s.failCount {
 		return errors.New("simulated failure")

@@ -804,7 +804,7 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 		return err
 	}
 
-	cr.maint = maybeStartMaintenanceManager(ctx, rep, s, s.options.MinMaintenanceInterval)
+	cr.maint = maybeStartMaintenanceManager(ctx, id, rep, s, s.options.MinMaintenanceInterval)
 
 	if s.options.EnableVerifier {
 		s.verify.Store(startVerifier(ctx, s, rep))
@@ -879,7 +879,7 @@ func (s *Server) syncSourcesLocked(ctx context.Context, cr *connectedRepo) error
 			delete(oldSourceManagers, src)
 			sm.refreshStatus(ctx)
 		} else {
-			sm := newSourceManager(src, s, cr.rep)
+			sm := newSourceManager(src, s, cr.id, cr.rep)
 			cr.sourceManagers[src] = sm
 
 			sm.start(ctx, s.isLocal(src, cr))
@@ -1095,7 +1095,7 @@ func (s *Server) InitRepositoryAsync(ctx context.Context, id, mode string, initi
 	wg.Add(1)
 
 	//nolint:errcheck
-	go s.taskmgr.Run(ctx, "Repository", mode, func(ctx context.Context, ctrl uitask.Controller) error {
+	go s.taskmgr.Run(ctx, id, "Repository", mode, func(ctx context.Context, ctrl uitask.Controller) error {
 		// we're still holding a lock, until wg.Done(), so no lock around this is needed.
 		taskID = ctrl.CurrentTaskID()
 		s.setInitRepositoryTaskID(id, taskID)
@@ -1188,7 +1188,7 @@ func savedWithoutID(r *notifydata.ManifestWithError) bool {
 	return r.Saved && r.Manifest.ID == ""
 }
 
-func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, rep repo.Repository, willExhaustRetriesOnFailure bool, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error {
+func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.SourceInfo, rep repo.Repository, willExhaustRetriesOnFailure bool, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error {
 	if !s.beginUpload(ctx, src) {
 		return nil
 	}
@@ -1207,6 +1207,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, r
 
 	err := errors.Wrap(s.taskmgr.Run(
 		ctx,
+		id,
 		"Snapshot",
 		fmt.Sprintf("%v at %v", src, clock.Now().Format(time.RFC3339)),
 		func(ctx context.Context, ctrl uitask.Controller) error {
@@ -1226,7 +1227,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, r
 	}
 
 	s.recordSnapshotResult(ctx, taskID, src, &result.Manifest)
-	s.verifyNewData(ctx, rep, &result.Manifest, err)
+	s.verifyNewData(ctx, id, rep, &result.Manifest, err)
 
 	var failedCount, totalFiles int64
 
@@ -1239,7 +1240,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, r
 	return err
 }
 
-func (s *Server) runMaintenanceTask(ctx context.Context, dr repo.DirectRepository) error {
+func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.DirectRepository) error {
 	// maintenanceCycleLabel predicts which cycle ModeAuto is about to resolve to, so the task can be labeled
 	// up front -- the real decision only happens deep inside maintenance.RunExclusive (unexported shouldRun),
 	// by which point the task's description is already fixed and there's no API to change it afterward. A
@@ -1248,7 +1249,7 @@ func (s *Server) runMaintenanceTask(ctx context.Context, dr repo.DirectRepositor
 	description := "Periodic maintenance (" + maintenanceCycleLabel(ctx, dr) + ")"
 	started := clock.Now()
 
-	err := s.taskmgr.Run(ctx, "Maintenance", description, func(ctx context.Context, ctrl uitask.Controller) error {
+	err := s.taskmgr.Run(ctx, id, "Maintenance", description, func(ctx context.Context, ctrl uitask.Controller) error {
 		runErr := repo.DirectWriteSession(ctx, dr, repo.WriteSessionOptions{
 			Purpose: "periodicMaintenance",
 		}, func(ctx context.Context, w repo.DirectRepositoryWriter) error {
@@ -1398,7 +1399,7 @@ func (s *Server) getOrCreateSourceManager(ctx context.Context, id string, src sn
 
 	if cr.sourceManagers[src] == nil {
 		userLog(ctx).Debugf("creating source manager for %v", src)
-		sm := newSourceManager(src, s, cr.rep)
+		sm := newSourceManager(src, s, cr.id, cr.rep)
 		cr.sourceManagers[src] = sm
 
 		sm.start(ctx, s.isLocal(src, cr))

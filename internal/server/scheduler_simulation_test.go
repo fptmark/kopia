@@ -49,7 +49,7 @@ type schedSimServer struct {
 // and -- on success -- actually saves a snapshot manifest, the way a real upload would, so
 // lastCompleteSnapshot genuinely becomes non-nil and a scenario can drive Verify (which is gated on it)
 // truthfully instead of it staying permanently unschedulable.
-func (s *schedSimServer) runSnapshotTask(context.Context, snapshot.SourceInfo, repo.Repository, bool, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
+func (s *schedSimServer) runSnapshotTask(context.Context, string, snapshot.SourceInfo, repo.Repository, bool, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
 	s.snapshotCalls++
 
 	s.sm.sourceMutex.Lock()
@@ -68,7 +68,7 @@ func (s *schedSimServer) runSnapshotTask(context.Context, snapshot.SourceInfo, r
 	return err
 }
 
-func (s *schedSimServer) runQueuedVerifyOnce(context.Context, repo.Repository, *snapshot.Manifest, string, float64) error {
+func (s *schedSimServer) runQueuedVerifyOnce(context.Context, string, repo.Repository, *snapshot.Manifest, string, float64) error {
 	s.verifyCalls++
 
 	if s.verifyAttempt == nil {

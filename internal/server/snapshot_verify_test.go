@@ -223,7 +223,7 @@ func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
 		require.Eventually(t, func() bool { return len(s.snapVerifs.list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 	}
 
-	require.True(t, s.startSnapshotVerify(ctx, env.Repository, m, taskstore.VerifyModeFull, 100))
+	require.True(t, s.startSnapshotVerify(ctx, LegacyRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
 	waitIdle()
 
 	got, err := h.LatestVerifications([]string{string(m.ID)})
@@ -237,7 +237,7 @@ func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
 		require.NoError(t, env.RootStorage().DeleteBlob(ctx, id))
 	}
 
-	require.True(t, s.startSnapshotVerify(ctx, env.Repository, m, taskstore.VerifyModeFull, 100))
+	require.True(t, s.startSnapshotVerify(ctx, LegacyRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
 	waitIdle()
 
 	got, err = h.LatestVerifications([]string{string(m.ID)})
@@ -258,7 +258,7 @@ func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
 	s.snapVerifs.running = map[string]*runningVerify{string(m.ID) + "/full": {SnapshotID: string(m.ID), Mode: taskstore.VerifyModeFull}}
 	s.snapVerifs.mu.Unlock()
 
-	require.False(t, s.startSnapshotVerify(ctx, env.Repository, m, taskstore.VerifyModeFull, 100))
+	require.False(t, s.startSnapshotVerify(ctx, LegacyRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
 }
 
 func writePrefs(t *testing.T, s *Server, json string) {
@@ -288,22 +288,22 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenTheSettingIsOn(t *testing.T
 
 	// off: nothing happens, whatever the outcome of the snapshot
 	writePrefs(t, s, `{"verifyNewData":false}`)
-	s.verifyNewData(ctx, env.Repository, m, nil)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
 	idle()
 	require.Empty(t, recorded())
 
 	// on, but the snapshot failed or was not saved: nothing to read back
 	writePrefs(t, s, `{"verifyNewData":true}`)
-	s.verifyNewData(ctx, env.Repository, m, errTest)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, errTest)
 
 	unsaved := *m
 	unsaved.ID = ""
-	s.verifyNewData(ctx, env.Repository, &unsaved, nil)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, &unsaved, nil)
 	idle()
 	require.Empty(t, recorded())
 
 	// on: the data the snapshot added is read back and the result kept
-	s.verifyNewData(ctx, env.Repository, m, nil)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
 	idle()
 
 	got := recorded()
@@ -314,7 +314,7 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenTheSettingIsOn(t *testing.T
 
 	// on, in sample mode: the share the setting names is read back instead
 	writePrefs(t, s, `{"verifyNewData":true,"verifyEachMode":"sample","verifyEachPercent":50}`)
-	s.verifyNewData(ctx, env.Repository, m, nil)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
 	idle()
 
 	got = recorded() // the added-data result stays beside the sample one

@@ -132,7 +132,7 @@ func handleEstimate(ctx context.Context, rc requestContext) (any, *apiError) {
 	// launch a goroutine that will continue the estimate and can be observed in the Tasks UI.
 
 	//nolint:errcheck
-	go rc.srv.taskManager().Run(ctx, "Estimate", resolvedRoot, func(ctx context.Context, ctrl uitask.Controller) error {
+	go rc.srv.taskManager().Run(ctx, rc.repoID, "Estimate", resolvedRoot, func(ctx context.Context, ctrl uitask.Controller) error {
 		taskIDChan <- ctrl.CurrentTaskID()
 
 		estimatectx, cancel := context.WithCancel(ctx)

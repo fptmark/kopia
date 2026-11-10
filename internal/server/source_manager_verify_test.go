@@ -23,11 +23,11 @@ type stubSourceManagerServer struct {
 	rt           retryTierSettings // zero value: retryTierSettings() fills in the defaults
 }
 
-func (s *stubSourceManagerServer) runSnapshotTask(context.Context, snapshot.SourceInfo, repo.Repository, bool, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
+func (s *stubSourceManagerServer) runSnapshotTask(context.Context, string, snapshot.SourceInfo, repo.Repository, bool, func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
 	return nil
 }
 
-func (s *stubSourceManagerServer) runQueuedVerifyOnce(context.Context, repo.Repository, *snapshot.Manifest, string, float64) error {
+func (s *stubSourceManagerServer) runQueuedVerifyOnce(context.Context, string, repo.Repository, *snapshot.Manifest, string, float64) error {
 	return nil
 }
 

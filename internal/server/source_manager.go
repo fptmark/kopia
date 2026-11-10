@@ -25,8 +25,8 @@ const (
 )
 
 type sourceManagerServerInterface interface {
-	runSnapshotTask(ctx context.Context, src snapshot.SourceInfo, rep repo.Repository, willExhaustRetriesOnFailure bool, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
-	runQueuedVerifyOnce(ctx context.Context, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) error
+	runSnapshotTask(ctx context.Context, id string, src snapshot.SourceInfo, rep repo.Repository, willExhaustRetriesOnFailure bool, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
+	runQueuedVerifyOnce(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) error
 	refreshScheduler(reason string)
 	// lastVerificationTime returns when src was last verified in mode's bucket ("new" is its own bucket,
 	// sample and full share one), so a periodic verify schedule knows whether it's due.
@@ -65,6 +65,7 @@ type sourceManager struct {
 
 	server sourceManagerServerInterface
 
+	id     string // the connected-repo id this source manager belongs to (see runSnapshotTask)
 	src    snapshot.SourceInfo
 	rep    repo.Repository
 	closed chan struct{}
@@ -316,7 +317,7 @@ func (s *sourceManager) runScheduledSnapshot(ctx context.Context, scheduled bool
 	defer s.setSnapshotInProgress(false)
 
 	s.runAttempt(ctx, "snapshot", scheduled, &s.snapshotRetry, s.snapshotPeriodEstimateReadLocked, func(ctx context.Context, willExhaust bool) error {
-		return s.server.runSnapshotTask(ctx, s.src, s.rep, willExhaust, s.snapshotInternal)
+		return s.server.runSnapshotTask(ctx, s.id, s.src, s.rep, willExhaust, s.snapshotInternal)
 	})
 }
 
@@ -335,7 +336,7 @@ func (s *sourceManager) runScheduledVerify(ctx context.Context, scheduled bool) 
 
 	s.runAttempt(ctx, "verify", scheduled, &s.verifyRetry, s.verifyPeriodEstimateReadLocked, func(ctx context.Context, _ bool) error {
 		s.markVerifyAttempted()
-		return s.server.runQueuedVerifyOnce(ctx, s.rep, m, mode, percent)
+		return s.server.runQueuedVerifyOnce(ctx, s.id, s.rep, m, mode, percent)
 	})
 }
 
@@ -875,8 +876,9 @@ func (t *uitaskProgress) EstimationParameters() upload.EstimationParameters {
 	return t.p.EstimationParameters()
 }
 
-func newSourceManager(src snapshot.SourceInfo, server *Server, rep repo.Repository) *sourceManager {
+func newSourceManager(src snapshot.SourceInfo, server *Server, id string, rep repo.Repository) *sourceManager {
 	m := &sourceManager{
+		id:       id,
 		src:      src,
 		rep:      rep,
 		server:   server,

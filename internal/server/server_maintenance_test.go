@@ -29,7 +29,7 @@ type testServer struct {
 	err error
 }
 
-func (s *testServer) runMaintenanceTask(ctx context.Context, dr repo.DirectRepository) error {
+func (s *testServer) runMaintenanceTask(ctx context.Context, _ string, dr repo.DirectRepository) error {
 	s.runCounter.Add(1)
 
 	if s.log != nil {
@@ -75,7 +75,7 @@ func TestServerMaintenance(t *testing.T) {
 
 	ts := &testServer{log: t.Logf}
 
-	mm := maybeStartMaintenanceManager(ctx, env.RepositoryWriter, ts, time.Minute)
+	mm := maybeStartMaintenanceManager(ctx, "r1", env.RepositoryWriter, ts, time.Minute)
 	require.Equal(t, time.Time{}, mm.nextMaintenanceNoEarlierThan)
 
 	defer mm.stop(ctx)
@@ -134,7 +134,7 @@ func TestServerMaintenanceReadOnlyRepoConnection(t *testing.T) {
 	env.MustReopen(t)
 
 	ts := &testServer{log: t.Logf}
-	mm := maybeStartMaintenanceManager(ctx, env.RepositoryWriter, ts, time.Minute)
+	mm := maybeStartMaintenanceManager(ctx, "r1", env.RepositoryWriter, ts, time.Minute)
 
 	require.Nil(t, mm, "maintenance task should not be created on read-only repo")
 }

@@ -77,7 +77,7 @@ func runTask(t *testing.T, s *Server, kind, desc string, fail bool) string {
 
 	var id string
 
-	err := s.taskmgr.Run(context.Background(), kind, desc, func(_ context.Context, ctrl uitask.Controller) error {
+	err := s.taskmgr.Run(context.Background(), LegacyRepoID, kind, desc, func(_ context.Context, ctrl uitask.Controller) error {
 		id = ctrl.CurrentTaskID()
 
 		if fail {
@@ -159,7 +159,7 @@ func TestTaskListAPIFiltersAndPages(t *testing.T) {
 
 func TestTaskListAPIWithoutHistory(t *testing.T) {
 	s := &Server{taskmgr: uitask.NewManager(false)}
-	require.NoError(t, s.taskmgr.Run(context.Background(), "Snapshot", "only in memory", func(context.Context, uitask.Controller) error { return nil }))
+	require.NoError(t, s.taskmgr.Run(context.Background(), LegacyRepoID, "Snapshot", "only in memory", func(context.Context, uitask.Controller) error { return nil }))
 
 	res, aerr := callAPI(t, s, handleTaskList, "")
 	require.Nil(t, aerr)

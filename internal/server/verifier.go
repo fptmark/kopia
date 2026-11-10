@@ -771,7 +771,7 @@ func (v *verifier) runDeep(ctx context.Context, why string) {
 	taskID := ""
 
 	//nolint:errcheck // a failed check is reported through the checks, the task error only marks the task FAILED
-	_ = v.srv.taskmgr.Run(ctx, "Verify", "Backup health check ("+why+")", func(ctx context.Context, ctrl uitask.Controller) error {
+	_ = v.srv.taskmgr.Run(ctx, LegacyRepoID, "Verify", "Backup health check ("+why+")", func(ctx context.Context, ctrl uitask.Controller) error {
 		taskID = ctrl.CurrentTaskID()
 		checks = v.deepChecks(ctx, ctrl)
 
@@ -1108,7 +1108,7 @@ func (v *verifier) finish(ctx context.Context, checks []verifyCheck, deep bool) 
 	if notifyNow {
 		if !deep {
 			//nolint:errcheck
-			_ = v.srv.taskmgr.Run(ctx, "Verify", "Backup health check (problem found)", func(ctx context.Context, _ uitask.Controller) error {
+			_ = v.srv.taskmgr.Run(ctx, LegacyRepoID, "Verify", "Backup health check (problem found)", func(ctx context.Context, _ uitask.Controller) error {
 				for _, c := range checks {
 					if c.OK {
 						continue

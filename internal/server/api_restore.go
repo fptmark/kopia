@@ -90,7 +90,7 @@ func handleRestore(ctx context.Context, rc requestContext) (any, *apiError) {
 	// launch a goroutine that will continue the restore and can be observed in the Tasks UI.
 
 	//nolint:errcheck
-	go rc.srv.taskManager().Run(ctx, "Restore", description, func(ctx context.Context, ctrl uitask.Controller) error {
+	go rc.srv.taskManager().Run(ctx, rc.repoID, "Restore", description, func(ctx context.Context, ctrl uitask.Controller) error {
 		taskIDChan <- ctrl.CurrentTaskID()
 
 		opt := req.Options

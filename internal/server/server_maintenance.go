@@ -16,6 +16,7 @@ import (
 )
 
 type srvMaintenance struct {
+	id          string // the connected-repo id this maintenance manager belongs to (see runMaintenanceTask)
 	triggerChan chan struct{}
 	closed      chan struct{}
 	cancelCtx   context.CancelFunc
@@ -33,7 +34,7 @@ type srvMaintenance struct {
 }
 
 type maintenanceManagerServerInterface interface {
-	runMaintenanceTask(ctx context.Context, dr repo.DirectRepository) error
+	runMaintenanceTask(ctx context.Context, id string, dr repo.DirectRepository) error
 	refreshScheduler(reason string)
 	enableErrorNotifications() bool
 	notificationTemplateOptions() notifytemplate.Options
@@ -113,6 +114,7 @@ func (s *srvMaintenance) nextMaintenanceTime() time.Time {
 // Starts a periodic, background srvMaintenance task. Returns nil if no task was created.
 func maybeStartMaintenanceManager(
 	ctx context.Context,
+	id string,
 	rep repo.Repository,
 	srv maintenanceManagerServerInterface,
 	minMaintenanceInterval time.Duration,
@@ -138,6 +140,7 @@ func maybeStartMaintenanceManager(
 	mctx, cancel := context.WithCancel(ctx)
 
 	m := srvMaintenance{
+		id:                     id,
 		triggerChan:            make(chan struct{}, 1),
 		closed:                 make(chan struct{}),
 		srv:                    srv,
@@ -164,7 +167,7 @@ func maybeStartMaintenanceManager(
 
 				t0 := clock.Now()
 
-				if err := srv.runMaintenanceTask(mctx, dr); err != nil {
+				if err := srv.runMaintenanceTask(mctx, id, dr); err != nil {
 					userLog(ctx).Debugw("maintenance task failed", "err", err)
 					m.afterFailedRun()
 
