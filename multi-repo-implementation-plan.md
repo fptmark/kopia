@@ -3,9 +3,9 @@
 **Status: Stage 1 complete and committed (6 incremental steps, each its own
 build+test+commit — see `scheduler-design.md` §10 and the `server` submodule
 history). `go build`/`go vet`/`go test -race` all green across
-`internal/server`, `internal/servertesting`, and `cli`. Stage 2 (below) is
-also complete. This is a staged plan; Stages 1 and 2 are the only parts
-designed in detail. Later stages are listed for context only and not
+`internal/server`, `internal/servertesting`, and `cli`. Stages 2 and 3
+(below) are also complete. This is a staged plan; Stages 1-3 are the only
+parts designed in detail. Later stages are listed for context only and not
 started.**
 
 ## Stage 2: thread a repo ID through HTTP requests — complete
@@ -46,6 +46,56 @@ additive-aliasing decision made before starting, which held as planned):
   (`handleRepoDisconnect`), not two as planned — `requestShutdown` (the
   server's full-process shutdown path) is a separate, unrelated mechanism
   that never called `disconnect` at all.
+
+## Stage 3: fix collision-prone repo-keyed globals — complete (contained subset)
+
+The roadmap's "TaskHistory/notification/exclusions repo-tagging" bullet
+turned out to bundle work of very different sizes once investigated (three
+parallel Explore passes). Scoped down, with the user's explicit sign-off,
+to a contained subset: the two genuinely small, mechanical bugs.
+
+**What shipped:**
+- Storage-usage's five package-level globals (`api_repo.go`) became one
+  `map[string]*storageUsageState`, keyed by repo id. Fixed a real bug:
+  before this, repo A starting a `?refresh=true` calculation made repo B's
+  own refresh request silently skip and read back A's in-flight/cached
+  data, mislabeled as B's.
+- `Server.initRepositoryTaskID` became `map[string]string`. Fixed a real
+  race: two concurrent `InitRepositoryAsync` calls for two different ids
+  last-writer-wins into a single field, and whichever finished first
+  cleared it out from under the other's still-running connect.
+- Two new unit tests (`TestStorageUsageStateIsPerRepo`,
+  `TestInitRepositoryTaskIDIsPerRepo`) prove each fix directly.
+
+**Correction made during scoping, before any code was written:**
+`exclusion.Store`/`ignoreerr.Store` were initially flagged as a third
+collision risk (single, server-wide instance, keyed only by a bare
+`Source` path string). **The user corrected this**: exclusion/ignore rules
+are a policy about *what to back up from a source*, not *which repo that
+source's data lands in* — staying keyed by source (not repo) is the
+correct model, especially given Stage 6's end state of 1:1 source↔repo
+assignment (a rule should follow its source if reassigned). Splitting
+these stores per repo id, as originally sketched, would have been wrong.
+**Dropped from scope entirely, not merely deferred** — there is nothing to
+fix here.
+
+**Deferred to a later, separately-scoped stage** (not done now, size/risk
+reasons recorded in full in the Stage 3 plan that produced this work):
+- `TaskHistory`/`taskstore.Store`'s full repo-tagging — one shared SQLite
+  database, ~10 tables, none with a repo-id column; `uitask.Manager` is
+  similarly one Server-wide task registry with no repo concept. A schema
+  migration plus rewriting most of `taskstore`'s API and every caller —
+  bigger than Stages 1+2 combined.
+- `notifyHub` (macOS Notification/iMessage/Mail) repo-tagging — same shape
+  as TaskHistory, lower priority since the user's actual notification path
+  (`notifyprofile`: email/pushover/webhook) is already repo-safe (profiles
+  are stored as manifests inside each repo).
+- `serverMutex` contention (already noted as deferred after Stage 2) —
+  unchanged, still performance-only, nothing yet drives real concurrent
+  cross-repo traffic.
+- ID-derived filenames (now also used by storage-usage's per-repo
+  `storage-usage.json`, pre-existing) still aren't validated/sanitized —
+  Stage 4's persisted registry is the natural place for that.
 
 ### Stage 1 completion notes (deviations from the original sketch, and why)
 
