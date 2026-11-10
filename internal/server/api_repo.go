@@ -37,7 +37,7 @@ func handleRepoStatus(_ context.Context, rc requestContext) (any, *apiError) {
 	if rc.rep == nil {
 		return &serverapi.StatusResponse{
 			Connected:      false,
-			InitRepoTaskID: rc.srv.getInitRepositoryTaskID(),
+			InitRepoTaskID: rc.srv.getInitRepositoryTaskID(rc.repoID),
 		}, nil
 	}
 
@@ -413,22 +413,44 @@ func repoErrorToAPIError(err error) *apiError {
 	}
 }
 
+// storageUsageState is one connected repo's in-memory storage-usage bookkeeping: the last computed
+// result (or the one loaded from disk), and whether/when/with-what-error a recalculation is in flight.
+// Kept in storageUsageByID, keyed by repo id, instead of as process-wide globals -- two repos' states
+// must never be visible to, or block, each other (see storageUsageStateLocked).
+type storageUsageState struct {
+	cached  *serverapi.StorageUsageResponse
+	running bool
+	started time.Time
+	err     string
+}
+
 var (
-	storageUsageMu      sync.Mutex
-	storageUsageCached  *serverapi.StorageUsageResponse
-	storageUsageRunning bool
-	storageUsageStarted time.Time
-	storageUsageError   string
+	storageUsageMu sync.Mutex
+	// +checklocks:storageUsageMu
+	storageUsageByID = map[string]*storageUsageState{}
 )
+
+// storageUsageStateLocked returns id's state, creating it on first use. Callers must hold storageUsageMu.
+func storageUsageStateLocked(id string) *storageUsageState {
+	st := storageUsageByID[id]
+	if st == nil {
+		st = &storageUsageState{}
+		storageUsageByID[id] = st
+	}
+
+	return st
+}
 
 func storageUsageFile(dr repo.DirectRepository) string {
 	return filepath.Join(filepath.Dir(dr.ConfigFilename()), "storage-usage.json")
 }
 
-// loadStorageUsageLocked returns the last result, from memory or from disk (so it survives restarts).
-func loadStorageUsageLocked(dr repo.DirectRepository) *serverapi.StorageUsageResponse {
-	if storageUsageCached != nil {
-		return storageUsageCached
+// loadStorageUsageLocked returns id's last result, from memory or from disk (so it survives restarts).
+func loadStorageUsageLocked(id string, dr repo.DirectRepository) *serverapi.StorageUsageResponse {
+	st := storageUsageStateLocked(id)
+
+	if st.cached != nil {
+		return st.cached
 	}
 
 	b, err := os.ReadFile(storageUsageFile(dr))
@@ -441,32 +463,35 @@ func loadStorageUsageLocked(dr repo.DirectRepository) *serverapi.StorageUsageRes
 		return nil
 	}
 
-	storageUsageCached = &r
+	st.cached = &r
 
-	return storageUsageCached
+	return st.cached
 }
 
-// storageUsageSnapshotLocked returns the last result combined with the state of any calculation in progress.
-func storageUsageSnapshotLocked(dr repo.DirectRepository) *serverapi.StorageUsageResponse {
+// storageUsageSnapshotLocked returns id's last result combined with the state of any calculation in
+// progress for id.
+func storageUsageSnapshotLocked(id string, dr repo.DirectRepository) *serverapi.StorageUsageResponse {
 	var r serverapi.StorageUsageResponse
 
-	if last := loadStorageUsageLocked(dr); last != nil {
+	if last := loadStorageUsageLocked(id, dr); last != nil {
 		r = *last
 	}
 
-	r.Running = storageUsageRunning
-	if storageUsageRunning {
-		r.StartedAt = storageUsageStarted
+	st := storageUsageStateLocked(id)
+
+	r.Running = st.running
+	if st.running {
+		r.StartedAt = st.started
 	}
 
-	r.Error = storageUsageError
+	r.Error = st.err
 
 	return &r
 }
 
 // calculateStorageUsage lists all blobs in storage and sums their sizes. It runs in the background,
 // independent of the request that started it, because listing can take minutes on remote storage.
-func calculateStorageUsage(ctx context.Context, dr repo.DirectRepository, history *taskstore.Store) {
+func calculateStorageUsage(ctx context.Context, id string, dr repo.DirectRepository, history *taskstore.Store) {
 	start := time.Now()
 
 	var total, count int64
@@ -481,17 +506,19 @@ func calculateStorageUsage(ctx context.Context, dr repo.DirectRepository, histor
 	storageUsageMu.Lock()
 	defer storageUsageMu.Unlock()
 
-	storageUsageRunning = false
+	st := storageUsageStateLocked(id)
+
+	st.running = false
 
 	if err != nil {
-		storageUsageError = err.Error()
+		st.err = err.Error()
 		userLog(ctx).Errorf("unable to calculate storage usage: %v", err)
 
 		return
 	}
 
-	storageUsageError = ""
-	storageUsageCached = &serverapi.StorageUsageResponse{
+	st.err = ""
+	st.cached = &serverapi.StorageUsageResponse{
 		TotalBytes: total,
 		BlobCount:  count,
 		ComputedAt: clock.Now(),
@@ -500,16 +527,16 @@ func calculateStorageUsage(ctx context.Context, dr repo.DirectRepository, histor
 
 	if history != nil {
 		if err := history.RecordStorageUsage(taskstore.StorageUsage{
-			ComputedAt: storageUsageCached.ComputedAt,
+			ComputedAt: st.cached.ComputedAt,
 			TotalBytes: total,
 			BlobCount:  count,
-			ElapsedMS:  storageUsageCached.ElapsedMS,
+			ElapsedMS:  st.cached.ElapsedMS,
 		}); err != nil {
 			userLog(ctx).Errorf("unable to record storage usage history: %v", err)
 		}
 	}
 
-	if b, err := json.Marshal(storageUsageCached); err == nil {
+	if b, err := json.Marshal(st.cached); err == nil {
 		if err := atomic.WriteFile(storageUsageFile(dr), bytes.NewReader(b)); err != nil {
 			userLog(ctx).Errorf("unable to save storage usage: %v", err)
 		}
@@ -517,9 +544,11 @@ func calculateStorageUsage(ctx context.Context, dr repo.DirectRepository, histor
 }
 
 // handleRepoStorageUsage reports the total size of all blobs in repository storage.
-//   - ?refresh=true starts a background calculation (unless one is already running) and returns immediately.
-//   - otherwise the last result is returned with Running/StartedAt describing any calculation in progress,
-//     so a page opened later can pick up where it left off. Storage is never listed by the request itself.
+//   - ?refresh=true starts a background calculation (unless one is already running for this repo) and
+//     returns immediately.
+//   - otherwise the last result is returned with Running/StartedAt describing any calculation in
+//     progress, so a page opened later can pick up where it left off. Storage is never listed by the
+//     request itself.
 func handleRepoStorageUsage(ctx context.Context, rc requestContext) (any, *apiError) {
 	dr, ok := rc.rep.(repo.DirectRepository)
 	if !ok {
@@ -529,13 +558,15 @@ func handleRepoStorageUsage(ctx context.Context, rc requestContext) (any, *apiEr
 	storageUsageMu.Lock()
 	defer storageUsageMu.Unlock()
 
-	if rc.req.URL.Query().Get("refresh") == "true" && !storageUsageRunning {
-		storageUsageRunning = true
-		storageUsageStarted = time.Now()
-		storageUsageError = ""
+	st := storageUsageStateLocked(rc.repoID)
 
-		go calculateStorageUsage(context.WithoutCancel(ctx), dr, rc.srv.getOptions().TaskHistory)
+	if rc.req.URL.Query().Get("refresh") == "true" && !st.running {
+		st.running = true
+		st.started = time.Now()
+		st.err = ""
+
+		go calculateStorageUsage(context.WithoutCancel(ctx), rc.repoID, dr, rc.srv.getOptions().TaskHistory)
 	}
 
-	return storageUsageSnapshotLocked(dr), nil
+	return storageUsageSnapshotLocked(rc.repoID, dr), nil
 }
