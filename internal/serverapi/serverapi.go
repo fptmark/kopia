@@ -33,6 +33,18 @@ type StorageUsageResponse struct {
 	Error string `json:"error,omitempty"`
 }
 
+// ContentStatsResponse describes the repository's content index as of ComputedAt: how much live data it
+// holds and how much is marked deleted but not yet reclaimed by maintenance. Unlike StorageUsageResponse,
+// this reads the already-loaded content index instead of listing blobs in storage, so it is fast enough to
+// compute synchronously on every request.
+type ContentStatsResponse struct {
+	TotalBytes           int64     `json:"totalBytes"`
+	LogicalBytes         int64     `json:"logicalBytes"`
+	PendingDeletionBytes int64     `json:"pendingDeletionBytes"`
+	ContentCount         int64     `json:"contentCount"`
+	ComputedAt           time.Time `json:"computedAt"`
+}
+
 type StatusResponse struct {
 	Connected                  bool           `json:"connected"`
 	ConfigFile                 string         `json:"configFile,omitempty"`

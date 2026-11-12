@@ -22,6 +22,7 @@ import (
 	"github.com/kopia/kopia/repo/blob"
 	"github.com/kopia/kopia/repo/blob/throttling"
 	"github.com/kopia/kopia/repo/compression"
+	"github.com/kopia/kopia/repo/content"
 	"github.com/kopia/kopia/repo/ecc"
 	"github.com/kopia/kopia/repo/encryption"
 	"github.com/kopia/kopia/repo/format"
@@ -541,6 +542,47 @@ func calculateStorageUsage(ctx context.Context, id string, dr repo.DirectReposit
 			userLog(ctx).Errorf("unable to save storage usage: %v", err)
 		}
 	}
+}
+
+// handleRepoContentStats reports live vs. pending-deletion bytes from the content index. Unlike
+// handleRepoStorageUsage, it never lists blobs in storage: IterateContents reads the already-loaded index,
+// so this is fast enough to run synchronously on every request instead of needing a background calculation.
+func handleRepoContentStats(ctx context.Context, rc requestContext) (any, *apiError) {
+	dr, ok := rc.rep.(repo.DirectRepository)
+	if !ok {
+		return nil, requestError(serverapi.ErrorStorageConnection, "no direct storage connection")
+	}
+
+	var live, deleted contentStatsTotals
+
+	err := dr.ContentReader().IterateContents(ctx, content.IterateOptions{IncludeDeleted: true}, func(b content.Info) error {
+		if b.Deleted {
+			deleted.bytes += int64(b.PackedLength)
+		} else {
+			live.bytes += int64(b.PackedLength)
+			live.logicalBytes += int64(b.OriginalLength)
+			live.count++
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	return &serverapi.ContentStatsResponse{
+		TotalBytes:           live.bytes,
+		LogicalBytes:         live.logicalBytes,
+		PendingDeletionBytes: deleted.bytes,
+		ContentCount:         live.count,
+		ComputedAt:           clock.Now(),
+	}, nil
+}
+
+type contentStatsTotals struct {
+	bytes        int64
+	logicalBytes int64
+	count        int64
 }
 
 // handleRepoStorageUsage reports the total size of all blobs in repository storage.
