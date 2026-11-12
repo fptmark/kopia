@@ -1,18 +1,20 @@
-import React, { use, useEffect, useRef, useState } from "react";
+import React, { use, useState } from "react";
 import Button from "react-bootstrap/Button";
+import Dropdown from "react-bootstrap/Dropdown";
 import Form from "react-bootstrap/Form";
 import InputGroup from "react-bootstrap/InputGroup";
 import Spinner from "react-bootstrap/Spinner";
+import { createPortal } from "react-dom";
 import { SetupRepository } from "../../components/SetupRepository";
 import { AppContext } from "../../contexts/AppContext";
 import { errorMessage } from "../api";
 import { NextContext } from "../context";
 import { formatDateTime } from "../format";
+import { failingChecks, loadHealth, runHealthCheck } from "../health";
 import { useLoad } from "../hooks";
-import { cancelTask } from "../tasks";
-import { clock, disconnectRepo, loadRepoStatus, loadStorageUsage, repoFacts, setRepoDescription } from "../repository";
+import { cancelTask, loadTaskLogs } from "../tasks";
+import { disconnectRepo, loadContentStats, loadRepoStatus, repoFacts, setRepoDescription } from "../repository";
 import {
-  BackupHealth,
   CliCommand,
   ConfirmDialog,
   CountText,
@@ -24,92 +26,87 @@ import {
   Page,
   Panel,
   SizeText,
-  StatusBadge,
 } from "../ui";
-import { loadTaskLogs } from "../tasks";
 
-/** The size of the repository on storage. Listing every blob can take minutes, so it only runs when asked. */
-function StorageUsage() {
-  const [usage, setUsage] = useState(null);
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState("");
-  const [elapsed, setElapsed] = useState(0);
-  const timer = useRef(null);
-  const startedAt = useRef(0);
+/** A small refresh-cycle glyph; the icon-only button around it already reads as "pending" via its spinner. */
+function RefreshGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <polyline points="21 3 21 9 15 9" />
+    </svg>
+  );
+}
 
-  const stop = () => {
-    window.clearInterval(timer.current);
-    timer.current = null;
-  };
+/**
+ * The repository's status badge: ok/error/checking/unknown from the same health check the old Backup
+ * Health panel showed, now surfaced here instead -- click it for the failing checks and a way to run a
+ * full check now, instead of a separate always-open panel.
+ *
+ * Portaled to <body> like FailuresPicker's menu in preferences/Notifications.jsx: this badge sits inside
+ * .nx-table-wrap, which clips overflow (it's a rounded card around a table), so an in-place popover would
+ * get cut off at the row's edge. See that component's own comment for the full reasoning.
+ */
+function HealthBadge() {
+  const state = useLoad(loadHealth, [], { refreshMs: 5000 });
+  const [message, setMessage] = useState("");
 
-  const read = (refresh) =>
-    loadStorageUsage(refresh)
-      .then((d) => {
-        const calculated = d.blobCount > 0 || d.totalBytes > 0;
-        setUsage(calculated ? d : null);
-        setRunning(!!d.running);
-        setError(d.running ? "" : d.error || "");
-        if (d.running && !timer.current) {
-          startedAt.current = d.startedAt ? Date.parse(d.startedAt) : Date.now();
-          let ticks = 0;
-          timer.current = window.setInterval(() => {
-            ticks++;
-            setElapsed(Math.max(0, Math.floor((Date.now() - startedAt.current) / 1000)));
-            if (ticks % 2 === 0) {
-              read(false);
-            }
-          }, 1000);
-        } else if (!d.running) {
-          stop();
-        }
+  const status = state.data ?? {};
+  const s = status.state;
+  const kind = status.deepRunning ? "running" : s === "ok" ? "ok" : s === "failing" ? "error" : "neutral";
+  const label = status.deepRunning ? "checking…" : s === "ok" ? "ok" : s === "failing" ? "error" : "unknown";
+  const failing = failingChecks(status);
+
+  const run = () =>
+    runHealthCheck()
+      .then(() => {
+        setMessage("Check started.");
+        state.refresh();
       })
-      .catch((e) => {
-        if (refresh) {
-          stop();
-          setRunning(false);
-          setError(errorMessage(e));
-        }
-      });
-
-  useEffect(() => {
-    read(false);
-    return stop;
-    // runs once; read polls itself while a calculation is running
-    // eslint-disable-next-line @eslint-react/exhaustive-deps
-  }, []);
+      .catch((e) => setMessage("Failed: " + errorMessage(e)));
 
   return (
-    <div className="nx-row" data-testid="storage-usage">
-      {running ? (
-        <span>
-          <Spinner animation="border" size="sm" /> Calculating, {clock(elapsed)} elapsed. Every file on the storage is
-          listed, which can take a few minutes.
-        </span>
-      ) : error ? (
-        <span className="text-danger">Error: {error}</span>
-      ) : usage ? (
-        <span>
-          <SizeText bytes={usage.totalBytes} /> in <CountText n={usage.blobCount} /> blobs{" "}
-          <span className="nx-muted">(as of {formatDateTime(usage.computedAt)})</span>
-        </span>
-      ) : (
-        <span className="nx-muted">Not calculated yet.</span>
-      )}
-      <Button
-        variant="secondary"
-        size="sm"
-        disabled={running}
-        data-testid="refresh-storage-usage"
-        onClick={() => {
-          setRunning(true);
-          setError("");
-          setElapsed(0);
-          read(true);
-        }}
+    <Dropdown as="span" autoClose="outside">
+      <Dropdown.Toggle
+        as="span"
+        bsPrefix="nx-badge-toggle"
+        className={"nx-badge " + kind}
+        style={{ cursor: "pointer" }}
+        data-testid="repo-health-badge"
       >
-        {usage ? "Refresh" : "Calculate"}
-      </Button>
-    </div>
+        {label}
+      </Dropdown.Toggle>
+      {createPortal(
+        <Dropdown.Menu className="nx-popover" data-testid="repo-health-popover">
+          <div className="nx-popover-title">
+            {s === "failing" ? "Problems found" : s === "ok" ? "Healthy" : "Not checked yet"}
+          </div>
+          {(s === "ok" || s === "failing") && status.since && (
+            <div className="nx-muted" style={{ marginBottom: "0.4rem" }}>
+              since {formatDateTime(status.since)}
+            </div>
+          )}
+          {failing.length > 0 && (
+            <ul style={{ paddingLeft: "1.1rem", margin: "0 0 0.6rem" }}>
+              {failing.map((c) => (
+                <li key={c.name}>
+                  <strong>{c.name}</strong>
+                  <div className="nx-muted">{c.detail}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="nx-row">
+            <Button size="sm" variant="primary" disabled={status.deepRunning} onClick={run}>
+              {status.deepRunning ? "Checking…" : "Run full check now"}
+            </Button>
+            {status.lastDeepRun && <span className="nx-muted small">full check {formatDateTime(status.lastDeepRun)}</span>}
+          </div>
+          {message && <div className="nx-muted small">{message}</div>}
+        </Dropdown.Menu>,
+        document.body,
+      )}
+    </Dropdown>
   );
 }
 
@@ -135,10 +132,12 @@ function Initializing({ taskId }) {
 export function Repository() {
   const shell = use(NextContext);
   const state = useLoad(loadRepoStatus, [], { refreshMs: 3000 });
+  const stats = useLoad(loadContentStats, [], { enabled: !!state.data?.connected && !state.data?.apiServerURL });
   const [description, setDescription] = useState(null);
   const [message, setMessage] = useState(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const status = state.data;
   const shown = description ?? status?.description ?? "";
@@ -192,68 +191,120 @@ export function Repository() {
             <Initializing taskId={s.initTaskID} />
           ) : s.connected ? (
             <>
-              <Panel
-                title="Connected"
-                actions={
-                  <>
-                    <StatusBadge kind="ok">connected</StatusBadge>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      data-testid="disconnect"
-                      disabled={busy}
-                      onClick={() => setConfirming(true)}
-                    >
-                      Disconnect
-                    </Button>
-                  </>
-                }
-              >
-                {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
-                <Field label="Description" error={!shown ? "A description is required." : undefined}>
-                  {(id) => (
-                    <InputGroup>
-                      <Form.Control
-                        id={id}
-                        value={shown}
-                        isInvalid={!shown}
-                        onChange={(e) => setDescription(e.target.value)}
-                      />
-                      <Button
-                        variant="primary"
-                        data-testid="update-description"
-                        disabled={busy || !shown || shown === s.description}
-                        onClick={saveDescription}
+              <Panel>
+                <div className="nx-table-wrap">
+                  <table className="nx-table" data-testid="repository-table">
+                    <thead>
+                      <tr>
+                        <th>Repository</th>
+                        <th>Status</th>
+                        <th className="end">Size on disk</th>
+                        <th className="end">Pending deletion</th>
+                        <th className="end">Logical size</th>
+                        <th className="end">Content blobs</th>
+                        <th className="end">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        className={"nx-clickable" + (expanded ? " selected" : "")}
+                        onClick={() => setExpanded((e) => !e)}
+                        data-testid="repository-row"
                       >
-                        Update description
-                      </Button>
-                    </InputGroup>
-                  )}
-                </Field>
-                {!s.apiServerURL && (
-                  <Field label="Total size on storage" help="After dedup and compression.">
-                    {() => <StorageUsage />}
-                  </Field>
-                )}
-                <Field label="Connected as">{() => <span>{s.username + "@" + s.hostname}</span>}</Field>
+                        <td>
+                          <div className="fw-semibold">{s.description || "(no description)"}</div>
+                          <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
+                            {s.apiServerURL || s.username + "@" + s.hostname}
+                          </div>
+                        </td>
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <HealthBadge />
+                        </td>
+                        <td className="end">
+                          <SizeText bytes={stats.data?.totalBytes} />
+                        </td>
+                        <td className="end">
+                          <SizeText bytes={stats.data?.pendingDeletionBytes} />
+                        </td>
+                        <td className="end">
+                          <SizeText bytes={stats.data?.logicalBytes} />
+                        </td>
+                        <td className="end">
+                          <CountText n={stats.data?.contentCount} />
+                        </td>
+                        <td className="end" onClick={(e) => e.stopPropagation()}>
+                          <div className="nx-actions-row">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="nx-icon-btn"
+                              aria-label="Refresh stats"
+                              title="Refresh stats"
+                              disabled={stats.loading || !state.data?.connected || !!state.data?.apiServerURL}
+                              onClick={() => stats.reload()}
+                              data-testid="refresh-stats"
+                            >
+                              {stats.loading ? <Spinner animation="border" size="sm" /> : <RefreshGlyph />}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              data-testid="disconnect"
+                              disabled={busy}
+                              onClick={() => setConfirming(true)}
+                            >
+                              Disconnect
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                      {expanded && (
+                        <tr className="nx-expand-row">
+                          <td colSpan={7}>
+                            {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
+                            <Field label="Description" error={!shown ? "A description is required." : undefined}>
+                              {(id) => (
+                                <InputGroup style={{ maxWidth: "36rem" }}>
+                                  <Form.Control
+                                    id={id}
+                                    value={shown}
+                                    isInvalid={!shown}
+                                    onChange={(e) => setDescription(e.target.value)}
+                                  />
+                                  <Button
+                                    variant="primary"
+                                    data-testid="update-description"
+                                    disabled={busy || !shown || shown === s.description}
+                                    onClick={saveDescription}
+                                  >
+                                    Update description
+                                  </Button>
+                                </InputGroup>
+                              )}
+                            </Field>
+                            <DataTable
+                              label="repository details"
+                              data={repoFacts(s).map(([k, v]) => ({ k, v }))}
+                              getRowId={(r) => r.k}
+                              footer={false}
+                              columns={[
+                                { id: "k", header: "Setting", cell: (r) => r.k, width: "16rem" },
+                                {
+                                  id: "v",
+                                  header: "Value",
+                                  cell: (r) => (
+                                    <span className={r.k === "Config file" ? "nx-path" : undefined}>{r.v}</span>
+                                  ),
+                                },
+                              ]}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </Panel>
-              <Panel title="Backup health">
-                <BackupHealth />
-              </Panel>
-              <DataTable
-                label="repository details"
-                data={repoFacts(s).map(([k, v]) => ({ k, v }))}
-                getRowId={(r) => r.k}
-                footer={false}
-                columns={[
-                  { id: "k", header: "Setting", cell: (r) => r.k, width: "16rem" },
-                  {
-                    id: "v",
-                    header: "Value",
-                    cell: (r) => <span className={r.k === "Config file" ? "nx-path" : undefined}>{r.v}</span>,
-                  },
-                ]}
-              />
 
               <CliCommand command="repository status" />
               <ConfirmDialog

@@ -399,6 +399,41 @@
   width: auto;
 }
 
+/* a row of controls that must never wrap to a second line (e.g. a table cell's actions) */
+.nx-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  flex-wrap: nowrap;
+}
+
+/* a table row the user can click to expand/select, and the row it expands into */
+.nx-table tbody tr.nx-clickable {
+  cursor: pointer;
+}
+.nx-table tbody tr.nx-expand-row > td {
+  background: var(--nx-surface-alt);
+  cursor: default;
+}
+
+/* a Dropdown.Menu's own visual styling (position/show-hide come from Bootstrap + Popper; see HealthBadge
+   in pages/Repository.jsx for why it's portaled to <body> instead of styled in place) */
+.nx-popover {
+  width: 20rem;
+  max-width: 90vw;
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-border);
+  border-radius: var(--nx-radius);
+  box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.18);
+  padding: 0.75rem 0.9rem;
+  font-size: 0.85rem;
+}
+.nx-popover-title {
+  font-weight: 700;
+  margin-bottom: 0.3rem;
+}
+
 .nx-path {
   font-family: SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
   font-size: 0.85em;
