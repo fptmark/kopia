@@ -14,7 +14,7 @@ import { failingChecks, loadHealth, runHealthCheck } from "../health";
 import { useLoad } from "../hooks";
 import { cancelTask, loadTaskLogs } from "../tasks";
 import { disconnectRepo, loadContentStats, loadRepoStatus, repoFacts, setRepoDescription } from "../repository";
-import { ConfirmDialog, CountText, DataTable, Field, Loaded, LogView, Notice, Page, Panel, SizeText } from "../ui";
+import { ConfirmDialog, CountText, Field, Loaded, LogView, Notice, Page, Panel, SizeText } from "../ui";
 
 /** A small refresh-cycle glyph; the icon-only button around it already reads as "pending" via its spinner. */
 function RefreshGlyph() {
@@ -259,16 +259,26 @@ export function Repository() {
           ) : s.connected ? (
             <>
               <div className="nx-table-scroll">
-                <table className="nx-table nx-table-compact" data-testid="repository-table">
+                <table className="nx-table" data-testid="repository-table">
                   <thead>
                     <tr>
                       <th>Repository</th>
-                      <th>Status</th>
-                      <th className="end">Size on disk</th>
-                      <th className="end">Pending deletion</th>
-                      <th className="end">Logical size</th>
-                      <th className="end">Content blobs</th>
-                      <th className="end">Actions</th>
+                      <th style={{ width: "1%" }}>Status</th>
+                      <th className="end" style={{ width: "1%" }}>
+                        Size on disk
+                      </th>
+                      <th className="end" style={{ width: "1%" }}>
+                        Pending deletion
+                      </th>
+                      <th className="end" style={{ width: "1%" }}>
+                        Logical size
+                      </th>
+                      <th className="end" style={{ width: "1%" }}>
+                        Content blobs
+                      </th>
+                      <th className="end" style={{ width: "1%" }}>
+                        Actions
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -349,22 +359,24 @@ export function Repository() {
                               </InputGroup>
                             )}
                           </Field>
-                          <DataTable
-                            label="repository details"
-                            data={repoFacts(s).map(([k, v]) => ({ k, v }))}
-                            getRowId={(r) => r.k}
-                            footer={false}
-                            columns={[
-                              { id: "k", header: "Setting", cell: (r) => r.k, width: "16rem" },
-                              {
-                                id: "v",
-                                header: "Value",
-                                cell: (r) => (
-                                  <span className={r.k === "Config file" ? "nx-path" : undefined}>{r.v}</span>
-                                ),
-                              },
-                            ]}
-                          />
+                          <table className="nx-table nx-table-compact" aria-label="repository details">
+                            <thead>
+                              <tr>
+                                <th>Setting</th>
+                                <th>Value</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {repoFacts(s).map(([k, v]) => (
+                                <tr key={k}>
+                                  <td>{k}</td>
+                                  <td>
+                                    <span className={k === "Config file" ? "nx-path" : undefined}>{v}</span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
                         </td>
                       </tr>
                     )}
