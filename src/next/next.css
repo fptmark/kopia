@@ -292,6 +292,12 @@
 .nx-table-scroll {
   overflow-x: auto;
 }
+/* a table with few columns/rows (e.g. Repository's one-row-per-repo list): size to its content instead of
+   stretching every column to fill the page, which just spreads short values out with empty space. */
+.nx-table-compact {
+  width: fit-content;
+  max-width: 100%;
+}
 .nx-table {
   margin: 0;
   --bs-table-bg: transparent;

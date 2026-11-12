@@ -259,7 +259,7 @@ export function Repository() {
           ) : s.connected ? (
             <>
               <div className="nx-table-scroll">
-                <table className="nx-table" data-testid="repository-table">
+                <table className="nx-table nx-table-compact" data-testid="repository-table">
                   <thead>
                     <tr>
                       <th>Repository</th>
