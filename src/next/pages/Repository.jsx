@@ -7,34 +7,99 @@ import Spinner from "react-bootstrap/Spinner";
 import { createPortal } from "react-dom";
 import { SetupRepository } from "../../components/SetupRepository";
 import { AppContext } from "../../contexts/AppContext";
-import { errorMessage } from "../api";
+import { api, errorMessage } from "../api";
 import { NextContext } from "../context";
-import { formatDateTime } from "../format";
+import { copyText, formatDateTime } from "../format";
 import { failingChecks, loadHealth, runHealthCheck } from "../health";
 import { useLoad } from "../hooks";
 import { cancelTask, loadTaskLogs } from "../tasks";
 import { disconnectRepo, loadContentStats, loadRepoStatus, repoFacts, setRepoDescription } from "../repository";
-import {
-  CliCommand,
-  ConfirmDialog,
-  CountText,
-  DataTable,
-  Field,
-  Loaded,
-  LogView,
-  Notice,
-  Page,
-  Panel,
-  SizeText,
-} from "../ui";
+import { ConfirmDialog, CountText, DataTable, Field, Loaded, LogView, Notice, Page, Panel, SizeText } from "../ui";
 
 /** A small refresh-cycle glyph; the icon-only button around it already reads as "pending" via its spinner. */
 function RefreshGlyph() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M21 12a9 9 0 1 1-2.64-6.36" />
       <polyline points="21 3 21 9 15 9" />
     </svg>
+  );
+}
+
+function ClipboardGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="8" y="2" width="8" height="4" rx="1" />
+      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+    </svg>
+  );
+}
+
+function CheckGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
+/** Copies the CLI command for this repository straight to the clipboard -- no reveal, no CliCommand panel. */
+function CliCopyButton({ command }) {
+  const [copied, setCopied] = useState(false);
+
+  const copy = () => {
+    api
+      .get("/api/v1/cli")
+      .then((r) => copyText(`${r.data.executable || "kopia"} ${command}`.trim()))
+      .catch(() => copyText(`kopia ${command}`.trim()))
+      .finally(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      });
+  };
+
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      className="nx-icon-btn"
+      aria-label="Copy the CLI command for this repository"
+      title="Copy the CLI command for this repository"
+      onClick={copy}
+      data-testid="copy-cli"
+    >
+      {copied ? <CheckGlyph /> : <ClipboardGlyph />}
+    </Button>
   );
 }
 
@@ -100,7 +165,9 @@ function HealthBadge() {
             <Button size="sm" variant="primary" disabled={status.deepRunning} onClick={run}>
               {status.deepRunning ? "Checking…" : "Run full check now"}
             </Button>
-            {status.lastDeepRun && <span className="nx-muted small">full check {formatDateTime(status.lastDeepRun)}</span>}
+            {status.lastDeepRun && (
+              <span className="nx-muted small">full check {formatDateTime(status.lastDeepRun)}</span>
+            )}
           </div>
           {message && <div className="nx-muted small">{message}</div>}
         </Dropdown.Menu>,
@@ -191,122 +258,120 @@ export function Repository() {
             <Initializing taskId={s.initTaskID} />
           ) : s.connected ? (
             <>
-              <Panel>
-                <div className="nx-table-wrap">
-                  <table className="nx-table" data-testid="repository-table">
-                    <thead>
-                      <tr>
-                        <th>Repository</th>
-                        <th>Status</th>
-                        <th className="end">Size on disk</th>
-                        <th className="end">Pending deletion</th>
-                        <th className="end">Logical size</th>
-                        <th className="end">Content blobs</th>
-                        <th className="end">Actions</th>
+              <div className="nx-table-scroll">
+                <table className="nx-table" data-testid="repository-table">
+                  <thead>
+                    <tr>
+                      <th>Repository</th>
+                      <th>Status</th>
+                      <th className="end">Size on disk</th>
+                      <th className="end">Pending deletion</th>
+                      <th className="end">Logical size</th>
+                      <th className="end">Content blobs</th>
+                      <th className="end">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      className={"nx-clickable" + (expanded ? " selected" : "")}
+                      onClick={() => setExpanded((e) => !e)}
+                      data-testid="repository-row"
+                    >
+                      <td>
+                        <div className="fw-semibold">{s.description || "(no description)"}</div>
+                        <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
+                          {s.apiServerURL || s.username + "@" + s.hostname}
+                        </div>
+                      </td>
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <HealthBadge />
+                      </td>
+                      <td className="end">
+                        <SizeText bytes={stats.data?.totalBytes} />
+                      </td>
+                      <td className="end">
+                        <SizeText bytes={stats.data?.pendingDeletionBytes} />
+                      </td>
+                      <td className="end">
+                        <SizeText bytes={stats.data?.logicalBytes} />
+                      </td>
+                      <td className="end">
+                        <CountText n={stats.data?.contentCount} />
+                      </td>
+                      <td className="end" onClick={(e) => e.stopPropagation()}>
+                        <div className="nx-actions-row">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="nx-icon-btn"
+                            aria-label="Refresh stats"
+                            title="Refresh stats"
+                            disabled={stats.loading || !state.data?.connected || !!state.data?.apiServerURL}
+                            onClick={() => stats.reload()}
+                            data-testid="refresh-stats"
+                          >
+                            {stats.loading ? <Spinner animation="border" size="sm" /> : <RefreshGlyph />}
+                          </Button>
+                          <CliCopyButton command="repository status" />
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            data-testid="disconnect"
+                            disabled={busy}
+                            onClick={() => setConfirming(true)}
+                          >
+                            Disconnect
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                    {expanded && (
+                      <tr className="nx-expand-row">
+                        <td colSpan={7}>
+                          {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
+                          <Field label="Description" error={!shown ? "A description is required." : undefined}>
+                            {(id) => (
+                              <InputGroup style={{ maxWidth: "36rem" }}>
+                                <Form.Control
+                                  id={id}
+                                  value={shown}
+                                  isInvalid={!shown}
+                                  onChange={(e) => setDescription(e.target.value)}
+                                />
+                                <Button
+                                  variant="primary"
+                                  data-testid="update-description"
+                                  disabled={busy || !shown || shown === s.description}
+                                  onClick={saveDescription}
+                                >
+                                  Update description
+                                </Button>
+                              </InputGroup>
+                            )}
+                          </Field>
+                          <DataTable
+                            label="repository details"
+                            data={repoFacts(s).map(([k, v]) => ({ k, v }))}
+                            getRowId={(r) => r.k}
+                            footer={false}
+                            columns={[
+                              { id: "k", header: "Setting", cell: (r) => r.k, width: "16rem" },
+                              {
+                                id: "v",
+                                header: "Value",
+                                cell: (r) => (
+                                  <span className={r.k === "Config file" ? "nx-path" : undefined}>{r.v}</span>
+                                ),
+                              },
+                            ]}
+                          />
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      <tr
-                        className={"nx-clickable" + (expanded ? " selected" : "")}
-                        onClick={() => setExpanded((e) => !e)}
-                        data-testid="repository-row"
-                      >
-                        <td>
-                          <div className="fw-semibold">{s.description || "(no description)"}</div>
-                          <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
-                            {s.apiServerURL || s.username + "@" + s.hostname}
-                          </div>
-                        </td>
-                        <td onClick={(e) => e.stopPropagation()}>
-                          <HealthBadge />
-                        </td>
-                        <td className="end">
-                          <SizeText bytes={stats.data?.totalBytes} />
-                        </td>
-                        <td className="end">
-                          <SizeText bytes={stats.data?.pendingDeletionBytes} />
-                        </td>
-                        <td className="end">
-                          <SizeText bytes={stats.data?.logicalBytes} />
-                        </td>
-                        <td className="end">
-                          <CountText n={stats.data?.contentCount} />
-                        </td>
-                        <td className="end" onClick={(e) => e.stopPropagation()}>
-                          <div className="nx-actions-row">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="nx-icon-btn"
-                              aria-label="Refresh stats"
-                              title="Refresh stats"
-                              disabled={stats.loading || !state.data?.connected || !!state.data?.apiServerURL}
-                              onClick={() => stats.reload()}
-                              data-testid="refresh-stats"
-                            >
-                              {stats.loading ? <Spinner animation="border" size="sm" /> : <RefreshGlyph />}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              data-testid="disconnect"
-                              disabled={busy}
-                              onClick={() => setConfirming(true)}
-                            >
-                              Disconnect
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                      {expanded && (
-                        <tr className="nx-expand-row">
-                          <td colSpan={7}>
-                            {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
-                            <Field label="Description" error={!shown ? "A description is required." : undefined}>
-                              {(id) => (
-                                <InputGroup style={{ maxWidth: "36rem" }}>
-                                  <Form.Control
-                                    id={id}
-                                    value={shown}
-                                    isInvalid={!shown}
-                                    onChange={(e) => setDescription(e.target.value)}
-                                  />
-                                  <Button
-                                    variant="primary"
-                                    data-testid="update-description"
-                                    disabled={busy || !shown || shown === s.description}
-                                    onClick={saveDescription}
-                                  >
-                                    Update description
-                                  </Button>
-                                </InputGroup>
-                              )}
-                            </Field>
-                            <DataTable
-                              label="repository details"
-                              data={repoFacts(s).map(([k, v]) => ({ k, v }))}
-                              getRowId={(r) => r.k}
-                              footer={false}
-                              columns={[
-                                { id: "k", header: "Setting", cell: (r) => r.k, width: "16rem" },
-                                {
-                                  id: "v",
-                                  header: "Value",
-                                  cell: (r) => (
-                                    <span className={r.k === "Config file" ? "nx-path" : undefined}>{r.v}</span>
-                                  ),
-                                },
-                              ]}
-                            />
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </Panel>
+                    )}
+                  </tbody>
+                </table>
+              </div>
 
-              <CliCommand command="repository status" />
               <ConfirmDialog
                 show={confirming}
                 title="Disconnect from the repository?"
