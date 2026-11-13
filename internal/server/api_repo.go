@@ -612,3 +612,72 @@ func handleRepoStorageUsage(ctx context.Context, rc requestContext) (any, *apiEr
 
 	return storageUsageSnapshotLocked(rc.repoID, dr), nil
 }
+
+// pendingDeleteByID caches, per repo id, the last PendingDeleteResponse recordPendingDeleteFromMaintenance
+// stored -- there's nothing to calculate here on demand, unlike storageUsageByID, since the number only
+// ever comes from a real full-maintenance run.
+var (
+	pendingDeleteMu sync.Mutex
+	// +checklocks:pendingDeleteMu
+	pendingDeleteByID = map[string]*serverapi.PendingDeleteResponse{}
+)
+
+func pendingDeleteFile(dr repo.DirectRepository) string {
+	return filepath.Join(filepath.Dir(dr.ConfigFilename()), "pending-delete.json")
+}
+
+// loadPendingDeleteLocked returns id's last recorded result, from memory or from disk (so it survives
+// restarts). Callers must hold pendingDeleteMu.
+func loadPendingDeleteLocked(id string, dr repo.DirectRepository) *serverapi.PendingDeleteResponse {
+	if r := pendingDeleteByID[id]; r != nil {
+		return r
+	}
+
+	b, err := os.ReadFile(pendingDeleteFile(dr))
+	if err != nil {
+		return nil
+	}
+
+	var r serverapi.PendingDeleteResponse
+	if json.Unmarshal(b, &r) != nil {
+		return nil
+	}
+
+	pendingDeleteByID[id] = &r
+
+	return pendingDeleteByID[id]
+}
+
+// recordPendingDelete caches a fresh pending-delete figure, computed as a byproduct of a full maintenance
+// run's own delete-unreferenced-blobs step (see recordPendingDeleteFromMaintenance), never by a request.
+func recordPendingDelete(ctx context.Context, id string, dr repo.DirectRepository, pendingBytes int64, computedAt time.Time) {
+	pendingDeleteMu.Lock()
+	defer pendingDeleteMu.Unlock()
+
+	r := &serverapi.PendingDeleteResponse{Bytes: pendingBytes, ComputedAt: computedAt}
+	pendingDeleteByID[id] = r
+
+	if b, err := json.Marshal(r); err == nil {
+		if err := atomic.WriteFile(pendingDeleteFile(dr), bytes.NewReader(b)); err != nil {
+			userLog(ctx).Errorf("unable to save pending-delete: %v", err)
+		}
+	}
+}
+
+// handleRepoPendingDelete reports kopia's own most recent full-maintenance finding of real, verified
+// garbage in storage -- see PendingDeleteResponse. Never computed by this request itself.
+func handleRepoPendingDelete(ctx context.Context, rc requestContext) (any, *apiError) {
+	dr, ok := rc.rep.(repo.DirectRepository)
+	if !ok {
+		return nil, requestError(serverapi.ErrorStorageConnection, "no direct storage connection")
+	}
+
+	pendingDeleteMu.Lock()
+	defer pendingDeleteMu.Unlock()
+
+	if r := loadPendingDeleteLocked(rc.repoID, dr); r != nil {
+		return r, nil
+	}
+
+	return &serverapi.PendingDeleteResponse{}, nil
+}

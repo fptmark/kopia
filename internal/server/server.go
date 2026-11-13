@@ -218,6 +218,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/repo/status", s.handleUIPossiblyNotConnected(handleRepoStatus), http.MethodGet)
 	registerAPI(m, "/api/v1/repo/storage-usage", s.handleUI(handleRepoStorageUsage), http.MethodGet)
 	registerAPI(m, "/api/v1/repo/content-stats", s.handleUI(handleRepoContentStats), http.MethodGet)
+	registerAPI(m, "/api/v1/repo/pending-delete", s.handleUI(handleRepoPendingDelete), http.MethodGet)
 	registerAPI(m, "/api/v1/verify/status", s.handleUIPossiblyNotConnected(handleVerifyStatus), http.MethodGet)
 	registerAPI(m, "/api/v1/verify/run", s.handleUI(handleVerifyRun), http.MethodPost)
 	registerAPI(m, "/api/v1/verify/failing/dismiss", s.handleUI(handleVerifyDismiss), http.MethodPost)
@@ -1262,6 +1263,11 @@ func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.Dire
 		// instead of adding separate, parallel counter-reporting into each subtask.
 		ctrl.ReportCounters(maintenanceStatsCounters(ctx, dr, started))
 
+		// a byproduct of this run only when its full-delete-blobs step actually ran (e.g. the quick cycle
+		// doesn't have one) -- see recordPendingDeleteFromMaintenance for why this is the real number to
+		// show as "pending delete" instead of approximating it from two separately-stale reads.
+		recordPendingDeleteFromMaintenance(ctx, id, dr, started)
+
 		return runErr
 	})
 	if ctx.Err() == nil {
@@ -1348,6 +1354,43 @@ func maintenanceStatsCounters(ctx context.Context, dr repo.DirectRepository, run
 	}
 
 	return counters
+}
+
+// recordPendingDeleteFromMaintenance caches how many bytes of real, verified garbage kopia's own full
+// maintenance found in storage but held back this run under the safety-age window --
+// TaskDeleteOrphanedBlobsFull's RetainedTotalSize, read the same generic way maintenanceStatsCounters
+// reads every subtask's stats. That's the number worth showing as "pending delete": storage
+// full-delete-blobs has already confirmed is garbage and intends to delete, just not yet, rather than a
+// figure approximated client-side from two separately-stale reads (a live content-index read and a cached
+// blob-storage scan, computed at different times). A no-op when full-delete-blobs didn't run as part of
+// this invocation (e.g. only the quick cycle was due).
+func recordPendingDeleteFromMaintenance(ctx context.Context, id string, dr repo.DirectRepository, runStart time.Time) {
+	schedule, err := maintenance.GetSchedule(ctx, dr)
+	if err != nil {
+		return
+	}
+
+	runs := schedule.Runs[maintenance.TaskDeleteOrphanedBlobsFull]
+	if len(runs) == 0 {
+		return
+	}
+
+	latest := runs[0] // newest first, see Schedule.ReportRun
+	if !latest.Success || latest.Start.Before(runStart) {
+		return
+	}
+
+	for _, extra := range latest.Extra {
+		var fields map[string]any
+		if json.Unmarshal(extra.Data, &fields) != nil {
+			continue
+		}
+
+		if v, ok := fields["retainedTotalSize"].(float64); ok {
+			recordPendingDelete(ctx, id, dr, int64(v), clock.Now())
+			return
+		}
+	}
 }
 
 // humanizeMaintenanceWords turns a sep-separated identifier ("snapshot-gc") into a label ("Snapshot GC"),

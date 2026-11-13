@@ -45,6 +45,17 @@ type ContentStatsResponse struct {
 	ComputedAt           time.Time `json:"computedAt"`
 }
 
+// PendingDeleteResponse reports how many bytes of real, verified garbage kopia's own full maintenance most
+// recently found in storage -- held back only by the safety-age window before it's actually deleted
+// (maintenance.TaskDeleteOrphanedBlobsFull's RetainedTotalSize). It is never computed by the request that
+// reads it: it's a byproduct of each full maintenance cycle, cached (in memory and to disk) so a page
+// opened later can read the last run's own number right away. Zero/empty ComputedAt means no full
+// maintenance run has reported one yet.
+type PendingDeleteResponse struct {
+	Bytes      int64     `json:"bytes"`
+	ComputedAt time.Time `json:"computedAt"`
+}
+
 type StatusResponse struct {
 	Connected                  bool           `json:"connected"`
 	ConfigFile                 string         `json:"configFile,omitempty"`
