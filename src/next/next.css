@@ -453,6 +453,7 @@
 }
 .nx-num {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* the policy editor's source picker */

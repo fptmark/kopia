@@ -339,7 +339,10 @@ export function Repository() {
                         <HealthBadge />
                       </td>
                       <td className="end">
-                        <div className="nx-row" style={{ justifyContent: "flex-end", gap: "0.35rem" }}>
+                        <div
+                          className="nx-row"
+                          style={{ justifyContent: "flex-end", gap: "0.35rem", flexWrap: "nowrap" }}
+                        >
                           {unaccountedSignificant && (
                             <StatusBadge
                               kind="warning"
