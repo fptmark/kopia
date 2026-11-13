@@ -8,6 +8,16 @@ export const setRepoDescription = (description) =>
 /** Live vs. pending-deletion bytes, read straight from the content index -- fast enough to call on demand. */
 export const loadContentStats = () => api.get("/api/v1/repo/content-stats").then((r) => r.data);
 
+/**
+ * The real total of every blob in storage -- the only number that matches what the NAS/cloud provider
+ * itself reports as used. Listing blobs is slow, so the server caches the last result and only rescans
+ * when asked; this just reads whatever's cached (plus whether a rescan is currently running).
+ */
+export const loadStorageUsage = () => api.get("/api/v1/repo/storage-usage").then((r) => r.data);
+
+/** Starts a fresh blob-storage scan in the background; poll loadStorageUsage for the result. */
+export const refreshStorageUsage = () => api.get("/api/v1/repo/storage-usage?refresh=true").then((r) => r.data);
+
 /** The rows of facts shown for a connected repository; a server repository has no storage details. */
 export function repoFacts(status) {
   if (status.apiServerURL) {

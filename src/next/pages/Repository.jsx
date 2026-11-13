@@ -9,12 +9,20 @@ import { SetupRepository } from "../../components/SetupRepository";
 import { AppContext } from "../../contexts/AppContext";
 import { api, errorMessage } from "../api";
 import { NextContext } from "../context";
-import { copyText, formatDateTime } from "../format";
+import { copyText, formatAgo, formatCount, formatDateTime } from "../format";
 import { failingChecks, loadHealth, runHealthCheck } from "../health";
 import { useLoad } from "../hooks";
 import { cancelTask, loadTaskLogs } from "../tasks";
-import { disconnectRepo, loadContentStats, loadRepoStatus, repoFacts, setRepoDescription } from "../repository";
-import { ConfirmDialog, CountText, Field, Loaded, LogView, Notice, Page, Panel, SizeText } from "../ui";
+import {
+  disconnectRepo,
+  loadContentStats,
+  loadRepoStatus,
+  loadStorageUsage,
+  refreshStorageUsage,
+  repoFacts,
+  setRepoDescription,
+} from "../repository";
+import { ConfirmDialog, CountText, Field, Loaded, LogView, Notice, Page, Panel, SizeText, StatusBadge } from "../ui";
 
 /** A small refresh-cycle glyph; the icon-only button around it already reads as "pending" via its spinner. */
 function RefreshGlyph() {
@@ -51,6 +59,26 @@ function ClipboardGlyph() {
     >
       <rect x="8" y="2" width="8" height="4" rx="1" />
       <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+    </svg>
+  );
+}
+
+function ScanGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <ellipse cx="12" cy="5" rx="9" ry="3" />
+      <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+      <path d="M3 12a9 3 0 0 0 18 0" />
     </svg>
   );
 }
@@ -200,6 +228,10 @@ export function Repository() {
   const shell = use(NextContext);
   const state = useLoad(loadRepoStatus, [], { refreshMs: 3000 });
   const stats = useLoad(loadContentStats, [], { enabled: !!state.data?.connected && !state.data?.apiServerURL });
+  const storageUsage = useLoad(loadStorageUsage, [], {
+    enabled: !!state.data?.connected && !state.data?.apiServerURL,
+    refreshMs: 5000,
+  });
   const [description, setDescription] = useState(null);
   const [message, setMessage] = useState(null);
   const [confirming, setConfirming] = useState(false);
@@ -235,6 +267,19 @@ export function Repository() {
       });
   };
 
+  const rescanStorage = () => refreshStorageUsage().then(() => storageUsage.reload());
+
+  // "Size on disk" is a real blob-storage scan (slow, cached); never-scanned looks like a zero Go time.
+  const neverScanned = !storageUsage.data?.computedAt || storageUsage.data.computedAt.startsWith("0001-01-01");
+  const sizeOnDisk = neverScanned ? undefined : storageUsage.data?.totalBytes;
+  // What's left over once both kopia's live content and its own pending-deletion bookkeeping are
+  // subtracted out -- a real, positive remainder means storage holds bytes kopia itself can't explain
+  // (e.g. blobs whose "deleted" tombstone already aged out of the index before they were physically
+  // erased). Negative values are just scan/index timing skew, not a problem, so they're ignored.
+  const unaccounted =
+    sizeOnDisk !== undefined && stats.data ? sizeOnDisk - stats.data.totalBytes - stats.data.pendingDeletionBytes : 0;
+  const unaccountedSignificant = unaccounted > Math.max(1e9, sizeOnDisk * 0.01);
+
   // the old setup wizard calls this when it has connected
   const appContext = {
     repoDescription: "",
@@ -268,13 +313,10 @@ export function Repository() {
                         Size on disk
                       </th>
                       <th className="end" style={{ width: "1%" }}>
-                        Pending deletion
+                        Size used by snapshots
                       </th>
                       <th className="end" style={{ width: "1%" }}>
-                        Logical size
-                      </th>
-                      <th className="end" style={{ width: "1%" }}>
-                        Content blobs
+                        Pending delete
                       </th>
                       <th className="end" style={{ width: "1%" }}>
                         Actions
@@ -297,16 +339,35 @@ export function Repository() {
                         <HealthBadge />
                       </td>
                       <td className="end">
+                        <div className="nx-row" style={{ justifyContent: "flex-end", gap: "0.35rem" }}>
+                          {unaccountedSignificant && (
+                            <StatusBadge
+                              kind="warning"
+                              title={
+                                `${formatCount(unaccounted)} bytes on disk aren't explained by live content or ` +
+                                "kopia's own pending-deletion count -- possibly stray/orphaned data. A full " +
+                                "maintenance run may be overdue."
+                              }
+                              data-testid="storage-unaccounted"
+                            >
+                              !
+                            </StatusBadge>
+                          )}
+                          <SizeText bytes={sizeOnDisk} data-testid="size-on-disk" />
+                        </div>
+                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
+                          {storageUsage.data?.running
+                            ? "scanning…"
+                            : neverScanned
+                              ? "not yet scanned"
+                              : formatAgo(storageUsage.data.computedAt)}
+                        </div>
+                      </td>
+                      <td className="end">
                         <SizeText bytes={stats.data?.totalBytes} />
                       </td>
                       <td className="end">
                         <SizeText bytes={stats.data?.pendingDeletionBytes} />
-                      </td>
-                      <td className="end">
-                        <SizeText bytes={stats.data?.logicalBytes} />
-                      </td>
-                      <td className="end">
-                        <CountText n={stats.data?.contentCount} />
                       </td>
                       <td className="end" onClick={(e) => e.stopPropagation()}>
                         <div className="nx-actions-row">
@@ -321,6 +382,20 @@ export function Repository() {
                             data-testid="refresh-stats"
                           >
                             {stats.loading ? <Spinner animation="border" size="sm" /> : <RefreshGlyph />}
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="nx-icon-btn"
+                            aria-label="Rescan storage for the real size on disk (lists every blob -- can take a while)"
+                            title="Rescan storage for the real size on disk (lists every blob -- can take a while)"
+                            disabled={
+                              storageUsage.data?.running || !state.data?.connected || !!state.data?.apiServerURL
+                            }
+                            onClick={rescanStorage}
+                            data-testid="rescan-storage"
+                          >
+                            {storageUsage.data?.running ? <Spinner animation="border" size="sm" /> : <ScanGlyph />}
                           </Button>
                           <CliCopyButton command="repository status" />
                           <Button
@@ -337,7 +412,7 @@ export function Repository() {
                     </tr>
                     {expanded && (
                       <tr className="nx-expand-row">
-                        <td colSpan={7}>
+                        <td colSpan={6}>
                           {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
                           <Field label="Description" error={!shown ? "A description is required." : undefined}>
                             {(id) => (
@@ -375,6 +450,22 @@ export function Repository() {
                                   </td>
                                 </tr>
                               ))}
+                              {stats.data && (
+                                <>
+                                  <tr>
+                                    <td>Logical size</td>
+                                    <td>
+                                      <SizeText bytes={stats.data.logicalBytes} />
+                                    </td>
+                                  </tr>
+                                  <tr>
+                                    <td>Content blobs</td>
+                                    <td>
+                                      <CountText n={stats.data.contentCount} />
+                                    </td>
+                                  </tr>
+                                </>
+                              )}
                             </tbody>
                           </table>
                         </td>
