@@ -18,6 +18,13 @@ export const loadStorageUsage = () => api.get("/api/v1/repo/storage-usage").then
 /** Starts a fresh blob-storage scan in the background; poll loadStorageUsage for the result. */
 export const refreshStorageUsage = () => api.get("/api/v1/repo/storage-usage?refresh=true").then((r) => r.data);
 
+/**
+ * How many bytes of real, verified garbage kopia's own full maintenance most recently found in storage --
+ * a byproduct of its delete-unreferenced-blobs step, not something computed by this request. There's
+ * nothing to trigger here: it only ever updates when a full maintenance cycle runs.
+ */
+export const loadPendingDelete = () => api.get("/api/v1/repo/pending-delete").then((r) => r.data);
+
 /** The rows of facts shown for a connected repository; a server repository has no storage details. */
 export function repoFacts(status) {
   if (status.apiServerURL) {

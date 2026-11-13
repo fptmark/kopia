@@ -16,6 +16,7 @@ import { cancelTask, loadTaskLogs } from "../tasks";
 import {
   disconnectRepo,
   loadContentStats,
+  loadPendingDelete,
   loadRepoStatus,
   loadStorageUsage,
   refreshStorageUsage,
@@ -232,6 +233,10 @@ export function Repository() {
     enabled: !!state.data?.connected && !state.data?.apiServerURL,
     refreshMs: 5000,
   });
+  const pendingDelete = useLoad(loadPendingDelete, [], {
+    enabled: !!state.data?.connected && !state.data?.apiServerURL,
+    refreshMs: 5000,
+  });
   const [description, setDescription] = useState(null);
   const [message, setMessage] = useState(null);
   const [confirming, setConfirming] = useState(false);
@@ -272,12 +277,19 @@ export function Repository() {
   // "Size on disk" is a real blob-storage scan (slow, cached); never-scanned looks like a zero Go time.
   const neverScanned = !storageUsage.data?.computedAt || storageUsage.data.computedAt.startsWith("0001-01-01");
   const sizeOnDisk = neverScanned ? undefined : storageUsage.data?.totalBytes;
-  // What's left over once both kopia's live content and its own pending-deletion bookkeeping are
-  // subtracted out -- a real, positive remainder means storage holds bytes kopia itself can't explain
-  // (e.g. blobs whose "deleted" tombstone already aged out of the index before they were physically
-  // erased). Negative values are just scan/index timing skew, not a problem, so they're ignored.
+  // "Pending delete" is kopia's own number: real, verified garbage its last full maintenance run found in
+  // storage, held back only by the safety-age window -- not something approximated here from two
+  // separately-stale reads. Nothing to show until a full run has actually reported one.
+  const pendingNeverRecorded = !pendingDelete.data?.computedAt || pendingDelete.data.computedAt.startsWith("0001-01-01");
+  const pendingBytes = pendingNeverRecorded ? undefined : pendingDelete.data?.bytes;
+  // What's left over once both kopia's live content and its own last-reported pending-delete figure are
+  // subtracted out -- a real, positive remainder means storage holds bytes kopia itself can't yet explain
+  // (e.g. content deleted since that last full run, or genuinely stray/orphaned data). Negative values are
+  // just scan/report timing skew, not a problem, so they're ignored.
   const unaccounted =
-    sizeOnDisk !== undefined && stats.data ? sizeOnDisk - stats.data.totalBytes - stats.data.pendingDeletionBytes : 0;
+    sizeOnDisk !== undefined && stats.data && pendingBytes !== undefined
+      ? sizeOnDisk - stats.data.totalBytes - pendingBytes
+      : 0;
   const unaccountedSignificant = unaccounted > Math.max(1e9, sizeOnDisk * 0.01);
 
   // the old setup wizard calls this when it has connected
@@ -348,8 +360,8 @@ export function Repository() {
                               kind="warning"
                               title={
                                 `${formatCount(unaccounted)} bytes on disk aren't explained by live content or ` +
-                                "kopia's own pending-deletion count -- possibly stray/orphaned data. A full " +
-                                "maintenance run may be overdue."
+                                "kopia's own last-reported pending delete figure -- possibly stray/orphaned " +
+                                "data, or just content deleted since that last full maintenance run."
                               }
                               data-testid="storage-unaccounted"
                             >
@@ -370,7 +382,10 @@ export function Repository() {
                         <SizeText bytes={stats.data?.totalBytes} />
                       </td>
                       <td className="end">
-                        <SizeText bytes={stats.data?.pendingDeletionBytes} />
+                        <SizeText bytes={pendingBytes} />
+                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
+                          {pendingNeverRecorded ? "no full run yet" : formatAgo(pendingDelete.data.computedAt)}
+                        </div>
                       </td>
                       <td className="end" onClick={(e) => e.stopPropagation()}>
                         <div className="nx-actions-row">
