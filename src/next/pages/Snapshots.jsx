@@ -31,12 +31,14 @@ import {
   SizeText,
   StatusBadge,
   Toolbar,
+  VerifyDialog,
 } from "../ui";
+import { verifySnapshots } from "../verification";
 
 const LOCAL = "local";
 const ALL = "all";
 
-function SourceActions({ row, onStart, onCancel, base2 }) {
+function SourceActions({ row, onStart, onCancel, onVerify, base2 }) {
   switch (row.status) {
     case "PENDING":
       return (
@@ -69,6 +71,17 @@ function SourceActions({ row, onStart, onCancel, base2 }) {
           >
             Policy
           </Button>
+          {row.lastSnapshot && (
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="verify-source"
+              title="Read back this source's latest snapshot to confirm it's intact"
+              onClick={() => onVerify(row)}
+            >
+              Verify
+            </Button>
+          )}
           <Button size="sm" variant="primary" data-testid="snapshot-now" onClick={() => onStart(row.source)}>
             Snapshot now
           </Button>
@@ -84,10 +97,28 @@ export function Snapshots() {
   const [failures, setFailures] = useState(null);
   const [message, setMessage] = useState(null);
   const [syncing, setSyncing] = useState(false);
+  const [verifying, setVerifying] = useState(null); // the row being offered the verify dialog
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const base2 = !!prefs.bytesStringBase2;
 
   const act = (promise, failure) =>
     promise.then(state.refresh).catch((e) => setMessage({ kind: "error", text: failure + errorMessage(e) }));
+
+  const startVerify = (mode, percent) => {
+    setVerifyBusy(true);
+    verifySnapshots([verifying.lastSnapshot.id], mode, percent)
+      .then((r) => {
+        setVerifying(null);
+        setMessage({
+          kind: "success",
+          text: r.started.length
+            ? "Verifying the latest snapshot. Progress shows on the Tasks page."
+            : "That verification is already queued or running.",
+        });
+      })
+      .catch((e) => setMessage({ kind: "error", text: "Not started: " + errorMessage(e) }))
+      .finally(() => setVerifyBusy(false));
+  };
 
   const sync = () => {
     setSyncing(true);
@@ -183,6 +214,7 @@ export function Snapshots() {
                   base2={base2}
                   onStart={(s) => act(startSnapshot(s), "Not started: ")}
                   onCancel={(s) => act(cancelSnapshot(s), "Not cancelled: ")}
+                  onVerify={setVerifying}
                 />
               ),
             },
@@ -221,6 +253,9 @@ export function Snapshots() {
         }}
       </Loaded>
       {failures && <FailedFilesDialog summ={failures} onClose={() => setFailures(null)} />}
+      {verifying && (
+        <VerifyDialog count={1} busy={verifyBusy} onStart={startVerify} onCancel={() => setVerifying(null)} />
+      )}
     </Page>
   );
 }
