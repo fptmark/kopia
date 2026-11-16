@@ -193,6 +193,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/sources", s.handleUI(handleSourcesCreate), http.MethodPost)
 	registerAPI(m, "/api/v1/sources/upload", s.handleUI(handleUpload), http.MethodPost)
 	registerAPI(m, "/api/v1/sources/cancel", s.handleUI(handleCancel), http.MethodPost)
+	registerAPI(m, "/api/v1/sources/verifications", s.handleUI(handleSourceVerifications), http.MethodPost)
 
 	// snapshots
 	registerAPI(m, "/api/v1/snapshots", s.handleUI(handleListSnapshots), http.MethodGet)

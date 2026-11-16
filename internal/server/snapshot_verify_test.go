@@ -277,6 +277,39 @@ func TestVerifyRegistryKeyDistinguishesSamplePercent(t *testing.T) {
 	require.True(t, g.add(&runningVerify{SnapshotID: "s1", Mode: taskstore.VerifyModeNew, Percent: 100}))
 }
 
+// TestHandleSourceVerificationsReportsTheLatestRegardlessOfSnapshot is the API's own test for the Sources
+// page's "Last verify" column (built 2026-11-15): it must answer "when was this source last verified at
+// all," not silently report "never" just because the source has since taken a newer snapshot than the one
+// that was actually checked.
+func TestHandleSourceVerificationsReportsTheLatestRegardlessOfSnapshot(t *testing.T) {
+	s, h, _ := newHistoryServer(t)
+
+	_, _, err := h.RecordVerification(taskstore.Verification{
+		SnapshotID: "old-snap", Source: "u@h:/a", Mode: taskstore.VerifyModeSample, Percent: 10,
+		StartedAt: time.Now(), FinishedAt: time.Now(), OK: true,
+	}, nil)
+	require.NoError(t, err)
+
+	rc := rcFor(s, http.MethodPost, "/api/v1/sources/verifications", `{"sources":["u@h:/a","u@h:/b"]}`, nil)
+
+	res, aerr := handleSourceVerifications(context.Background(), rc)
+	require.Nil(t, aerr)
+
+	got := res.(*sourceVerificationsResponse)
+	require.Len(t, got.Verifications, 1)
+	require.Equal(t, "u@h:/a", got.Verifications[0].Source)
+	require.Equal(t, "old-snap", got.Verifications[0].SnapshotID)
+
+	// a source with no verification at all, or a server with no connection, reports an empty list, not an error
+	empty := rcFor(s, http.MethodPost, "/api/v1/sources/verifications", `{"sources":["u@h:/none"]}`, nil)
+	res, aerr = handleSourceVerifications(context.Background(), empty)
+	require.Nil(t, aerr)
+	require.Empty(t, res.(*sourceVerificationsResponse).Verifications)
+
+	_, aerr = handleSourceVerifications(context.Background(), requestContext{srv: &Server{}})
+	require.NotNil(t, aerr)
+}
+
 func writePrefs(t *testing.T, s *Server, json string) {
 	t.Helper()
 

@@ -132,6 +132,44 @@ func handleSnapshotVerifications(_ context.Context, rc requestContext) (any, *ap
 	return out, nil
 }
 
+type sourceVerificationsRequest struct {
+	Sources []string `json:"sources"`
+}
+
+type sourceVerificationsResponse struct {
+	// Verifications are the single latest verification of each source, in any mode, whichever snapshot it
+	// happened to check -- not necessarily the source's current latest snapshot (see LatestVerificationOfSources).
+	Verifications []taskstore.Verification `json:"verifications"`
+}
+
+// handleSourceVerifications reports, for the given sources, when each one was last verified at all --
+// separate from handleSnapshotVerifications, which only knows about the exact snapshot ids it's given and
+// so can't tell a stale answer (the last snapshot changed since) from no verification having happened yet.
+func handleSourceVerifications(_ context.Context, rc requestContext) (any, *apiError) {
+	srv, apiErr := verifyServer(rc)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+
+	var req sourceVerificationsRequest
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
+	}
+
+	out := &sourceVerificationsResponse{Verifications: []taskstore.Verification{}}
+
+	if h := srv.getOptions().TaskHistory; h != nil && len(req.Sources) > 0 {
+		var err error
+
+		out.Verifications, err = h.LatestVerificationOfSources(req.Sources)
+		if err != nil {
+			return nil, internalServerError(err)
+		}
+	}
+
+	return out, nil
+}
+
 type verificationFailuresResponse struct {
 	Verification taskstore.Verification          `json:"verification"`
 	Failures     []taskstore.VerificationFailure `json:"failures"`

@@ -73,6 +73,46 @@ func TestVerificationsKeepTheLatestOfEachKindWithTheirFailures(t *testing.T) {
 	require.Empty(t, none)
 }
 
+// TestLatestVerificationOfSourcesIgnoresWhichSnapshotItChecked is the Sources page's own need: the single
+// most recent verification of a source, across every mode and snapshot -- not "the verification of the
+// source's current latest snapshot," which this deliberately does not try to answer (a source's latest
+// snapshot can change after it was last verified; the caller compares SnapshotID itself if it cares).
+func TestLatestVerificationOfSourcesIgnoresWhichSnapshotItChecked(t *testing.T) {
+	s, _ := openStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	rec := func(snap, source, mode string, finishedAt time.Time) {
+		_, _, err := s.RecordVerification(taskstore.Verification{
+			SnapshotID: snap, Source: source, Mode: mode, Percent: 100,
+			StartedAt: finishedAt, FinishedAt: finishedAt, OK: true,
+		}, nil)
+		require.NoError(t, err)
+	}
+
+	// an older snapshot's "new" check, then a newer snapshot's "sample" check -- different modes, the latest
+	// by time must win regardless, and it's against a snapshot other than this source's hypothetical current one
+	rec("s1-old", "u@h:/a", "new", now.Add(-time.Hour))
+	rec("s1-new", "u@h:/a", "sample", now)
+	rec("s2", "u@h:/b", "full", now.Add(-30*time.Minute))
+
+	got, err := s.LatestVerificationOfSources([]string{"u@h:/a", "u@h:/b", "u@h:/none"})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+
+	bySource := map[string]taskstore.Verification{}
+	for _, v := range got {
+		bySource[v.Source] = v
+	}
+
+	require.Equal(t, "s1-new", bySource["u@h:/a"].SnapshotID)
+	require.Equal(t, "sample", bySource["u@h:/a"].Mode)
+	require.Equal(t, "s2", bySource["u@h:/b"].SnapshotID)
+
+	empty, err := s.LatestVerificationOfSources(nil)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+}
+
 func TestNewDataVerificationCountsOnlyRecentNewModeAndNotDismissed(t *testing.T) {
 	s, _ := openStore(t)
 	now := time.Now().UTC()
