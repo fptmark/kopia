@@ -368,7 +368,7 @@ export function Repository() {
                               !
                             </StatusBadge>
                           )}
-                          <SizeText bytes={sizeOnDisk} data-testid="size-on-disk" />
+                          <SizeText bytes={sizeOnDisk} title={rescanAge} data-testid="size-on-disk" />
                         </div>
                       </td>
                       <td className="end">
