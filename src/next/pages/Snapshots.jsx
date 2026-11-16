@@ -1,4 +1,4 @@
-import React, { use, useState } from "react";
+import React, { use, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import Spinner from "react-bootstrap/Spinner";
@@ -7,6 +7,7 @@ import { SnapshotFrequency } from "../../components/SnapshotFrequency";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
+import { formatLongDateTime } from "../format";
 import { useLoad } from "../hooks";
 import {
   cancelSnapshot,
@@ -33,7 +34,14 @@ import {
   Toolbar,
   VerifyDialog,
 } from "../ui";
-import { verifySnapshots } from "../verification";
+import { describeCovered, groupVerifications, loadVerifications, verifySnapshots } from "../verification";
+
+/** Date/type tooltip for a finished verification, same idea as VerifiedBadge's own tooltip in Verification.jsx. */
+function verifyTip(v) {
+  const covered = describeCovered(v);
+  const result = v.ok ? `read back ${covered}, no problems` : `${v.errorCount} failed reading back ${covered}`;
+  return `${formatLongDateTime(v.finishedAt)} — ${result}`;
+}
 
 const LOCAL = "local";
 const ALL = "all";
@@ -101,6 +109,18 @@ export function Snapshots() {
   const [verifyBusy, setVerifyBusy] = useState(false);
   const base2 = !!prefs.bytesStringBase2;
 
+  const lastSnapshotIds = useMemo(
+    () => (state.data?.sources ?? []).map((r) => r.lastSnapshot?.id).filter(Boolean),
+    [state.data],
+  );
+  // each source's own latest verification, keyed by its last snapshot's id -- the same data and the same
+  // groupVerifications shape the History page's VerifiedCell already reads.
+  const verif = useLoad(() => loadVerifications(lastSnapshotIds), [lastSnapshotIds.join(",")], {
+    enabled: lastSnapshotIds.length > 0,
+    refreshMs: 5000,
+  });
+  const verified = useMemo(() => groupVerifications(verif.data), [verif.data]);
+
   const act = (promise, failure) =>
     promise.then(state.refresh).catch((e) => setMessage({ kind: "error", text: failure + errorMessage(e) }));
 
@@ -115,6 +135,7 @@ export function Snapshots() {
             ? "Verifying the latest snapshot. Progress shows on the Tasks page."
             : "That verification is already queued or running.",
         });
+        verif.reload();
       })
       .catch((e) => setMessage({ kind: "error", text: "Not started: " + errorMessage(e) }))
       .finally(() => setVerifyBusy(false));
@@ -201,6 +222,19 @@ export function Snapshots() {
                     {paused && <StatusBadge kind="warning">paused</StatusBadge>}
                     {!paused && r.overdue && <StatusBadge kind="error">overdue</StatusBadge>}
                   </span>
+                );
+              },
+            },
+            {
+              id: "lastVerify",
+              header: "Last verify",
+              accessor: (r) => verified[r.lastSnapshot?.id]?.latest?.finishedAt ?? "",
+              cell: (r) => {
+                const v = verified[r.lastSnapshot?.id]?.latest;
+                return v ? (
+                  <DateTimeText value={v.finishedAt} ago title={verifyTip(v)} />
+                ) : (
+                  <span className="nx-muted">never</span>
                 );
               },
             },
