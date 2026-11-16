@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"sort"
 	"testing"
 	"time"
@@ -22,6 +20,7 @@ import (
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
 	"github.com/kopia/kopia/snapshot"
+	"github.com/kopia/kopia/snapshot/policy"
 	"github.com/kopia/kopia/snapshot/snapshotfs"
 	"github.com/kopia/kopia/snapshot/upload"
 )
@@ -310,16 +309,18 @@ func TestHandleSourceVerificationsReportsTheLatestRegardlessOfSnapshot(t *testin
 	require.NotNil(t, aerr)
 }
 
-func writePrefs(t *testing.T, s *Server, json string) {
+// setAfterSnapshotVerify sets SchedulingPolicy.AfterSnapshotVerify/Percent on src, the same per-source policy
+// field the Snapshot schedule tab edits.
+func setAfterSnapshotVerify(t *testing.T, env *repotesting.Environment, src snapshot.SourceInfo, mode string, percent float64) {
 	t.Helper()
 
-	f := filepath.Join(t.TempDir(), "ui-preferences.json")
-	require.NoError(t, os.WriteFile(f, []byte(json), 0o600))
-
-	s.options.UIPreferencesFile = f
+	require.NoError(t, policy.SetPolicy(context.Background(), env.RepositoryWriter, src, &policy.Policy{
+		SchedulingPolicy: policy.SchedulingPolicy{AfterSnapshotVerify: mode, AfterSnapshotVerifyPercent: percent},
+	}))
+	require.NoError(t, env.RepositoryWriter.Flush(context.Background()))
 }
 
-func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenTheSettingIsOn(t *testing.T) {
+func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testing.T) {
 	ctx, env, m := manyFilesEnv(t)
 	s, h, _ := newHistoryServer(t)
 	installTestRepo(s, env.Repository)
@@ -335,14 +336,13 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenTheSettingIsOn(t *testing.T
 		return got
 	}
 
-	// off: nothing happens, whatever the outcome of the snapshot
-	writePrefs(t, s, `{"verifyNewData":false}`)
+	// no policy set (inherits "", off): nothing happens, whatever the outcome of the snapshot
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
 	idle()
 	require.Empty(t, recorded())
 
 	// on, but the snapshot failed or was not saved: nothing to read back
-	writePrefs(t, s, `{"verifyNewData":true}`)
+	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyNew, 0)
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, errTest)
 
 	unsaved := *m
@@ -361,8 +361,8 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenTheSettingIsOn(t *testing.T
 	require.True(t, got[0].OK)
 	require.Positive(t, got[0].Files)
 
-	// on, in sample mode: the share the setting names is read back instead
-	writePrefs(t, s, `{"verifyNewData":true,"verifyEachMode":"sample","verifyEachPercent":50}`)
+	// on, in sample mode: the share the policy names is read back instead
+	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifySample, 50)
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
 	idle()
 
@@ -370,6 +370,12 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenTheSettingIsOn(t *testing.T
 	require.Len(t, got, 2)
 	require.Equal(t, taskstore.VerifyModeSample, got[1].Mode)
 	require.InDelta(t, 50, got[1].Percent, 0.01)
+
+	// explicitly off again: no further verification, even though a policy was set before
+	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyOff, 0)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
+	idle()
+	require.Len(t, recorded(), 2, "still just the two from before -- off means off")
 }
 
 func TestNewDataHealthCheckFailsForADayAfterABadReadBack(t *testing.T) {
@@ -377,14 +383,7 @@ func TestNewDataHealthCheckFailsForADayAfterABadReadBack(t *testing.T) {
 	v := &verifier{srv: s}
 
 	_, ok := v.newDataCheck()
-	require.False(t, ok, "no setting and no results: no row")
-
-	writePrefs(t, s, `{"verifyNewData":true}`)
-
-	c, ok := v.newDataCheck()
-	require.True(t, ok)
-	require.True(t, c.OK)
-	require.Contains(t, c.Detail, "no snapshot")
+	require.False(t, ok, "no results: no row")
 
 	rec := func(good bool) {
 		_, _, err := h.RecordVerification(taskstore.Verification{
@@ -395,7 +394,8 @@ func TestNewDataHealthCheckFailsForADayAfterABadReadBack(t *testing.T) {
 
 	rec(true)
 
-	c, _ = v.newDataCheck()
+	c, ok := v.newDataCheck()
+	require.True(t, ok)
 	require.True(t, c.OK)
 	require.Contains(t, c.Detail, "1 snapshots")
 
@@ -404,20 +404,11 @@ func TestNewDataHealthCheckFailsForADayAfterABadReadBack(t *testing.T) {
 	c, _ = v.newDataCheck()
 	require.False(t, c.OK)
 	require.Contains(t, c.Detail, "1 of 2")
-
-	// results from before the setting was turned off still count, so a failure is not hidden by switching it off
-	writePrefs(t, s, `{"verifyNewData":false}`)
-
-	c, ok = v.newDataCheck()
-	require.True(t, ok)
-	require.False(t, c.OK)
 }
 
 func TestNewDataHealthCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
 	v := &verifier{srv: s}
-
-	writePrefs(t, s, `{"verifyNewData":true}`)
 
 	id, _, err := h.RecordVerification(taskstore.Verification{
 		SnapshotID: "s1", Source: "u@h:/Applications", Mode: taskstore.VerifyModeNew,

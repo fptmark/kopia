@@ -825,15 +825,16 @@ func (v *verifier) deepChecks(ctx context.Context, ctrl uitask.Controller) []ver
 	return append(checks, v.readBackCheck(ctx, latest))
 }
 
-// newDataCheck reports the read-backs of the data each snapshot added: failing when any in the last day failed.
-// It is left out when the setting is off and nothing has been checked.
+// newDataCheck reports the read-backs of the data each snapshot added: failing when any in the last day
+// failed. It is left out when nothing has been checked -- AfterSnapshotVerify is a per-source policy setting
+// now (snapshot/policy/scheduling_policy.go), not a single server-wide switch, so "checked at all" is the
+// only signal left to decide whether this is worth a row.
 func (v *verifier) newDataCheck() (verifyCheck, bool) {
 	h := v.srv.options.TaskHistory
 	if h == nil {
 		return verifyCheck{}, false
 	}
 
-	prefs, _ := getUIPreferencesOrEmpty(v.srv)
 	since := clock.Now().Add(-verifyNewDataWindow)
 
 	total, bad, err := h.NewDataVerificationCounts(since)
@@ -842,12 +843,10 @@ func (v *verifier) newDataCheck() (verifyCheck, bool) {
 	}
 
 	switch {
-	case !prefs.VerifyNewData && total == 0:
+	case total == 0:
 		return verifyCheck{}, false
 	case bad > 0:
 		return v.newDataFailure(h, since, bad, total), true
-	case total == 0:
-		return passed(checkNewData, "no snapshot has finished in the last 24 hours"), true
 	default:
 		return passed(checkNewData, fmt.Sprintf("%d snapshots in the last 24 hours, all the data they added reads back", total)), true
 	}

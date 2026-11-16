@@ -328,3 +328,66 @@ func TestSortAndDedupeTimesOfDay(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateSchedulingPolicy(t *testing.T) {
+	cases := []struct {
+		name    string
+		pol     policy.SchedulingPolicy
+		wantErr bool
+	}{
+		{name: "empty is valid"},
+		{name: "manual alone is valid", pol: policy.SchedulingPolicy{Manual: true}},
+		{
+			name:    "manual combined with an interval is invalid",
+			pol:     policy.SchedulingPolicy{Manual: true, IntervalSeconds: 3600},
+			wantErr: true,
+		},
+		{
+			name:    "manual combined with cron is invalid",
+			pol:     policy.SchedulingPolicy{Manual: true, Cron: []string{"0 * * * *"}},
+			wantErr: true,
+		},
+		{
+			name: "manual combined with after-snapshot verify is valid -- it runs off whatever snapshots actually happen, manual ones included",
+			pol:  policy.SchedulingPolicy{Manual: true, AfterSnapshotVerify: policy.AfterSnapshotVerifyNew},
+		},
+		{name: "after-snapshot verify off", pol: policy.SchedulingPolicy{AfterSnapshotVerify: policy.AfterSnapshotVerifyOff}},
+		{name: "after-snapshot verify new", pol: policy.SchedulingPolicy{AfterSnapshotVerify: policy.AfterSnapshotVerifyNew}},
+		{name: "after-snapshot verify full", pol: policy.SchedulingPolicy{AfterSnapshotVerify: policy.AfterSnapshotVerifyFull}},
+		{
+			name: "after-snapshot verify sample with a percent in range",
+			pol:  policy.SchedulingPolicy{AfterSnapshotVerify: policy.AfterSnapshotVerifySample, AfterSnapshotVerifyPercent: 50},
+		},
+		{
+			name:    "after-snapshot verify unknown mode",
+			pol:     policy.SchedulingPolicy{AfterSnapshotVerify: "bogus"},
+			wantErr: true,
+		},
+		{
+			name:    "after-snapshot verify sample percent at or above 100",
+			pol:     policy.SchedulingPolicy{AfterSnapshotVerify: policy.AfterSnapshotVerifySample, AfterSnapshotVerifyPercent: 100},
+			wantErr: true,
+		},
+		{
+			name:    "after-snapshot verify sample percent at or below 0",
+			pol:     policy.SchedulingPolicy{AfterSnapshotVerify: policy.AfterSnapshotVerifySample, AfterSnapshotVerifyPercent: -5},
+			wantErr: true,
+		},
+		{
+			name:    "invalid cron expression",
+			pol:     policy.SchedulingPolicy{Cron: []string{"not a cron expression"}},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := policy.ValidateSchedulingPolicy(tc.pol)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}

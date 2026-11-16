@@ -14,6 +14,7 @@ import (
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
 	"github.com/kopia/kopia/snapshot"
+	"github.com/kopia/kopia/snapshot/policy"
 	"github.com/kopia/kopia/snapshot/snapshotfs"
 )
 
@@ -311,14 +312,12 @@ func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.C
 	return nil
 }
 
-// verifyNewData verifies a snapshot just saved, in the mode the setting names, when the setting asks for it and the snapshot was saved.
+// verifyNewData verifies a snapshot just saved, in the mode this source's own policy names, when its policy
+// asks for it (SchedulingPolicy.AfterSnapshotVerify) and the snapshot was saved. Unlike the independent
+// periodic verify schedule (VerifySchedulingPolicy), this runs right after every snapshot of this source,
+// scheduled or manual alike.
 func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, snapshotErr error) {
 	if snapshotErr != nil || m.ID == "" || m.IncompleteReason != "" || m.RootEntry == nil {
-		return
-	}
-
-	prefs, err := getUIPreferencesOrEmpty(s)
-	if err != nil || !prefs.VerifyNewData {
 		return
 	}
 
@@ -326,20 +325,32 @@ func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Reposito
 		return
 	}
 
+	tree, err := policy.TreeForSource(ctx, rep, m.Source)
+	if err != nil {
+		userLog(ctx).Errorf("unable to load policy for %v: %v", m.Source, err)
+		return
+	}
+
+	sp := tree.EffectivePolicy().SchedulingPolicy
+
+	var (
+		mode    string
+		percent = 100.0
+	)
+
+	switch sp.AfterSnapshotVerify {
+	case policy.AfterSnapshotVerifyNew:
+		mode = taskstore.VerifyModeNew
+	case policy.AfterSnapshotVerifyFull:
+		mode = taskstore.VerifyModeFull
+	case policy.AfterSnapshotVerifySample:
+		mode, percent = taskstore.VerifyModeSample, sp.EffectiveAfterSnapshotVerifyPercent()
+	default: // "" (inherited default is off) or AfterSnapshotVerifyOff
+		return
+	}
+
 	// the manifest is shared with the notification code after this returns
 	cp := *m
-
-	mode, percent := taskstore.VerifyModeNew, 100.0
-
-	switch prefs.VerifyEachMode {
-	case taskstore.VerifyModeFull:
-		mode = taskstore.VerifyModeFull
-	case taskstore.VerifyModeSample:
-		mode, percent = taskstore.VerifyModeSample, prefs.VerifyEachPercent
-		if percent <= 0 || percent >= 100 {
-			percent = 10
-		}
-	}
 
 	s.startSnapshotVerify(ctx, id, rep, &cp, mode, percent)
 }

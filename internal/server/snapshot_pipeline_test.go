@@ -14,6 +14,7 @@ import (
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
+	"github.com/kopia/kopia/snapshot/policy"
 )
 
 func TestSavedWithoutID(t *testing.T) {
@@ -30,7 +31,7 @@ func TestSavedWithoutID(t *testing.T) {
 }
 
 // A snapshot taken the way the scheduler takes one must come out with its ID, or nothing can link or verify it.
-func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenTheSettingIsOn(t *testing.T) {
+func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testing.T) {
 	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
 	s, h, _ := newHistoryServer(t)
 	installTestRepo(s, env.Repository)
@@ -62,8 +63,7 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenTheSettingIsOn(t *testing.T
 		return ids
 	}
 
-	// setting off: the snapshot is saved, nothing is verified
-	writePrefs(t, s, `{"verifyNewData":false}`)
+	// no policy set: the snapshot is saved, nothing is verified
 	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
 	idle()
 
@@ -74,9 +74,9 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenTheSettingIsOn(t *testing.T
 	require.NoError(t, err)
 	require.Empty(t, got)
 
-	// setting on: the next snapshot is verified, under its own ID
+	// policy on: the next snapshot is verified, under its own ID
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "d.txt"), []byte("a new file"), 0o600))
-	writePrefs(t, s, `{"verifyNewData":true}`)
+	setAfterSnapshotVerify(t, env, src, policy.AfterSnapshotVerifyNew, 0)
 	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
 
 	require.Eventually(t, func() bool { return len(s.snapVerifs.list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
@@ -97,8 +97,8 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenTheSettingIsOn(t *testing.T
 	require.Equal(t, taskstore.VerifyModeNew, got[0].Mode)
 	require.True(t, got[0].OK)
 
-	// sample mode: the setting's share is read back instead
-	writePrefs(t, s, `{"verifyNewData":true,"verifyEachMode":"sample","verifyEachPercent":50}`)
+	// sample mode: the policy's share is read back instead
+	setAfterSnapshotVerify(t, env, src, policy.AfterSnapshotVerifySample, 50)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "e.txt"), []byte("another"), 0o600))
 	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
 	idle()

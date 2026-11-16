@@ -61,23 +61,40 @@ func SortAndDedupeTimesOfDay(tod []TimeOfDay) []TimeOfDay {
 	return slices.Compact(tod)
 }
 
+// AfterSnapshotVerify tells the server to read back this source's own snapshot right after it finishes,
+// independent of VerifySchedulingPolicy's own periodic schedule (verify_scheduling_policy.go): "" inherits
+// from a parent policy, AfterSnapshotVerifyOff turns it off even if a parent sets one, AfterSnapshotVerifyNew
+// checks only the data the snapshot added, AfterSnapshotVerifySample checks AfterSnapshotVerifyPercent of all
+// files, AfterSnapshotVerifyFull checks every file -- the same four choices the manual Verify button offers
+// (off is implicit there, since starting one is always an on choice).
+const (
+	AfterSnapshotVerifyOff    = "off"
+	AfterSnapshotVerifyNew    = "new"
+	AfterSnapshotVerifySample = "sample"
+	AfterSnapshotVerifyFull   = "full"
+)
+
 // SchedulingPolicy describes policy for scheduling snapshots.
 type SchedulingPolicy struct {
-	IntervalSeconds    int64         `json:"intervalSeconds,omitempty"`
-	TimesOfDay         []TimeOfDay   `json:"timeOfDay,omitempty"`
-	NoParentTimesOfDay bool          `json:"noParentTimeOfDay,omitempty"`
-	Manual             bool          `json:"manual,omitempty"`
-	Cron               []string      `json:"cron,omitempty"`
-	RunMissed          *OptionalBool `json:"runMissed,omitempty"`
+	IntervalSeconds            int64         `json:"intervalSeconds,omitempty"`
+	TimesOfDay                 []TimeOfDay   `json:"timeOfDay,omitempty"`
+	NoParentTimesOfDay         bool          `json:"noParentTimeOfDay,omitempty"`
+	Manual                     bool          `json:"manual,omitempty"`
+	Cron                       []string      `json:"cron,omitempty"`
+	RunMissed                  *OptionalBool `json:"runMissed,omitempty"`
+	AfterSnapshotVerify        string        `json:"afterSnapshotVerify,omitempty"`
+	AfterSnapshotVerifyPercent float64       `json:"afterSnapshotVerifyPercent,omitempty"`
 }
 
 // SchedulingPolicyDefinition specifies which policy definition provided the value of a particular field.
 type SchedulingPolicyDefinition struct {
-	IntervalSeconds snapshot.SourceInfo `json:"intervalSeconds,omitempty"`
-	TimesOfDay      snapshot.SourceInfo `json:"timeOfDay,omitempty"`
-	Cron            snapshot.SourceInfo `json:"cron,omitempty"`
-	Manual          snapshot.SourceInfo `json:"manual,omitempty"`
-	RunMissed       snapshot.SourceInfo `json:"runMissed,omitempty"`
+	IntervalSeconds            snapshot.SourceInfo `json:"intervalSeconds,omitempty"`
+	TimesOfDay                 snapshot.SourceInfo `json:"timeOfDay,omitempty"`
+	Cron                       snapshot.SourceInfo `json:"cron,omitempty"`
+	Manual                     snapshot.SourceInfo `json:"manual,omitempty"`
+	RunMissed                  snapshot.SourceInfo `json:"runMissed,omitempty"`
+	AfterSnapshotVerify        snapshot.SourceInfo `json:"afterSnapshotVerify,omitempty"`
+	AfterSnapshotVerifyPercent snapshot.SourceInfo `json:"afterSnapshotVerifyPercent,omitempty"`
 }
 
 // defaultRunMissed is the value for RunMissed.
@@ -253,6 +270,18 @@ func (p *SchedulingPolicy) Merge(src SchedulingPolicy, def *SchedulingPolicyDefi
 
 	mergeBool(&p.Manual, src.Manual, &def.Manual, si)
 	mergeOptionalBool(&p.RunMissed, src.RunMissed, &def.RunMissed, si)
+	mergeString(&p.AfterSnapshotVerify, src.AfterSnapshotVerify, &def.AfterSnapshotVerify, si)
+	mergeFloat64(&p.AfterSnapshotVerifyPercent, src.AfterSnapshotVerifyPercent, &def.AfterSnapshotVerifyPercent, si)
+}
+
+// EffectiveAfterSnapshotVerifyPercent is what an AfterSnapshotVerifySample verify actually reads, filling in
+// the default an empty policy leaves unset.
+func (p *SchedulingPolicy) EffectiveAfterSnapshotVerifyPercent() float64 {
+	if p.AfterSnapshotVerifyPercent <= 0 {
+		return defaultVerifyPercent
+	}
+
+	return p.AfterSnapshotVerifyPercent
 }
 
 // IsManualSnapshot returns the SchedulingPolicy manual value from the given policy tree.
@@ -281,9 +310,17 @@ func SetManual(ctx context.Context, rep repo.RepositoryWriter, sourceInfo snapsh
 	return nil
 }
 
-// ValidateSchedulingPolicy returns an error if manual field is set along with scheduling fields.
+// ValidateSchedulingPolicy returns an error if manual field is set along with scheduling fields, or if
+// AfterSnapshotVerify/AfterSnapshotVerifyPercent don't make sense together.
 func ValidateSchedulingPolicy(p SchedulingPolicy) error {
-	if p.Manual && !reflect.DeepEqual(p, SchedulingPolicy{Manual: true}) {
+	// AfterSnapshotVerify runs after whatever snapshots actually happen, manual ones included, so it is not
+	// one of the "other scheduling policies" manual is exclusive with -- excluded from this comparison.
+	withoutManualOrVerify := p
+	withoutManualOrVerify.Manual = false
+	withoutManualOrVerify.AfterSnapshotVerify = ""
+	withoutManualOrVerify.AfterSnapshotVerifyPercent = 0
+
+	if p.Manual && !reflect.DeepEqual(withoutManualOrVerify, SchedulingPolicy{}) {
 		return errors.New("invalid scheduling policy: manual cannot be combined with other scheduling policies")
 	}
 
@@ -293,6 +330,16 @@ func ValidateSchedulingPolicy(p SchedulingPolicy) error {
 				return errors.Errorf("invalid cron expression %q", e)
 			}
 		}
+	}
+
+	switch p.AfterSnapshotVerify {
+	case "", AfterSnapshotVerifyOff, AfterSnapshotVerifyNew, AfterSnapshotVerifySample, AfterSnapshotVerifyFull:
+	default:
+		return errors.Errorf("invalid after-snapshot verify %q: must be %q, %q, %q or %q", p.AfterSnapshotVerify, AfterSnapshotVerifyOff, AfterSnapshotVerifyNew, AfterSnapshotVerifySample, AfterSnapshotVerifyFull)
+	}
+
+	if p.AfterSnapshotVerify == AfterSnapshotVerifySample && p.AfterSnapshotVerifyPercent != 0 && (p.AfterSnapshotVerifyPercent <= 0 || p.AfterSnapshotVerifyPercent >= 100) {
+		return errors.New("after-snapshot verify percent must be more than 0 and less than 100")
 	}
 
 	return nil
