@@ -43,7 +43,7 @@ function verifyTip(v) {
 const LOCAL = "local";
 const ALL = "all";
 
-function SourceActions({ row, onStart, onCancel, onVerify, base2 }) {
+function SourceActions({ row, onStart, onCancel, onVerify, verifyRunning, base2 }) {
   switch (row.status) {
     case "PENDING":
       return (
@@ -81,13 +81,14 @@ function SourceActions({ row, onStart, onCancel, onVerify, base2 }) {
               size="sm"
               variant="secondary"
               data-testid="verify-source"
-              title="Read back this source's latest snapshot to confirm it's intact"
+              title={verifyRunning ? "A verify is already running for this source" : "Read back this source's latest snapshot to confirm it's intact"}
+              disabled={verifyRunning}
               onClick={() => onVerify(row)}
             >
               Verify
             </Button>
           )}
-          <Button size="sm" variant="primary" data-testid="snapshot-now" onClick={() => onStart(row.source)}>
+          <Button size="sm" variant="secondary" data-testid="snapshot-now" onClick={() => onStart(row.source)}>
             Snapshot now
           </Button>
         </span>
@@ -246,6 +247,7 @@ export function Snapshots() {
                   onStart={(s) => act(startSnapshot(s), "Not started: ")}
                   onCancel={(s) => act(cancelSnapshot(s), "Not cancelled: ")}
                   onVerify={setVerifying}
+                  verifyRunning={(verified[r.lastSnapshot?.id]?.running?.length ?? 0) > 0}
                 />
               ),
             },
