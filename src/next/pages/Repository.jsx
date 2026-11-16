@@ -1,4 +1,4 @@
-import React, { use, useState } from "react";
+import React, { use, useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Dropdown from "react-bootstrap/Dropdown";
 import Form from "react-bootstrap/Form";
@@ -24,26 +24,6 @@ import {
   setRepoDescription,
 } from "../repository";
 import { ConfirmDialog, CountText, Field, Loaded, LogView, Notice, Page, Panel, SizeText, StatusBadge } from "../ui";
-
-/** A small refresh-cycle glyph; the icon-only button around it already reads as "pending" via its spinner. */
-function RefreshGlyph() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-      <polyline points="21 3 21 9 15 9" />
-    </svg>
-  );
-}
 
 function ClipboardGlyph() {
   return (
@@ -228,14 +208,23 @@ function Initializing({ taskId }) {
 export function Repository() {
   const shell = use(NextContext);
   const state = useLoad(loadRepoStatus, [], { refreshMs: 3000 });
+  // "Snapshot Size" is a synchronous read of the already-loaded content index, cheap enough to just show as
+  // of page load -- no button, no poll.
   const stats = useLoad(loadContentStats, [], { enabled: !!state.data?.connected && !state.data?.apiServerURL });
+  // "Disk Size" is a real blob-storage listing (slow), so it's cached and only ever recomputed on request
+  // (the Rescan button). The only time this polls is while a scan it started is actually running, so the
+  // page notices when a slow background scan finishes without the user needing to come back and click again.
+  const [scanRunning, setScanRunning] = useState(false);
   const storageUsage = useLoad(loadStorageUsage, [], {
     enabled: !!state.data?.connected && !state.data?.apiServerURL,
-    refreshMs: 5000,
+    refreshMs: scanRunning ? 3000 : 0,
   });
+  useEffect(() => setScanRunning(!!storageUsage.data?.running), [storageUsage.data?.running]);
+  // "Pending Deletes" is kopia's own figure, updated independently by its background maintenance/GC -- but
+  // picking that up the moment it changes would need a push channel this app doesn't have, so it's just
+  // re-read on page load and whenever Disk Size is (see rescanStorage below), not polled on its own.
   const pendingDelete = useLoad(loadPendingDelete, [], {
     enabled: !!state.data?.connected && !state.data?.apiServerURL,
-    refreshMs: 5000,
   });
   const [description, setDescription] = useState(null);
   const [message, setMessage] = useState(null);
@@ -272,7 +261,11 @@ export function Repository() {
       });
   };
 
-  const rescanStorage = () => refreshStorageUsage().then(() => storageUsage.reload());
+  const rescanStorage = () =>
+    refreshStorageUsage().then(() => {
+      storageUsage.reload();
+      pendingDelete.reload();
+    });
 
   // "Size on disk" is a real blob-storage scan (slow, cached); never-scanned looks like a zero Go time.
   const neverScanned = !storageUsage.data?.computedAt || storageUsage.data.computedAt.startsWith("0001-01-01");
@@ -291,6 +284,13 @@ export function Repository() {
       ? sizeOnDisk - stats.data.totalBytes - pendingBytes
       : 0;
   const unaccountedSignificant = unaccounted > Math.max(1e9, sizeOnDisk * 0.01);
+
+  const rescanAge = storageUsage.data?.running
+    ? "scanning…"
+    : neverScanned
+      ? "not yet scanned"
+      : "last scanned " + formatAgo(storageUsage.data.computedAt);
+  const rescanTitle = "Rescan storage for the real size on disk (lists every blob -- can take a while); " + rescanAge;
 
   // the old setup wizard calls this when it has connected
   const appContext = {
@@ -322,13 +322,13 @@ export function Repository() {
                       <th>Repository</th>
                       <th style={{ width: "1%" }}>Status</th>
                       <th className="end" style={{ width: "1%" }}>
-                        Size on disk
+                        Disk Size
                       </th>
                       <th className="end" style={{ width: "1%" }}>
-                        Size used by snapshots
+                        Snapshot Size
                       </th>
                       <th className="end" style={{ width: "1%" }}>
-                        Pending delete
+                        Pending Deletes
                       </th>
                       <th className="end" style={{ width: "1%" }}>
                         Actions
@@ -370,13 +370,6 @@ export function Repository() {
                           )}
                           <SizeText bytes={sizeOnDisk} data-testid="size-on-disk" />
                         </div>
-                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
-                          {storageUsage.data?.running
-                            ? "scanning…"
-                            : neverScanned
-                              ? "not yet scanned"
-                              : formatAgo(storageUsage.data.computedAt)}
-                        </div>
                       </td>
                       <td className="end">
                         <SizeText bytes={stats.data?.totalBytes} />
@@ -393,20 +386,8 @@ export function Repository() {
                             variant="secondary"
                             size="sm"
                             className="nx-icon-btn"
-                            aria-label="Refresh stats"
-                            title="Refresh stats"
-                            disabled={stats.loading || !state.data?.connected || !!state.data?.apiServerURL}
-                            onClick={() => stats.reload()}
-                            data-testid="refresh-stats"
-                          >
-                            {stats.loading ? <Spinner animation="border" size="sm" /> : <RefreshGlyph />}
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            className="nx-icon-btn"
-                            aria-label="Rescan storage for the real size on disk (lists every blob -- can take a while)"
-                            title="Rescan storage for the real size on disk (lists every blob -- can take a while)"
+                            aria-label={rescanTitle}
+                            title={rescanTitle}
                             disabled={
                               storageUsage.data?.running || !state.data?.connected || !!state.data?.apiServerURL
                             }
