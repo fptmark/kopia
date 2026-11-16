@@ -7,7 +7,6 @@ import { SnapshotFrequency } from "../../components/SnapshotFrequency";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
-import { formatLongDateTime } from "../format";
 import { useLoad } from "../hooks";
 import {
   cancelSnapshot,
@@ -34,13 +33,11 @@ import {
   Toolbar,
   VerifyDialog,
 } from "../ui";
-import { describeCovered, groupVerifications, loadVerifications, verifySnapshots } from "../verification";
+import { groupVerifications, loadVerifications, verifySnapshots } from "../verification";
 
-/** Date/type tooltip for a finished verification, same idea as VerifiedBadge's own tooltip in Verification.jsx. */
+/** What a finished verification covered, for the Last verify column's hover. */
 function verifyTip(v) {
-  const covered = describeCovered(v);
-  const result = v.ok ? `read back ${covered}, no problems` : `${v.errorCount} failed reading back ${covered}`;
-  return `${formatLongDateTime(v.finishedAt)} — ${result}`;
+  return v.mode === "new" ? "New data" : v.mode === "sample" ? v.percent + "% of all files" : "All files";
 }
 
 const LOCAL = "local";
