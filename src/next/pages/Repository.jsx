@@ -291,6 +291,10 @@ export function Repository() {
       ? "not yet scanned"
       : "last scanned " + formatAgo(storageUsage.data.computedAt);
   const rescanTitle = "Rescan storage for the real size on disk (lists every blob -- can take a while); " + rescanAge;
+  // How stale each size is -- shown as the hover on the number itself, replacing SizeText's own default
+  // (an exact byte count, no more useful here than the rounded figure it's already hovering over).
+  const snapshotSizeAge = stats.data?.computedAt ? "as of " + formatAgo(stats.data.computedAt) : "";
+  const pendingAge = pendingNeverRecorded ? "no full run yet" : "last reported " + formatAgo(pendingDelete.data.computedAt);
 
   // the old setup wizard calls this when it has connected
   const appContext = {
@@ -372,10 +376,10 @@ export function Repository() {
                         </div>
                       </td>
                       <td className="end">
-                        <SizeText bytes={stats.data?.totalBytes} />
+                        <SizeText bytes={stats.data?.totalBytes} title={snapshotSizeAge} />
                       </td>
                       <td className="end">
-                        <SizeText bytes={pendingBytes} />
+                        <SizeText bytes={pendingBytes} title={pendingAge} />
                         <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
                           {pendingNeverRecorded ? "no full run yet" : formatAgo(pendingDelete.data.computedAt)}
                         </div>
