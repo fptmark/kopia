@@ -25,6 +25,6 @@ export function sourceQueryStringParams(src) {
   );
 }
 
-export function policyEditorURL(s) {
-  return "/policies/edit?" + sourceQueryStringParams(s);
+export function policyEditorURL(s, section) {
+  return "/policies/edit?" + sourceQueryStringParams(s) + (section ? "&section=" + encodeURIComponent(section) : "");
 }

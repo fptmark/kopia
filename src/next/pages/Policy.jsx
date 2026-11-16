@@ -50,6 +50,7 @@ export function Policy() {
   const location = useLocation();
   const navigate = useNavigate();
   const target = targetFromSearch(location.search);
+  const requestedSection = new URLSearchParams(location.search).get("section") || undefined;
   // No query string at all (as opposed to one with every part empty, which is the global policy on purpose):
   // no source picked yet.
   const isNewPick = location.search === "";
@@ -159,6 +160,7 @@ export function Policy() {
             isNew: true,
             dirty: draftDirty,
           }}
+          initialSection={requestedSection}
         />
       )}
       {!isNewPick && state.loaded && (!target.path || sourcesState.data) && (
@@ -168,6 +170,7 @@ export function Policy() {
             target={target}
             policyState={state}
             hideSourceOnly={hideSourceOnly}
+            initialSection={requestedSection}
           />
         </>
       )}

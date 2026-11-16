@@ -27,12 +27,13 @@ const SECTIONS_WITHOUT_A_TAB_YET = {
   osSnapshots: "OS snapshots",
 };
 
-// The label the policy editor itself uses for each section, keyed by that section's own field, so renaming a
-// tab there keeps this in sync instead of drifting into a second hand-written list.
-const SECTION_LABELS = SECTIONS.reduce((out, s) => {
+// The label and editor tab id for each section, keyed by that section's own field's top-level key, so
+// renaming a tab there keeps this in sync instead of drifting into a second hand-written list. A section
+// without an editor tab yet has no id, so its chip below renders as plain text instead of a link.
+const SECTION_BY_KEY = SECTIONS.reduce((out, s) => {
   const key = s.fields[0]?.path.split(".")[0];
-  return key ? { ...out, [key]: s.label } : out;
-}, SECTIONS_WITHOUT_A_TAB_YET);
+  return key ? { ...out, [key]: { label: s.label, id: s.id } } : out;
+}, Object.fromEntries(Object.entries(SECTIONS_WITHOUT_A_TAB_YET).map(([k, label]) => [k, { label }])));
 
 function describe(t) {
   if (!t.host && !t.userName) {
@@ -47,11 +48,11 @@ function describe(t) {
   return t.path;
 }
 
-/** Which sections of a policy have anything set, by their editor label. */
+/** Which sections of a policy have anything set: its editor label, and tab id when it has one. */
 function definedSections(policy) {
   return Object.entries(policy || {})
     .filter(([, v]) => hasValue(v))
-    .map(([k]) => SECTION_LABELS[k] ?? k);
+    .map(([k]) => ({ key: k, ...(SECTION_BY_KEY[k] ?? { label: k }) }));
 }
 
 export function Policies() {
@@ -122,8 +123,15 @@ export function Policies() {
                     id: "applies",
                     header: "Applies to",
                     accessor: (p) => describe(p.target),
-                    cell: (p) =>
-                      p.target.path ? <span className="nx-path">{p.target.path}</span> : describe(p.target),
+                    cell: (p) => (
+                      <Link
+                        to={policyEditorURL(p.target)}
+                        className={p.target.path ? "nx-path" : undefined}
+                        data-testid="edit-policy"
+                      >
+                        {describe(p.target)}
+                      </Link>
+                    ),
                   },
                   {
                     id: "owner",
@@ -135,28 +143,18 @@ export function Policies() {
                     header: "Sets",
                     cell: (p) => (
                       <span className="nx-inline">
-                        {definedSections(p.policy).map((s) => (
-                          <StatusBadge key={s} kind="neutral">
-                            {s}
-                          </StatusBadge>
-                        ))}
+                        {definedSections(p.policy).map((s) =>
+                          s.id ? (
+                            <Link key={s.key} className="nx-badge neutral" to={policyEditorURL(p.target, s.id)}>
+                              {s.label}
+                            </Link>
+                          ) : (
+                            <StatusBadge key={s.key} kind="neutral">
+                              {s.label}
+                            </StatusBadge>
+                          ),
+                        )}
                       </span>
-                    ),
-                  },
-                  {
-                    id: "edit",
-                    header: "",
-                    align: "end",
-                    cell: (p) => (
-                      <Button
-                        as={Link}
-                        size="sm"
-                        variant="secondary"
-                        to={policyEditorURL(p.target)}
-                        data-testid="edit-policy"
-                      >
-                        Edit
-                      </Button>
                     ),
                   },
                 ]}

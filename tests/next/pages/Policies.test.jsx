@@ -86,6 +86,23 @@ describe("Policies page", () => {
     fireEvent.change(screen.getByLabelText("Filter policies"), { target: { value: "data" } });
     expect(screen.queryByText("/Users/me")).not.toBeInTheDocument();
   });
+
+  it("has no Edit button -- Applies to is itself the link into edit mode", async () => {
+    renderRoutes([{ path: "/policies", element: <Policies /> }], { initialEntries: ["/policies"] });
+    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+    expect(screen.queryByText("Edit")).not.toBeInTheDocument();
+    expect(screen.getByText("/Users/me").closest("a")).toHaveAttribute(
+      "href",
+      expect.stringContaining("userName=me&host=mac&path=%2FUsers%2Fme"),
+    );
+  });
+
+  it("links a Sets chip straight to the tab that defines it", async () => {
+    renderRoutes([{ path: "/policies", element: <Policies /> }], { initialEntries: ["/policies"] });
+    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+    const row = screen.getByText("/Users/me").closest("tr");
+    expect(within(row).getByText("Files").closest("a")).toHaveAttribute("href", expect.stringContaining("section=files"));
+  });
 });
 
 describe("Policy page", () => {
