@@ -10,6 +10,16 @@ export function loadVerifications(snapshotIds) {
   return api.post("/api/v1/snapshots/verifications", { snapshotIds }).then((r) => r.data);
 }
 
+/**
+ * Each source's own single latest verification, any mode, whichever snapshot it happened to check --
+ * separate from loadVerifications, which only knows about the exact snapshot ids it's given and so can't
+ * tell "this source was checked, just not its current snapshot" from "never checked at all." sources are
+ * "user@host:path" strings (sourceString).
+ */
+export function loadSourceVerifications(sources) {
+  return api.post("/api/v1/sources/verifications", { sources }).then((r) => r.data);
+}
+
 /** One verification and the files that failed in it. */
 export function loadVerificationFailures(id, limit = 2000) {
   return api

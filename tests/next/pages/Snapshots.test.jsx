@@ -137,6 +137,61 @@ describe("Snapshots page", () => {
     await waitFor(() => expect(screen.getByTestId("snapshot-pending")).toBeInTheDocument());
   });
 
+  describe("Last verify", () => {
+    const withSnapshotId = (id) =>
+      sources({
+        sources: [
+          {
+            source: src("/Users/me"),
+            status: "IDLE",
+            lastSnapshot: { id, startTime: new Date(Date.now() - 3600e3).toISOString(), stats: { totalSize: 1e9 } },
+            schedule: { intervalSeconds: 3600 },
+          },
+        ],
+      });
+
+    // bug fixed 2026-11-15: this column used to key off the snapshot ids it already had, so once a source
+    // took a newer snapshot than whatever was actually checked, it silently fell back to "never" -- wrong,
+    // since a verification did happen, just of a since-superseded snapshot.
+    const mockSourceVerifications = (verifications) =>
+      axios.post.mockImplementation((url) =>
+        Promise.resolve({ data: url.includes("/sources/verifications") ? { verifications } : {} }),
+      );
+
+    it("says never when the source has no verification at all", async () => {
+      axios.get.mockResolvedValue({ data: withSnapshotId("s1") });
+      mockSourceVerifications([]);
+      renderPage();
+      await waitFor(() => expect(screen.getByText("never")).toBeInTheDocument());
+    });
+
+    it("shows the time with no warning when the latest verification matches the current snapshot", async () => {
+      axios.get.mockResolvedValue({ data: withSnapshotId("s1") });
+      mockSourceVerifications([
+        { source: "me@mac:/Users/me", snapshotId: "s1", mode: "new", finishedAt: new Date().toISOString() },
+      ]);
+      renderPage();
+      // "just now" is the verify's own time -- distinct from "Last snapshot"'s "1 h ago" -- so waiting for it
+      // means the second (source-verifications) load has actually resolved, not just the sources list
+      await waitFor(() => expect(screen.getByText("just now")).toBeInTheDocument());
+      expect(screen.queryByText("never")).not.toBeInTheDocument();
+      expect(screen.queryByText("⚠")).not.toBeInTheDocument();
+    });
+
+    it("warns, with a link to the history, when the latest verification checked an older snapshot", async () => {
+      axios.get.mockResolvedValue({ data: withSnapshotId("s2") });
+      mockSourceVerifications([
+        { source: "me@mac:/Users/me", snapshotId: "s1", mode: "new", finishedAt: new Date().toISOString() },
+      ]);
+      renderPage();
+      await waitFor(() => expect(screen.getByText("⚠")).toBeInTheDocument());
+      expect(screen.getByText("⚠").closest("a")).toHaveAttribute(
+        "href",
+        expect.stringContaining("/snapshots/single-source?"),
+      );
+    });
+  });
+
   it("says what to do when nothing is backed up, and reports an error from Synchronize", async () => {
     axios.get.mockResolvedValue({ data: sources({ sources: [] }) });
     axios.post.mockRejectedValue({ message: "offline" });

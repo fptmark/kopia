@@ -11,6 +11,7 @@ import { useLoad } from "../hooks";
 import {
   cancelSnapshot,
   failedSummary,
+  historyUrl,
   loadSources,
   ownerName,
   sourceString,
@@ -33,7 +34,7 @@ import {
   Toolbar,
   VerifyDialog,
 } from "../ui";
-import { groupVerifications, loadVerifications, verifySnapshots } from "../verification";
+import { groupVerifications, loadSourceVerifications, loadVerifications, verifySnapshots } from "../verification";
 
 /** What a finished verification covered, for the Last verify column's hover. */
 function verifyTip(v) {
@@ -118,6 +119,18 @@ export function Snapshots() {
     refreshMs: 5000,
   });
   const verified = useMemo(() => groupVerifications(verif.data), [verif.data]);
+
+  const sourceStrings = useMemo(() => (state.data?.sources ?? []).map((r) => sourceString(r.source)), [state.data]);
+  // each source's own latest verification regardless of which snapshot it checked -- what the Last verify
+  // column shows; "running" above is about the current snapshot specifically (it only gates the Verify button).
+  const srcVerif = useLoad(() => loadSourceVerifications(sourceStrings), [sourceStrings.join(",")], {
+    enabled: sourceStrings.length > 0,
+    refreshMs: 5000,
+  });
+  const latestBySource = useMemo(
+    () => Object.fromEntries((srcVerif.data?.verifications ?? []).map((v) => [v.source, v])),
+    [srcVerif.data],
+  );
 
   const act = (promise, failure) =>
     promise.then(state.refresh).catch((e) => setMessage({ kind: "error", text: failure + errorMessage(e) }));
@@ -226,13 +239,31 @@ export function Snapshots() {
             {
               id: "lastVerify",
               header: "Last verify",
-              accessor: (r) => verified[r.lastSnapshot?.id]?.latest?.finishedAt ?? "",
+              accessor: (r) => latestBySource[sourceString(r.source)]?.finishedAt ?? "",
               cell: (r) => {
-                const v = verified[r.lastSnapshot?.id]?.latest;
-                return v ? (
-                  <DateTimeText value={v.finishedAt} ago title={verifyTip(v)} />
-                ) : (
-                  <span className="nx-muted">never</span>
+                // not loaded yet is not the same as loaded and found nothing -- don't say "never" too early
+                if (srcVerif.loading && !srcVerif.data) {
+                  return <span className="nx-muted">{"—"}</span>;
+                }
+                const v = latestBySource[sourceString(r.source)];
+                if (!v) {
+                  return <span className="nx-muted">never</span>;
+                }
+                // the source may have taken a newer snapshot since this ran -- still worth showing (it's
+                // real information), but flagged, since it's not a check of what's backed up right now.
+                const stale = r.lastSnapshot && v.snapshotId !== r.lastSnapshot.id;
+                return (
+                  <span className="nx-inline">
+                    <DateTimeText value={v.finishedAt} ago title={verifyTip(v)} />
+                    {stale && (
+                      <FromLink
+                        to={historyUrl(r.source)}
+                        title="Checked an earlier snapshot, not this source's current one -- see which"
+                      >
+                        <StatusBadge kind="warning">{"⚠"}</StatusBadge>
+                      </FromLink>
+                    )}
+                  </span>
                 );
               },
             },
