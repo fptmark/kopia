@@ -34,12 +34,18 @@ type runningVerify struct {
 	ProgressAt time.Time `json:"progressAt"` // when the counters last moved, or the phase last changed
 }
 
+// key identifies this exact check: two requests collide (the second is skipped, see add) only when they'd
+// check the same thing. A sample at one percent is not a duplicate of a sample at another percent -- a 5%
+// request must not be silently absorbed into an already-running 10% one, which only checks half as much.
 func (r *runningVerify) key() string {
-	if r.Mode == taskstore.VerifyModeNew {
+	switch r.Mode {
+	case taskstore.VerifyModeNew:
 		return r.SnapshotID + "/new"
+	case taskstore.VerifyModeSample:
+		return fmt.Sprintf("%s/sample/%g", r.SnapshotID, r.Percent)
+	default:
+		return r.SnapshotID + "/full"
 	}
-
-	return r.SnapshotID + "/full"
 }
 
 // snapVerifyRegistry knows the verifications in flight. They run one at a time: they all read from the same

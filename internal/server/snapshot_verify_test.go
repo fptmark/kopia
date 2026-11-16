@@ -261,6 +261,22 @@ func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
 	require.False(t, s.startSnapshotVerify(ctx, LegacyRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
 }
 
+// TestVerifyRegistryKeyDistinguishesSamplePercent is the registry's own test for a bug found 2026-11-15: a
+// 5% sample request was silently skipped ("already queued or running") because it collided in the registry
+// with an unrelated 10% sample already running for the same snapshot -- the two check a different amount of
+// the snapshot, so one must not be treated as a duplicate of the other. Full-mode dedup (one key per
+// snapshot, any percent is always 100) is unaffected and still covered by the test above.
+func TestVerifyRegistryKeyDistinguishesSamplePercent(t *testing.T) {
+	var g snapVerifyRegistry
+
+	require.True(t, g.add(&runningVerify{SnapshotID: "s1", Mode: taskstore.VerifyModeSample, Percent: 10}))
+	require.True(t, g.add(&runningVerify{SnapshotID: "s1", Mode: taskstore.VerifyModeSample, Percent: 5}))
+	require.False(t, g.add(&runningVerify{SnapshotID: "s1", Mode: taskstore.VerifyModeSample, Percent: 10}))
+	require.True(t, g.add(&runningVerify{SnapshotID: "s1", Mode: taskstore.VerifyModeFull, Percent: 100}))
+	require.False(t, g.add(&runningVerify{SnapshotID: "s1", Mode: taskstore.VerifyModeFull, Percent: 100}))
+	require.True(t, g.add(&runningVerify{SnapshotID: "s1", Mode: taskstore.VerifyModeNew, Percent: 100}))
+}
+
 func writePrefs(t *testing.T, s *Server, json string) {
 	t.Helper()
 
