@@ -285,16 +285,12 @@ export function Repository() {
       : 0;
   const unaccountedSignificant = unaccounted > Math.max(1e9, sizeOnDisk * 0.01);
 
-  const rescanAge = storageUsage.data?.running
-    ? "scanning…"
-    : neverScanned
-      ? "not yet scanned"
-      : "last scanned " + formatAgo(storageUsage.data.computedAt);
-  const rescanTitle = "Rescan storage for the real size on disk (lists every blob -- can take a while); " + rescanAge;
-  // How stale each size is -- shown as the hover on the number itself, replacing SizeText's own default
-  // (an exact byte count, no more useful here than the rounded figure it's already hovering over).
-  const snapshotSizeAge = stats.data?.computedAt ? "as of " + formatAgo(stats.data.computedAt) : "";
-  const pendingAge = pendingNeverRecorded ? "no full run yet" : "last reported " + formatAgo(pendingDelete.data.computedAt);
+  const rescanTitle = "Rescan storage for the real size on disk (lists every blob -- can take a while)";
+  // How stale each size is -- shown as plain text under the number itself, the same way for all three; no
+  // hover, nothing hidden behind it.
+  const diskAge = storageUsage.data?.running ? "scanning…" : neverScanned ? "not yet scanned" : formatAgo(storageUsage.data.computedAt);
+  const snapshotAge = stats.data?.computedAt ? formatAgo(stats.data.computedAt) : "";
+  const pendingAge = pendingNeverRecorded ? "no full run yet" : formatAgo(pendingDelete.data.computedAt);
 
   // the old setup wizard calls this when it has connected
   const appContext = {
@@ -372,17 +368,17 @@ export function Repository() {
                               !
                             </StatusBadge>
                           )}
-                          <SizeText bytes={sizeOnDisk} title={rescanAge} data-testid="size-on-disk" />
+                          <SizeText bytes={sizeOnDisk} title={undefined} data-testid="size-on-disk" />
                         </div>
+                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{diskAge}</div>
                       </td>
                       <td className="end">
-                        <SizeText bytes={stats.data?.totalBytes} title={snapshotSizeAge} />
+                        <SizeText bytes={stats.data?.totalBytes} title={undefined} />
+                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{snapshotAge}</div>
                       </td>
                       <td className="end">
-                        <SizeText bytes={pendingBytes} title={pendingAge} />
-                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
-                          {pendingNeverRecorded ? "no full run yet" : formatAgo(pendingDelete.data.computedAt)}
-                        </div>
+                        <SizeText bytes={pendingBytes} title={undefined} />
+                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{pendingAge}</div>
                       </td>
                       <td className="end" onClick={(e) => e.stopPropagation()}>
                         <div className="nx-actions-row">
