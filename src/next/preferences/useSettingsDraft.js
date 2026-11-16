@@ -9,9 +9,6 @@ function toDraft(prefs) {
     pageSize: prefs.pageSize,
     dateFormat: prefs.dateFormat || "medium",
     keepAwake: prefs.keepAwake === "ac" ? "ac" : "idle",
-    verifyNewData: !!prefs.verifyNewData,
-    verifyEachMode: prefs.verifyEachMode || "new",
-    verifyEachPercent: prefs.verifyEachPercent || 10,
     storageStallTimeoutSeconds: prefs.storageStallTimeoutSeconds || 30,
     wakeGraceMinutes: Math.round((prefs.wakeGraceSeconds || 300) / 60),
     retryTierThresholdHours: prefs.retryTierThresholdHours || 1,
@@ -69,12 +66,6 @@ export function useSettingsDraft() {
     }
     if (draft.keepAwake !== persisted.keepAwake) {
       prefs.setKeepAwake(draft.keepAwake);
-    }
-    if (draft.verifyNewData !== persisted.verifyNewData) {
-      prefs.setVerifyNewData(draft.verifyNewData);
-    }
-    if (draft.verifyEachMode !== persisted.verifyEachMode || draft.verifyEachPercent !== persisted.verifyEachPercent) {
-      prefs.setVerifyEach(draft.verifyEachMode, draft.verifyEachPercent);
     }
     if (draft.storageStallTimeoutSeconds !== persisted.storageStallTimeoutSeconds) {
       prefs.setStorageStallTimeoutSeconds(draft.storageStallTimeoutSeconds);

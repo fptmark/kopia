@@ -80,15 +80,10 @@ export const SECTIONS = [
       {
         path: "scheduling.intervalSeconds",
         altPath: "scheduling.timeOfDay",
-        label: "When",
-        help: "Pick one. Choosing an option clears the other.",
+        manualPath: "scheduling.manual",
+        label: "Automatic",
+        help: "Off, on a repeating interval, or at specific times of day.",
         type: "schedule",
-      },
-      {
-        path: "scheduling.cron",
-        label: "Cron expressions",
-        help: "One per line, five fields: minute hour day month weekday. Runs in addition to the choice above.",
-        type: "lines",
       },
       {
         path: "scheduling.runMissed",
@@ -96,7 +91,19 @@ export const SECTIONS = [
         help: "Only matters for times of day.",
         type: "bool",
       },
-      { path: "scheduling.manual", label: "Manual snapshots only", help: "Turns the schedule off.", type: "bool" },
+      {
+        path: "scheduling.afterSnapshotVerify",
+        percentPath: "scheduling.afterSnapshotVerifyPercent",
+        label: "Auto-verify",
+        help: "Read back this source's own snapshot right after it finishes, manual snapshots included.",
+        type: "afterVerify",
+      },
+      {
+        path: "scheduling.cron",
+        label: "Cron expressions",
+        help: "One per line, five fields: minute hour day month weekday. Runs in addition to the choice above.",
+        type: "lines",
+      },
     ],
   },
   {

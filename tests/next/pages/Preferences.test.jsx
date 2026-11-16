@@ -19,7 +19,6 @@ const setters = () => ({
   setByteStringBase: vi.fn(),
   setPageSize: vi.fn(),
   setKeepAwake: vi.fn(),
-  setVerifyNewData: vi.fn(),
 });
 
 const renderPrefs = (search = "", prefs = {}) => {
@@ -91,25 +90,6 @@ describe("Preferences page", () => {
 
     fireEvent.click(screen.getByTestId("button-save"));
     expect(p.setKeepAwake).toHaveBeenCalledWith("ac");
-  });
-
-  it("turns on reading back the data each snapshot adds", () => {
-    const setVerifyNewData = vi.fn();
-    renderPrefs("", { verifyNewData: false, setVerifyNewData });
-    expect(screen.getByTestId("verify-new-data")).not.toBeChecked();
-    fireEvent.click(screen.getByTestId("verify-new-data"));
-    expect(setVerifyNewData).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("button-save"));
-    expect(setVerifyNewData).toHaveBeenCalledWith(true);
-  });
-
-  it("chooses what to verify after each snapshot", () => {
-    const setVerifyEach = vi.fn();
-    renderPrefs("", { verifyNewData: true, verifyEachMode: "new", setVerifyEach });
-    fireEvent.click(screen.getByLabelText("Verify files"));
-    expect(setVerifyEach).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("button-save"));
-    expect(setVerifyEach).toHaveBeenCalledWith("sample", 10);
   });
 
   const renderWithElsewhere = () => {

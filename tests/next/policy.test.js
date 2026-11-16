@@ -88,6 +88,7 @@ describe("policy fields", () => {
       "readonly",
       "verifyPercent",
       "schedule",
+      "afterVerify",
     ]);
     const paths = ALL_FIELDS.map((f) => f.path);
     expect(new Set(paths).size).toBe(paths.length);

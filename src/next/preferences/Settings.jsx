@@ -2,7 +2,7 @@ import React from "react";
 import Form from "react-bootstrap/Form";
 import { PAGE_SIZES } from "../../contexts/UIPreferencesContext";
 import { DATE_FORMATS } from "../format";
-import { Field, FormSection, NumberField, Panel, SwitchField, VerifyModePicker } from "../ui";
+import { Field, FormSection, NumberField, Panel } from "../ui";
 
 /**
  * How the pages look, how the Mac behaves while backing up, and how much checking each snapshot gets.
@@ -17,9 +17,6 @@ export function Settings({ draft, change }) {
     pageSize,
     keepAwake,
     dateFormat,
-    verifyNewData,
-    verifyEachMode,
-    verifyEachPercent,
     storageStallTimeoutSeconds,
     wakeGraceMinutes,
     retryTierThresholdHours,
@@ -249,25 +246,6 @@ export function Settings({ draft, change }) {
             </Field>
           </div>
         </div>
-      </FormSection>
-      <FormSection title="Verification">
-        <SwitchField
-          label="Verify every snapshot when it finishes"
-          help="Failures show on History and in the health check."
-          checked={verifyNewData}
-          onChange={(v) => change({ verifyNewData: v })}
-          data-testid="verify-new-data"
-        />
-        {verifyNewData && (
-          <div data-testid="verify-each">
-            <VerifyModePicker
-              name="verify-each"
-              mode={verifyEachMode}
-              percent={verifyEachPercent}
-              onChange={(m, p) => change({ verifyEachMode: m, verifyEachPercent: Number(p) })}
-            />
-          </div>
-        )}
       </FormSection>
     </Panel>
   );

@@ -431,6 +431,66 @@ describe("Policy page", () => {
     );
   });
 
+  it("turns automatic snapshots off, the same as manual snapshots only used to", async () => {
+    serve({ policy: { retention: { keepDaily: 7 }, scheduling: { intervalSeconds: 3600 } } });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("tab-schedule")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("tab-schedule"));
+    await waitFor(() => expect(screen.getByLabelText("Interval")).toBeInTheDocument());
+
+    const row = screen.getByTestId("policy-scheduling.intervalSeconds");
+    fireEvent.click(within(row).getByLabelText("Off"));
+    expect(screen.queryByLabelText("Interval")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("button-save"));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(expect.any(String), {
+        retention: { keepDaily: 7 },
+        scheduling: { manual: true },
+      }),
+    );
+  });
+
+  it("auto-verifies right after each snapshot, off by default", async () => {
+    serve({ policy: { retention: { keepDaily: 7 } } });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("tab-schedule")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("tab-schedule"));
+    await waitFor(() => expect(screen.getByTestId("policy-scheduling.afterSnapshotVerify")).toBeInTheDocument());
+
+    const row = screen.getByTestId("policy-scheduling.afterSnapshotVerify");
+    expect(within(row).getByLabelText("Off")).toBeChecked();
+
+    fireEvent.click(within(row).getByLabelText("Data added"));
+    fireEvent.click(screen.getByTestId("button-save"));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(expect.any(String), {
+        retention: { keepDaily: 7 },
+        scheduling: { afterSnapshotVerify: "new" },
+      }),
+    );
+  });
+
+  it("auto-verifies a share of the files, saved beside the share like the Verify tab's own picker", async () => {
+    serve({ policy: { retention: { keepDaily: 7 } } });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("tab-schedule")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("tab-schedule"));
+    await waitFor(() => expect(screen.getByTestId("policy-scheduling.afterSnapshotVerify")).toBeInTheDocument());
+
+    const row = screen.getByTestId("policy-scheduling.afterSnapshotVerify");
+    fireEvent.click(within(row).getByLabelText("Verify files"));
+    fireEvent.change(within(row).getByLabelText("Percent of files"), { target: { value: "25" } });
+
+    fireEvent.click(screen.getByTestId("button-save"));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(expect.any(String), {
+        retention: { keepDaily: 7 },
+        scheduling: { afterSnapshotVerify: "sample", afterSnapshotVerifyPercent: 25 },
+      }),
+    );
+  });
+
   it("deletes a policy after confirming, but never the global one", async () => {
     serve();
     renderPage();

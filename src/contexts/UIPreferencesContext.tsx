@@ -36,10 +36,7 @@ export interface UIPreferences {
   get fontSize(): FontSize;
   get keepAwake(): KeepAwake;
   get verifierIMessageTo(): string;
-  get verifyNewData(): boolean;
   get dateFormat(): string;
-  get verifyEachMode(): string;
-  get verifyEachPercent(): number;
   get storageStallTimeoutSeconds(): number;
   get wakeGraceSeconds(): number;
   get retryTierThresholdHours(): number;
@@ -54,9 +51,7 @@ export interface UIPreferences {
   setFontSize: (size: string) => void;
   setKeepAwake: (keepAwake: string) => void;
   setVerifierIMessageTo: (to: string) => void;
-  setVerifyNewData: (on: boolean) => void;
   setDateFormat: (format: string) => void;
-  setVerifyEach: (mode: string, percent: number) => void;
   setStorageStallTimeoutSeconds: (seconds: number) => void;
   setWakeGraceSeconds: (seconds: number) => void;
   setRetryTiers: (settings: {
@@ -76,9 +71,6 @@ interface SerializedUIPreferences {
   fontSize: FontSize;
   keepAwake?: KeepAwake;
   verifierIMessageTo?: string;
-  verifyNewData?: boolean;
-  verifyEachMode?: string;
-  verifyEachPercent?: number;
   dateFormat?: string;
   storageStallTimeoutSeconds?: number;
   wakeGraceSeconds?: number;
@@ -158,19 +150,9 @@ export function UIPreferenceProvider(props: UIPreferenceProviderProps) {
       return { ...oldPreferences, keepAwake: input as KeepAwake };
     });
 
-  const setVerifyNewData = (input: boolean) =>
-    setPreferences((oldPreferences) => {
-      return { ...oldPreferences, verifyNewData: input };
-    });
-
   const setDateFormat = (dateFormat: string) =>
     setPreferences((oldPreferences) => {
       return { ...oldPreferences, dateFormat };
-    });
-
-  const setVerifyEach = (verifyEachMode: string, verifyEachPercent: number) =>
-    setPreferences((oldPreferences) => {
-      return { ...oldPreferences, verifyEachMode, verifyEachPercent };
     });
 
   const setVerifierIMessageTo = (input: string) =>
@@ -272,8 +254,6 @@ export function UIPreferenceProvider(props: UIPreferenceProviderProps) {
     setFontSize,
     setKeepAwake,
     setVerifierIMessageTo,
-    setVerifyNewData,
-    setVerifyEach,
     setDateFormat,
     setStorageStallTimeoutSeconds,
     setWakeGraceSeconds,

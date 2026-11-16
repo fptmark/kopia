@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { DurationInput } from "../../components/DurationInput";
 import { formatDuration } from "../../utils/duration";
 import { formatDateTime } from "../format";
-import { PathText, StatusBadge, TabNav } from "../ui";
+import { NumberField, PathText, StatusBadge, TabNav } from "../ui";
 import { SECTIONS, SECTION_GROUPS } from "./fields";
 import { definedBy, getPath, hasValue, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
 
@@ -139,8 +139,12 @@ function verifyPercentOf(obj, field) {
   return getPath(obj, field.modePath) === "full" ? 100 : getPath(obj, field.path);
 }
 
-/** What a schedule field (interval or times of day, never both) reads as, in effect. */
+/** What a schedule field (interval or times of day, never both) reads as, in effect. manualPath, when the
+ * field has one, can turn the whole thing off regardless of what interval/times are also set. */
 function scheduleText(obj, field) {
+  if (field.manualPath && getPath(obj, field.manualPath)) {
+    return "Off";
+  }
   const interval = getPath(obj, field.path);
   if (interval) {
     return formatDuration(interval);
@@ -149,20 +153,60 @@ function scheduleText(obj, field) {
   return times?.length ? timesToText(times).split("\n").join(", ") : "";
 }
 
+/** What an afterVerify field (off/new data/a share of the files) reads as, in effect. */
+function afterVerifyText(obj, field) {
+  const mode = getPath(obj, field.path);
+  if (mode === "new") {
+    return "New data";
+  }
+  if (mode === "full") {
+    return "All files";
+  }
+  if (mode === "sample") {
+    return (getPath(obj, field.percentPath) || 10) + "% of all files";
+  }
+  return "Off";
+}
+
 /**
  * One way to run a schedule, or the other: a repeating interval, or specific times of day. Picking one clears
  * the other's field so the two can never both be set and compete (scheduling_policy.go takes the earlier of
  * the two candidates each time it is due, which is confusing and -- for the interval side -- lands on UTC day
- * boundaries rather than local ones).
+ * boundaries rather than local ones). A field with a manualPath also gets a third "Off" choice, folding what
+ * used to be a separate "Manual snapshots only" row into this one.
  */
 function ScheduleControl({ field, policy, onChange }) {
   const interval = getPath(policy, field.path);
   const times = getPath(policy, field.altPath);
-  const [mode, setMode] = useState(() => (interval ? "interval" : "times"));
+  const manual = field.manualPath && getPath(policy, field.manualPath);
+  const [mode, setMode] = useState(() => (manual ? "off" : interval ? "interval" : "times"));
   const name = "sched-" + field.path;
+
+  const choose = (next) => {
+    setMode(next);
+    if (field.manualPath) {
+      onChange(field.manualPath, next === "off" ? true : undefined);
+    }
+    if (next !== "interval") {
+      onChange(field.path, undefined);
+    }
+    if (next !== "times") {
+      onChange(field.altPath, undefined);
+    }
+  };
 
   return (
     <div className="nx-stack">
+      {field.manualPath && (
+        <Form.Check
+          type="radio"
+          id={name + "-off"}
+          name={name}
+          label="Off"
+          checked={mode === "off"}
+          onChange={() => choose("off")}
+        />
+      )}
       <div>
         <Form.Check
           type="radio"
@@ -170,10 +214,7 @@ function ScheduleControl({ field, policy, onChange }) {
           name={name}
           label="At specific times of day"
           checked={mode === "times"}
-          onChange={() => {
-            setMode("times");
-            onChange(field.path, undefined);
-          }}
+          onChange={() => choose("times")}
         />
         {mode === "times" && (
           <Form.Control
@@ -193,10 +234,7 @@ function ScheduleControl({ field, policy, onChange }) {
           name={name}
           label="On a repeating interval"
           checked={mode === "interval"}
-          onChange={() => {
-            setMode("interval");
-            onChange(field.altPath, undefined);
-          }}
+          onChange={() => choose("interval")}
         />
         {mode === "interval" && (
           <DurationInput
@@ -214,18 +252,90 @@ function ScheduleControl({ field, policy, onChange }) {
   );
 }
 
+/**
+ * Off, the data a snapshot added, or a share of its files read back -- right after this source's own
+ * snapshot finishes, independent of the periodic Verify schedule (verifyScheduling). "Full" is folded into
+ * the percent slider reaching 100, the same way the one-shot Verify dialog's own picker treats it.
+ */
+function AfterVerifyControl({ field, policy, onChange }) {
+  const raw = getPath(policy, field.path);
+  const storedPercent = getPath(policy, field.percentPath);
+  const [mode, setMode] = useState(() => (raw === "new" ? "new" : raw === "sample" || raw === "full" ? "sample" : "off"));
+  const [percent, setPercent] = useState(() => (raw === "full" ? 100 : storedPercent || 10));
+  const name = "averify-" + field.path;
+
+  const choose = (next) => {
+    setMode(next);
+    if (next === "sample") {
+      onChange(field.path, percent >= 100 ? "full" : "sample");
+      onChange(field.percentPath, percent);
+    } else {
+      onChange(field.path, next);
+      onChange(field.percentPath, undefined);
+    }
+  };
+
+  const changePercent = (p) => {
+    setPercent(p);
+    onChange(field.path, p >= 100 ? "full" : "sample");
+    onChange(field.percentPath, p);
+  };
+
+  return (
+    <div className="nx-stack">
+      <Form.Check type="radio" id={name + "-off"} name={name} label="Off" checked={mode === "off"} onChange={() => choose("off")} />
+      <Form.Check
+        type="radio"
+        id={name + "-new"}
+        name={name}
+        label="Data added"
+        checked={mode === "new"}
+        onChange={() => choose("new")}
+      />
+      <div>
+        <Form.Check
+          type="radio"
+          id={name + "-sample"}
+          name={name}
+          label="Verify files"
+          checked={mode === "sample"}
+          onChange={() => choose("sample")}
+        />
+        {mode === "sample" && (
+          <div className="nx-row">
+            <NumberField
+              size="sm"
+              min={1}
+              max={100}
+              style={{ width: "6rem" }}
+              aria-label="Percent of files"
+              value={percent}
+              onChange={changePercent}
+            />
+            <span>% of the files</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function Row({ field, policy, onChange, resolved, target, algorithms }) {
   const isVerifyPercent = field.type === "verifyPercent";
   const isSchedule = field.type === "schedule";
+  const isAfterVerify = field.type === "afterVerify";
   const mine = isVerifyPercent ? verifyPercentOf(policy, field) : getPath(policy, field.path);
   const effMode = isVerifyPercent ? getPath(resolved?.effective, field.modePath) : undefined;
+  const effManual = isSchedule && field.manualPath ? getPath(resolved?.effective, field.manualPath) : undefined;
   const eff = isVerifyPercent ? verifyPercentOf(resolved?.effective, field) : getPath(resolved?.effective, field.path);
   const def = isVerifyPercent
     ? getPath(resolved?.definition, effMode === "full" ? field.modePath : field.path)
     : isSchedule
-      ? getPath(resolved?.effective, field.path)
-        ? getPath(resolved?.definition, field.path)
-        : getPath(resolved?.definition, field.altPath)
+      ? effManual
+        ? getPath(resolved?.definition, field.manualPath)
+        : getPath(resolved?.effective, field.path)
+          ? getPath(resolved?.definition, field.path)
+          : getPath(resolved?.definition, field.altPath)
       : getPath(resolved?.definition, field.path);
   const text = isVerifyPercent
     ? eff === undefined || eff === null
@@ -233,7 +343,9 @@ function Row({ field, policy, onChange, resolved, target, algorithms }) {
       : `${eff}%`
     : isSchedule
       ? scheduleText(resolved?.effective, field)
-      : effectiveText(field, eff);
+      : isAfterVerify
+        ? afterVerifyText(resolved?.effective, field)
+        : effectiveText(field, eff);
   const readonly = field.type === "readonly";
 
   // a verifyPercent field reads one path but writes two: 100 means "full" (mode set, percent cleared),
@@ -265,6 +377,8 @@ function Row({ field, policy, onChange, resolved, target, algorithms }) {
           <span className="nx-muted small">managed elsewhere</span>
         ) : isSchedule ? (
           <ScheduleControl field={field} policy={policy} onChange={onChange} />
+        ) : isAfterVerify ? (
+          <AfterVerifyControl field={field} policy={policy} onChange={onChange} />
         ) : (
           <Control field={field} value={mine} onChange={handleChange} algorithms={algorithms} />
         )}
@@ -299,7 +413,9 @@ function sectionHasValue(policy, section) {
     (f) =>
       hasValue(getPath(policy, f.path)) ||
       (f.altPath && hasValue(getPath(policy, f.altPath))) ||
-      (f.modePath && hasValue(getPath(policy, f.modePath))),
+      (f.modePath && hasValue(getPath(policy, f.modePath))) ||
+      (f.manualPath && hasValue(getPath(policy, f.manualPath))) ||
+      (f.percentPath && hasValue(getPath(policy, f.percentPath))),
   );
 }
 
