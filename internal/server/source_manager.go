@@ -573,6 +573,13 @@ func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Contro
 		if ignoreIdenticalSnapshot && len(manifestsSinceLastCompleteSnapshot) > 0 {
 			if manifestsSinceLastCompleteSnapshot[0].RootObjectID() == manifest.RootObjectID() {
 				userLog(ctx).Debug("Not saving snapshot because no files have been changed since previous snapshot")
+
+				// flag this for the UI -- without it, a skipped snapshot looks identical to a saved one in
+				// the task history (see splitCounters/taskWhat on the GUI side).
+				counters := prog.p.UITaskCounters(true)
+				counters["No changes"] = uitask.NoticeCounter(1)
+				ctrl.ReportCounters(counters)
+
 				return nil
 			}
 		}

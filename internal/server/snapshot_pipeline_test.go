@@ -11,6 +11,7 @@ import (
 
 	"github.com/kopia/kopia/internal/repotesting"
 	"github.com/kopia/kopia/internal/taskstore"
+	"github.com/kopia/kopia/internal/uitask"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
@@ -115,6 +116,66 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testi
 	require.NoError(t, err)
 	require.NotEmpty(t, got)
 	require.Equal(t, taskstore.VerifyModeSample, got[len(got)-1].Mode)
+}
+
+// A snapshot that finds nothing changed, with the "skip identical snapshots" policy on, must not save a new
+// manifest -- and the task recording that run must say so, or the Tasks page shows it exactly like a snapshot
+// that really did save one.
+func TestIdenticalSnapshotIsSkippedAndFlaggedNoChanges(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	s, _, _ := newHistoryServer(t)
+	installTestRepo(s, env.Repository)
+	s.maxParallelSnapshots = 1
+	s.parallelSnapshotsChanged = sync.NewCond(&s.parallelSnapshotsMutex)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("content of a"), 0o600))
+
+	src := snapshot.SourceInfo{Host: env.Repository.ClientOptions().Hostname, UserName: env.Repository.ClientOptions().Username, Path: dir}
+	sm := newSourceManager(src, s, LegacyRepoID, env.Repository)
+
+	require.NoError(t, policy.SetPolicy(ctx, env.RepositoryWriter, src, &policy.Policy{
+		RetentionPolicy: policy.RetentionPolicy{IgnoreIdenticalSnapshots: policy.NewOptionalBool(true)},
+	}))
+	require.NoError(t, env.RepositoryWriter.Flush(ctx))
+
+	lastSnapshotTask := func() uitask.Info {
+		tasks, _, err := s.taskmgr.QueryTasks(ctx, uitask.TaskQuery{Kind: "Snapshot", Limit: 1})
+		require.NoError(t, err)
+		require.NotEmpty(t, tasks)
+
+		return tasks[0]
+	}
+
+	snapshotIDs := func() []string {
+		ms, err := snapshot.ListSnapshots(ctx, env.Repository, src)
+		require.NoError(t, err)
+
+		ids := make([]string, 0, len(ms))
+		for _, m := range ms {
+			ids = append(ids, string(m.ID))
+		}
+
+		return ids
+	}
+
+	// first snapshot: nothing to compare against, so it's saved as usual, no "No changes" flag.
+	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
+	require.Len(t, snapshotIDs(), 1)
+	require.NotContains(t, lastSnapshotTask().Counters, "No changes")
+
+	// the real scheduler refreshes this between attempts (runAttempt -> refreshStatus); snapshotInternal
+	// reads it to know what the previous snapshot was.
+	sm.refreshStatus(ctx)
+
+	// nothing in the directory changed: the second attempt must not save a new manifest...
+	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
+	require.Len(t, snapshotIDs(), 1, "no new manifest should be saved when nothing changed")
+
+	// ...and the task recording that attempt must say so.
+	task := lastSnapshotTask()
+	require.Contains(t, task.Counters, "No changes")
+	require.Equal(t, int64(1), task.Counters["No changes"].Value)
 }
 
 func TestAFailedSampleCheckClearsOnceTheNewestSnapshotsAreVerified(t *testing.T) {
