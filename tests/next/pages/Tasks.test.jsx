@@ -146,6 +146,21 @@ describe("Tasks page", () => {
     expect(screen.getAllByTestId("task-cleared-inline")).toHaveLength(1);
   });
 
+  it("flags a snapshot that found nothing changed, distinct from an ordinary one", async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        history: true,
+        total: 2,
+        kinds: [],
+        tasks: [task("a", { counters: { "No changes": { value: 1 } } }), task("b")],
+      },
+    });
+    renderTasks();
+    await waitFor(() => expect(screen.getAllByTestId("task-started")).toHaveLength(2));
+
+    expect(screen.getByText("no changes")).toBeInTheDocument();
+  });
+
   it("asks the server for matches when a filter changes", async () => {
     axios.get.mockResolvedValue({ data: { history: true, total: 1, tasks: [task("a")] } });
     renderTasks();

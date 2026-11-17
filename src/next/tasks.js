@@ -100,7 +100,7 @@ export function taskWhat(t) {
   const d = t.description || "";
   switch (t.kind) {
     case "Snapshot":
-      return "";
+      return t.counters?.["No changes"] ? "no changes" : "";
     case "Verify": {
       const m = /^Verify snapshot of .+ from .+ \((.+)\)$/.exec(d);
       return m ? m[1] : d;
