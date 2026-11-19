@@ -1,5 +1,18 @@
 # Open items
 
+- [ ] Unify Exclusions and Ignored errors in the UI. Full design in `context.md`
+      ("Exclusions vs Ignored errors," 2026-11-14), approved, nothing built. Backend stays
+      two separate stores/mechanisms (Exclusion writes into Kopia's real policies; Ignored
+      error is GUI-only, never touches policies) -- only the UI unifies: one table (every
+      row "a rule about a path," a Kind badge Exclude/Ignore, shared Applies-to/Added/
+      Expires columns), one add/edit form with a Kind toggle that swaps the rest of the
+      fields, validated on save rather than gated upfront (e.g. a wildcard pattern like
+      `*.tmp` fails inline on an Ignore-kind save, not hidden beforehand). Net rules for a
+      source widens to show both kinds together. Replaces `pages/Exclusions.jsx`'s
+      per-kind tabs and `preferences/Preferences.jsx`'s Ignored Errors tab with one new
+      top-level page (name still open); `FailedFiles.jsx`'s Ignore/Exclude dialogs keep
+      triggering the same underlying add calls. Not yet implemented.
+
 - [ ] Snapshot delete gives no feedback while in progress. Root cause found:
       `ConfirmDialog`'s confirm button just goes `disabled` while `busy`, no spinner or
       label change (gui/src/next/ui/ConfirmDialog.jsx), so a slow delete (e.g. flaky SFTP)
