@@ -152,6 +152,10 @@ func sortNewestFirst(infos []Info) {
 }
 
 func (q TaskQuery) matches(i Info) bool {
+	if q.RepoID != "" && i.RepoID != q.RepoID {
+		return false
+	}
+
 	if q.Status != "" && string(i.Status) != q.Status {
 		return false
 	}

@@ -56,6 +56,8 @@ func handleTaskList(ctx context.Context, rc requestContext) (any, *apiError) {
 		return nil, aerr
 	}
 
+	q.RepoID = rc.repoID
+
 	tasks, total, err := rc.srv.taskManager().QueryTasks(ctx, q)
 	if err != nil {
 		return nil, internalServerError(err)
@@ -189,8 +191,7 @@ func handleStorageUsageHistory(_ context.Context, rc requestContext) (any, *apiE
 		return []any{}, nil
 	}
 
-	// LegacyRepoID: wiring rc.repoID through is a separate, later step (HTTP-handler repo scoping).
-	hist, err := h.StorageUsageHistory(LegacyRepoID, 500) //nolint:mnd
+	hist, err := h.StorageUsageHistory(rc.repoID, 500) //nolint:mnd
 	if err != nil {
 		return nil, internalServerError(err)
 	}

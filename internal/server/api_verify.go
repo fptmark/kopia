@@ -70,8 +70,7 @@ func handleVerifyStatus(_ context.Context, rc requestContext) (any, *apiError) {
 		st = v.getStatus()
 	}
 
-	// LegacyRepoID: wiring rc.repoID through is a separate, later step (HTTP-handler repo scoping).
-	st.FailingSnapshots = failingSnapshots(srv.options.TaskHistory, LegacyRepoID)
+	st.FailingSnapshots = failingSnapshots(srv.options.TaskHistory, rc.repoID)
 	st.ClearedTaskIDs = clearedTaskIDs(srv.options.TaskHistory)
 
 	return st, nil

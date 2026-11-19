@@ -31,11 +31,19 @@ func notificationServer(t *testing.T) *Server {
 	return s
 }
 
+// rcFor mirrors captureRequestContext's own {repoID} resolution (falls back to LegacyRepoID when the
+// route has no repoID var, same as every real request), so a handler reading rc.repoID sees what
+// production would.
 func rcFor(s *Server, method, target, body string, vars map[string]string) requestContext {
 	req := httptest.NewRequest(method, target, nil)
 	req = mux.SetURLVars(req, vars)
 
-	return requestContext{srv: s, req: req, body: []byte(body)}
+	id := vars["repoID"]
+	if id == "" {
+		id = LegacyRepoID
+	}
+
+	return requestContext{srv: s, req: req, body: []byte(body), repoID: id}
 }
 
 type fakeSender struct{ got []string }

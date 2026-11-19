@@ -175,6 +175,52 @@ func TestRunningTaskIsListedOnceAndFirst(t *testing.T) {
 	require.Equal(t, uitask.StatusSuccess, got[0].Status)
 }
 
+// TestRunningTaskIsPerRepo proves a still-running task from one repo never leaks into another repo's
+// query -- TaskQuery.RepoID had existed on the DB-backed path since Stage 3b step 4, but the in-memory
+// "currently running" path (Manager.running, checked before the DB is ever consulted) ignored it entirely
+// until now.
+func TestRunningTaskIsPerRepo(t *testing.T) {
+	ctx := context.Background()
+	m, s := newManager(t, filepath.Join(t.TempDir(), "task-history.db"))
+
+	defer s.Close() //nolint:errcheck
+
+	require.NoError(t, m.Run(ctx, "r1", "Snapshot", "done", func(context.Context, uitask.Controller) error { return nil }))
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		_ = m.Run(ctx, "r2", "Snapshot", "in progress on r2", func(context.Context, uitask.Controller) error {
+			close(started)
+			<-release
+
+			return nil
+		})
+	}()
+
+	<-started
+
+	onlyR1, total, err := m.QueryTasks(ctx, uitask.TaskQuery{RepoID: "r1"})
+	require.NoError(t, err)
+	require.Equal(t, 1, total, "r2's running task must not count toward r1's total")
+	require.Len(t, onlyR1, 1)
+	require.Equal(t, "done", onlyR1[0].Description)
+
+	onlyR2, total, err := m.QueryTasks(ctx, uitask.TaskQuery{RepoID: "r2"})
+	require.NoError(t, err)
+	require.Equal(t, 1, total)
+	require.Len(t, onlyR2, 1)
+	require.Equal(t, "in progress on r2", onlyR2[0].Description)
+	require.Equal(t, uitask.StatusRunning, onlyR2[0].Status)
+
+	close(release)
+	<-done
+}
+
 func TestQueryWithoutHistoryUsesMemory(t *testing.T) {
 	ctx := context.Background()
 	m := uitask.NewManager(false)

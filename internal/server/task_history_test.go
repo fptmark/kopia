@@ -69,7 +69,7 @@ func callAPI(t *testing.T, s *Server, handler func(context.Context, requestConte
 
 	req := httptest.NewRequest(http.MethodGet, u, http.NoBody)
 
-	return handler(context.Background(), requestContext{w: httptest.NewRecorder(), req: req, srv: s})
+	return handler(context.Background(), requestContext{w: httptest.NewRecorder(), req: req, srv: s, repoID: LegacyRepoID})
 }
 
 func runTask(t *testing.T, s *Server, kind, desc string, fail bool) string {
@@ -242,7 +242,7 @@ func callAPIWithVars(t *testing.T, s *Server, handler func(context.Context, requ
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+taskID+"/errors", http.NoBody)
 	req = mux.SetURLVars(req, map[string]string{"taskID": taskID})
 
-	return handler(context.Background(), requestContext{w: httptest.NewRecorder(), req: req, srv: s})
+	return handler(context.Background(), requestContext{w: httptest.NewRecorder(), req: req, srv: s, repoID: LegacyRepoID})
 }
 
 func TestStorageUsageHistoryAPI(t *testing.T) {
