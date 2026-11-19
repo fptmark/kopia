@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -21,28 +20,22 @@ import (
 	"go.uber.org/zap/zapcore"
 
 	"github.com/kopia/kopia/fs"
-	"github.com/kopia/kopia/fs/localfs"
 	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/ignoreerr"
 	"github.com/kopia/kopia/internal/notifyhub"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/uitask"
-	"github.com/kopia/kopia/internal/units"
 	"github.com/kopia/kopia/repo"
-	"github.com/kopia/kopia/repo/blob"
 	"github.com/kopia/kopia/repo/logging"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
-	"github.com/kopia/kopia/snapshot/snapshotfs"
 )
 
 const (
 	verifyQuickInterval = 10 * time.Minute
 	// the newest snapshot of a local source must be younger than this (snapshots run hourly).
 	verifyMaxSnapshotAge = 3 * time.Hour
-	// the machine is assumed to have slept when the quick check ran this much later than scheduled.
-	verifySleepGap = 3 * verifyQuickInterval
 	// the deep check runs once a day, in the first quick run in the hours after this local hour.
 	verifyDeepHour  = 3
 	verifyDeepEvery = 24 * time.Hour
@@ -52,9 +45,6 @@ const (
 	verifySamplePercent = 1.0
 	// the check lists this many failing files; all of them are kept in the task history.
 	verifyCheckFailuresListed = 200
-
-	verifyReadBackMaxSize = 50 << 20
-	verifyReadBackTries   = 60
 
 	// failed files: an absolute ceiling, and a jump compared with the previous snapshot of the same source.
 	verifyMaxFailedFiles  = 25
@@ -68,7 +58,7 @@ const (
 
 // verifyCheckOrder is the order checks are listed in; unknown names go last.
 var verifyCheckOrder = []string{ //nolint:gochecknoglobals
-	checkReadable, checkRecent, checkFailedFilesName, checkExclusions, checkNewData, checkSample, checkRestore,
+	checkReadable, checkRecent, checkFailedFilesName, checkExclusions, checkVerified,
 }
 
 const (
@@ -76,9 +66,10 @@ const (
 	checkRecent          = "Snapshots are recent"
 	checkFailedFilesName = "Snapshots skip no unexpected files"
 	checkExclusions      = "Exclusion rules match the policies"
-	checkNewData         = "Data added by recent snapshots reads back"
-	checkSample          = "Sample of stored data verifies"
-	checkRestore         = "A random file restores identically"
+	// checkVerified is the rollup of every recorded read-back (new-data, sample, or full, at any percent):
+	// one check instead of the three (checkNewData, checkSample, checkRestore) this replaces -- see
+	// verifiedCheck.
+	checkVerified = "Snapshot data verifies"
 )
 
 func checkRank(name string) int {
@@ -299,39 +290,6 @@ func entryAt(ctx context.Context, root fs.Directory, rel string) (fs.Entry, erro
 	return cur, nil
 }
 
-// randomFile walks down from dir picking a random child at each level until it reaches a regular file.
-// It returns a nil file when it ends in an empty directory or an entry that is neither file nor directory.
-func randomFile(ctx context.Context, rnd *rand.Rand, dir fs.Directory) (rel string, f fs.File, err error) {
-	var parts []string
-
-	cur := dir
-
-	for depth := 0; depth < 64; depth++ {
-		entries, err := fs.GetAllEntries(ctx, cur)
-		if err != nil {
-			return "", nil, errors.Wrap(err, "unable to list directory")
-		}
-
-		if len(entries) == 0 {
-			return "", nil, nil
-		}
-
-		e := entries[rnd.IntN(len(entries))]
-
-		switch v := e.(type) {
-		case fs.Directory:
-			parts = append(parts, e.Name())
-			cur = v
-		case fs.File:
-			return strings.Join(append(parts, e.Name()), "/"), v, nil
-		default:
-			return "", nil, nil
-		}
-	}
-
-	return "", nil, nil
-}
-
 func hashFile(ctx context.Context, f fs.File) (sum [sha256.Size]byte, n int64, err error) {
 	r, err := f.Open(ctx)
 	if err != nil {
@@ -350,120 +308,6 @@ func hashFile(ctx context.Context, f fs.File) (sum [sha256.Size]byte, n int64, e
 	copy(sum[:], h.Sum(nil))
 
 	return sum, n, nil
-}
-
-// readBack picks random files from the snapshot, reads them back from the repository and compares them
-// with the file as it is now. A file that changed since the snapshot (different size or modification time) is
-// not comparable and another is tried. It succeeds on the first file that is read back identically.
-// When it fails after reading a file, the returned path says which one.
-func readBack(ctx context.Context, rnd *rand.Rand, snap, live fs.Directory) (rel string, size int64, err error) {
-	var lastErr error
-
-	for try := 0; try < verifyReadBackTries; try++ {
-		path, f, err := randomFile(ctx, rnd, snap)
-		if err != nil {
-			return "", 0, err
-		}
-
-		if f == nil || f.Size() > verifyReadBackMaxSize {
-			continue
-		}
-
-		lf, err := entryAt(ctx, live, path)
-		if err != nil {
-			continue // deleted or moved since the snapshot
-		}
-
-		lfile, ok := lf.(fs.File)
-		if !ok || lfile.Size() != f.Size() || !lfile.ModTime().Equal(f.ModTime()) {
-			continue
-		}
-
-		want, _, err := hashFile(ctx, lfile)
-		if err != nil {
-			lastErr = errors.Wrapf(err, "reading the live file %v", path) // not a backup problem
-			continue
-		}
-
-		got, n, err := hashFile(ctx, f)
-		if err != nil {
-			return path, f.Size(), errors.Wrapf(err, "restoring %v from the snapshot", path)
-		}
-
-		if got != want {
-			return path, f.Size(), errors.Errorf("%v differs from the live file (restored %d bytes)", path, n)
-		}
-
-		return path, f.Size(), nil
-	}
-
-	if lastErr != nil {
-		return "", 0, lastErr
-	}
-
-	return "", 0, errors.Errorf("no unchanged file found to compare after %d tries", verifyReadBackTries)
-}
-
-// sourceVerify is the sample read-back of one source's newest snapshot.
-type sourceVerify struct {
-	Manifest *snapshot.Manifest
-	Started  time.Time
-	Finished time.Time
-	Result   snapVerifyResult
-}
-
-// sampleVerifyEach reads back a percentage of the files of each newest snapshot and checks that every
-// object they refer to exists, including that its pack blob is present in storage and long enough.
-// Every failing file is counted and kept; nothing stops the run early. Each source is read on its own,
-// like a manual Verify of that snapshot.
-func sampleVerifyEach(ctx context.Context, rep repo.Repository, roots map[snapshot.SourceInfo]*snapshot.Manifest, percent float64) ([]sourceVerify, error) {
-	opts := snapVerifyOptions{Percent: percent}
-
-	if dr, ok := rep.(repo.DirectRepository); ok {
-		blobMap, err := blob.ReadBlobMap(ctx, dr.BlobReader())
-		if err != nil {
-			return nil, errors.Wrap(err, "unable to list the blobs in storage")
-		}
-
-		opts.BlobMap = blobMap
-	}
-
-	var out []sourceVerify
-
-	for _, src := range sortedSources(roots) {
-		root, err := snapshotfs.SnapshotRoot(rep, roots[src])
-		if err != nil {
-			return nil, errors.Wrapf(err, "unable to open the snapshot of %v", src.Path)
-		}
-
-		started := clock.Now()
-		res := verifyTrees(ctx, rep, []treeRoot{{Path: src.Path, Entry: root}}, opts)
-		out = append(out, sourceVerify{Manifest: roots[src], Started: started, Finished: clock.Now(), Result: res})
-	}
-
-	return out, nil
-}
-
-// sampleVerify is sampleVerifyEach with the sources added up.
-func sampleVerify(ctx context.Context, rep repo.Repository, roots map[snapshot.SourceInfo]*snapshot.Manifest, percent float64) (snapVerifyResult, error) {
-	each, err := sampleVerifyEach(ctx, rep, roots, percent)
-	if err != nil {
-		return snapVerifyResult{}, err
-	}
-
-	var total snapVerifyResult
-
-	for _, e := range each {
-		r := e.Result
-		total.Files += r.Files
-		total.Bytes += r.Bytes
-		total.ReadFiles += r.ReadFiles
-		total.ReadBytes += r.ReadBytes
-		total.Errors += r.Errors
-		total.Failures = append(total.Failures, r.Failures...)
-	}
-
-	return total, nil
 }
 
 // verifier runs the health checks of one connected repository.
@@ -492,10 +336,6 @@ type verifier struct {
 	dismissed map[string]string
 	// +checklocks:mu
 	lastNotified time.Time
-	// +checklocks:mu
-	graceUntil time.Time
-	// +checklocks:mu
-	lastTick time.Time
 	// +checklocks:mu
 	deepRunning bool
 }
@@ -594,10 +434,7 @@ func startVerifier(ctx context.Context, srv *Server, id string, rep repo.Reposit
 
 	v := &verifier{id: id, srv: srv, rep: rep, cancel: cancel, known: map[string]verifyCheck{}}
 
-	now := clock.Now()
 	v.status = serverapi.VerifyStatus{Enabled: true, State: "unknown"}
-	v.graceUntil = now.Add(srv.wakeGraceDuration())
-	v.lastTick = now
 
 	v.loadState(ctx)
 
@@ -676,17 +513,6 @@ func (v *verifier) tick(ctx context.Context) {
 	now := clock.Now()
 
 	v.mu.Lock()
-	gap := now.Sub(v.lastTick)
-
-	if gap > verifySleepGap {
-		wakeGrace := v.srv.wakeGraceDuration()
-
-		userLog(ctx).Infof("verifier: last check was %v ago (machine asleep?); not reporting stale snapshots for %v", gap.Round(time.Second), wakeGrace)
-
-		v.graceUntil = now.Add(wakeGrace)
-	}
-
-	v.lastTick = now
 	due := deepDue(now, v.status.LastDeep)
 	v.mu.Unlock()
 
@@ -745,10 +571,7 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 
 	ms = v.localOnly(ms)
 
-	v.mu.Lock()
-	graceUntil := v.graceUntil
-	v.mu.Unlock()
-
+	graceUntil := v.srv.wokeUntil()
 	now := clock.Now()
 	checkAge := !now.Before(graceUntil)
 
@@ -764,7 +587,7 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 		checks = append(checks, c)
 	}
 
-	if c, ok := v.newDataCheck(); ok {
+	if c, ok := v.verifiedCheck(); ok {
 		checks = append(checks, c)
 	}
 
@@ -853,20 +676,50 @@ func (v *verifier) deepChecks(ctx context.Context, ctrl uitask.Controller) []ver
 		return checks
 	}
 
-	ctrl.ReportProgressInfo("verifying a sample of files")
+	ctrl.ReportProgressInfo("verifying any source with nothing recent")
+	v.ensureBaselineVerified(ctx, latest)
 
-	checks = append(checks, v.sampleCheck(ctx, ctrl, latest))
+	// the rollup check v.quick() just computed may already be stale: the baseline verifies above just wrote
+	// fresh taskstore rows after it ran.
+	checks, _ = v.quick(ctx)
 
-	ctrl.ReportProgressInfo("restoring a random file")
-
-	return append(checks, v.readBackCheck(ctx, latest))
+	return checks
 }
 
-// newDataCheck reports the read-backs of the data each snapshot added: failing when any in the last day
-// failed. It is left out when nothing has been checked -- AfterSnapshotVerify is a per-source policy setting
-// now (snapshot/policy/scheduling_policy.go), not a single server-wide switch, so "checked at all" is the
-// only signal left to decide whether this is worth a row.
-func (v *verifier) newDataCheck() (verifyCheck, bool) {
+// ensureBaselineVerified guarantees every source has at least one recorded read-back within the rollup
+// window (verifyNewDataWindow), queuing one through the exact same path manual, post-snapshot and scheduled
+// Verify already share (runQueuedVerifyOnce) -- replacing what used to be the deep check's own private
+// reimplementation (sampleVerifyEach), invisible to the collision-guard registry. A source already covered
+// by its own schedule or policy in that window is left alone, and one already queued or running elsewhere
+// is skipped (runQueuedVerifyOnce's own collision guard), not treated as a failure of this check.
+func (v *verifier) ensureBaselineVerified(ctx context.Context, latest map[snapshot.SourceInfo]*snapshot.Manifest) {
+	h := v.srv.options.TaskHistory
+	if h == nil {
+		return
+	}
+
+	since := clock.Now().Add(-verifyNewDataWindow)
+
+	for _, src := range sortedSources(latest) {
+		if last, ok, err := h.LastVerificationOfSource(v.id, src.String(), taskstore.VerifyModeSample); err == nil && ok && last.After(since) {
+			continue
+		}
+
+		if err := v.srv.runQueuedVerifyOnce(ctx, v.id, v.rep, latest[src], taskstore.VerifyModeSample, verifySamplePercent); err != nil {
+			userLog(ctx).Infof("baseline verify of %v skipped: %v", src.Path, err)
+		}
+	}
+}
+
+// verifiedCheck reports the rollup of every recorded read-back (new-data, sample, or full, at any percent)
+// in the last day: failing when any of them found data that doesn't come back correctly. It merges what
+// used to be two separate checks -- the automatic post-snapshot read-back (mode "new") and the deep check's
+// own sample run -- into one, now that ensureBaselineVerified's baseline read goes through the same shared
+// path as every other verify instead of a private copy. Left out when nothing has been checked at all --
+// AfterSnapshotVerify and VerifySchedulingPolicy are both per-source policy settings (snapshot/policy), not
+// a single server-wide switch, so "checked at all" is the only signal left to decide whether this is worth
+// a row.
+func (v *verifier) verifiedCheck() (verifyCheck, bool) {
 	h := v.srv.options.TaskHistory
 	if h == nil {
 		return verifyCheck{}, false
@@ -874,37 +727,41 @@ func (v *verifier) newDataCheck() (verifyCheck, bool) {
 
 	since := clock.Now().Add(-verifyNewDataWindow)
 
-	total, bad, err := h.NewDataVerificationCounts(v.id, since)
+	total, bad, err := h.VerificationCounts(v.id, since)
 	if err != nil {
-		return failed(checkNewData, "unable to read the results: "+err.Error()), true
+		return failed(checkVerified, "unable to read the results: "+err.Error()), true
 	}
 
 	switch {
 	case total == 0:
 		return verifyCheck{}, false
 	case bad > 0:
-		return v.newDataFailure(h, since, bad, total), true
+		return v.verifiedFailure(h, since, bad, total), true
 	default:
-		return passed(checkNewData, fmt.Sprintf("%d snapshots in the last 24 hours, all the data they added reads back", total)), true
+		return passed(checkVerified, fmt.Sprintf("%d read-backs in the last 24 hours, all the data checked reads back", total)), true
 	}
 }
 
-// newDataFailure names the source(s) and snapshot(s) behind a failing newDataCheck instead of only counting
-// them, and -- when there's exactly one -- links to its failure list the same way the Sample check does.
-func (v *verifier) newDataFailure(h *taskstore.Store, since time.Time, bad, total int64) verifyCheck {
+// verifiedFailure names the source(s) and snapshot(s) behind a failing verifiedCheck instead of only
+// counting them, and -- when there's exactly one -- links to its failure list.
+func (v *verifier) verifiedFailure(h *taskstore.Store, since time.Time, bad, total int64) verifyCheck {
 	detail := fmt.Sprintf("%d of %d read-backs in the last 24 hours found data that does not read back", bad, total)
 
-	failing, err := h.FailingNewDataVerifications(v.id, since)
+	failing, err := h.FailingVerificationsSince(v.id, since)
 	if err != nil || len(failing) == 0 {
-		return failed(checkNewData, detail+" (History page, Verified column)")
+		return failed(checkVerified, detail+" (History page, Verified column)")
 	}
 
 	named := make([]string, 0, len(failing))
+	sources := make([]snapshot.SourceInfo, 0, len(failing))
+
 	for _, f := range failing {
 		named = append(named, fmt.Sprintf("%v (%v)", shortSourcePath(f.Source), f.FinishedAt.Local().Format("Jan 2, 3:04 PM")))
+		sources = append(sources, parseSource(f.Source))
 	}
 
-	check := failed(checkNewData, detail+": "+strings.Join(named, ", "))
+	check := failed(checkVerified, detail+": "+strings.Join(named, ", "))
+	check.Sources = sources
 
 	if len(failing) == 1 {
 		check.VerificationID = failing[0].ID
@@ -927,119 +784,6 @@ func shortSourcePath(s string) string {
 	}
 
 	return s
-}
-
-// sampleCheck reads a sample of each source's newest snapshot back and records one verification per
-// snapshot, exactly as a manual Verify does, so the Verified column shows it.
-func (v *verifier) sampleCheck(ctx context.Context, ctrl uitask.Controller, latest map[snapshot.SourceInfo]*snapshot.Manifest) verifyCheck {
-	each, err := sampleVerifyEach(ctx, v.rep, latest, verifySamplePercent)
-	if err != nil {
-		return failed(checkSample, err.Error())
-	}
-
-	var (
-		total    snapVerifyResult
-		failures []taskstore.VerificationFailure
-		lastID   int64
-	)
-
-	taskSeq, _ := uitask.ParseTaskID(ctrl.CurrentTaskID())
-
-	for _, e := range each {
-		r := e.Result
-		total.Files += r.Files
-		total.ReadFiles += r.ReadFiles
-		total.ReadBytes += r.ReadBytes
-		total.Errors += r.Errors
-		failures = append(failures, r.Failures...)
-
-		h := v.srv.options.TaskHistory
-		if h == nil {
-			continue
-		}
-
-		rec := taskstore.Verification{
-			RepoID:     v.id,
-			SnapshotID: string(e.Manifest.ID), Source: e.Manifest.Source.String(), Mode: taskstore.VerifyModeSample, Percent: verifySamplePercent,
-			StartedAt: e.Started, FinishedAt: e.Finished, OK: r.Errors == 0, TaskSeq: taskSeq,
-			Files: r.Files, Bytes: r.Bytes, ReadFiles: r.ReadFiles, ReadBytes: r.ReadBytes, ErrorCount: r.Errors,
-		}
-
-		if id, clearedSeq, err := h.RecordVerification(rec, r.Failures); err != nil {
-			userLog(ctx).Errorf("unable to record the sample verification: %v", err)
-		} else if r.Errors > 0 {
-			lastID = id
-		} else if clearedSeq != 0 {
-			userLog(ctx).Infof("cleared: %v's previous sample verification (#%d) failed; this one found everything reads back fine", e.Manifest.Source.Path, clearedSeq)
-		}
-	}
-
-	if total.Errors == 0 {
-		return passed(checkSample, fmt.Sprintf("%v%% sample: read %d files (%v), all objects present in storage", verifySamplePercent, total.ReadFiles, units.BytesString(total.ReadBytes)))
-	}
-
-	check := failed(checkSample, fmt.Sprintf("%d of %d files failed to read back; first: %v: %v", total.Errors, total.Files, failures[0].Path, failures[0].Error))
-	check.FailureCount = int(total.Errors)
-	check.VerificationID = lastID
-
-	for _, f := range failures[:min(len(failures), verifyCheckFailuresListed)] {
-		check.Failures = append(check.Failures, serverapi.VerifyFailure{Path: f.Path, Error: f.Error})
-	}
-
-	return check
-}
-
-func (v *verifier) readBackCheck(ctx context.Context, latest map[snapshot.SourceInfo]*snapshot.Manifest) verifyCheck {
-	const name = checkRestore
-
-	rnd := rand.New(rand.NewPCG(uint64(clock.Now().UnixNano()), 1)) //nolint:gosec
-
-	var lastErr error
-
-	srcs := sortedSources(latest)
-	rnd.Shuffle(len(srcs), func(i, j int) { srcs[i], srcs[j] = srcs[j], srcs[i] })
-
-	for _, src := range srcs {
-		root, err := snapshotfs.SnapshotRoot(v.rep, latest[src])
-		if err != nil {
-			return failed(name, errors.Wrapf(err, "unable to open the snapshot of %v", src.Path).Error())
-		}
-
-		dir, ok := root.(fs.Directory)
-		if !ok {
-			continue
-		}
-
-		liveEntry, err := localfs.NewEntry(src.Path)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-
-		liveDir, ok := liveEntry.(fs.Directory)
-		if !ok {
-			continue
-		}
-
-		rel, size, err := readBack(ctx, rnd, dir, liveDir)
-		if err != nil {
-			if rel != "" {
-				return failed(name, err.Error()) // a real mismatch or restore failure
-			}
-
-			lastErr = err
-
-			continue
-		}
-
-		return passed(name, fmt.Sprintf("%v/%v (%v) read back from the repository matches the file on disk", src.Path, rel, units.BytesString(size)))
-	}
-
-	if lastErr != nil {
-		return failed(name, lastErr.Error())
-	}
-
-	return failed(name, "no file could be compared")
 }
 
 // checkSignature is what failedSummary uses to detect a real change. It is the check's Detail for every
@@ -1248,21 +992,19 @@ func healthCheckCode(name string) notifyhub.HealthCheck {
 		return notifyhub.CheckRecent
 	case checkFailedFilesName:
 		return notifyhub.CheckSkips
-	case checkSample:
+	case checkVerified:
 		return notifyhub.CheckSample
-	case checkRestore:
-		return notifyhub.CheckRestore
 	}
 
 	return notifyhub.CheckReadable
 }
 
-// clearIfVerified clears a failed "sample of stored data" check once every source's newest snapshot has been
+// clearIfVerified clears a failed "data verifies" check once every source's newest snapshot has been
 // verified, whatever the mode, since the check failed and nothing verified since has failed. Without it only the
 // next full check could clear the failure, and a person who had just verified the snapshots saw it stay.
 func (v *verifier) clearIfVerified(ctx context.Context) {
 	v.mu.Lock()
-	old, known := v.known[checkSample]
+	old, known := v.known[checkVerified]
 	v.mu.Unlock()
 
 	h := v.srv.options.TaskHistory
@@ -1305,7 +1047,7 @@ func (v *verifier) clearIfVerified(ctx context.Context) {
 		}
 	}
 
-	v.finish(ctx, []verifyCheck{passed(checkSample, "cleared: the newest snapshot of every source was verified after this check failed")}, false)
+	v.finish(ctx, []verifyCheck{passed(checkVerified, "cleared: the newest snapshot of every source was verified after this check failed")}, false)
 }
 
 func (v *verifier) getStatus() serverapi.VerifyStatus {

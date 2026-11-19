@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/notifyhub"
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/uitask"
@@ -61,6 +62,25 @@ func TestSnapshotOutcomeEvents(t *testing.T) {
 
 	s.emitSnapshotOutcome(cctx, "repo-a", "/Users/me", errors.New("boom"), 0, 0, sec)
 	require.Len(t, l.events(), 4)
+}
+
+// TestSnapshotOutcomeSuppressesTheFailureAlertJustAfterWaking covers the wake-aware notification: a
+// scheduled snapshot that fails right after the process resumes from a sleep-sized gap (watchForSleep)
+// doesn't push an immediate "backup failed" alert, since the environment very likely just wasn't ready yet
+// and the retry-tier burst will probably recover it within minutes.
+func TestSnapshotOutcomeSuppressesTheFailureAlertJustAfterWaking(t *testing.T) {
+	l := &eventLog{}
+	s := &Server{notifier: l}
+	ctx := context.Background()
+
+	s.wakeGraceUntil = clock.Now().Add(time.Minute)
+	s.emitSnapshotOutcome(ctx, "repo-a", "/Applications", errors.New("dial tcp: no route to host"), 0, 0, time.Second)
+	require.Empty(t, l.events(), "a failure within the wake grace period is held back, not alerted")
+
+	s.wakeGraceUntil = clock.Now().Add(-time.Minute)
+	s.emitSnapshotOutcome(ctx, "repo-a", "/Applications", errors.New("dial tcp: no route to host"), 0, 0, time.Second)
+	require.Len(t, l.events(), 1, "once the grace period has passed, the same kind of failure alerts normally")
+	require.Equal(t, notifyhub.EventFailed, l.events()[0].ID)
 }
 
 func TestSourcePath(t *testing.T) {

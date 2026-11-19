@@ -113,7 +113,7 @@ func TestLatestVerificationOfSourcesIgnoresWhichSnapshotItChecked(t *testing.T) 
 	require.Empty(t, empty)
 }
 
-func TestNewDataVerificationCountsOnlyRecentNewModeAndNotDismissed(t *testing.T) {
+func TestVerificationCountsCoversEveryModeRecentlyAndNotDismissed(t *testing.T) {
 	s, _ := openStore(t)
 	now := time.Now().UTC()
 
@@ -126,33 +126,33 @@ func TestNewDataVerificationCountsOnlyRecentNewModeAndNotDismissed(t *testing.T)
 		return id
 	}
 
-	total, failed, err := s.NewDataVerificationCounts(repoA, now.Add(-24*time.Hour))
+	total, failed, err := s.VerificationCounts(repoA, now.Add(-24*time.Hour))
 	require.NoError(t, err)
 	require.Zero(t, total+failed)
 
 	rec("new", true, time.Hour)
 	bad := rec("new", false, 2*time.Hour)
 	rec("new", false, 30*time.Hour) // too old
-	rec("full", false, time.Hour)   // a different check (Sample) covers non-"new" modes
-	rec("sample", false, time.Hour) // same
+	rec("full", false, time.Hour)   // counted too: full/sample and new-data share one rollup now
+	badSample := rec("sample", false, time.Hour)
 
-	total, failed, err = s.NewDataVerificationCounts(repoA, now.Add(-24*time.Hour))
+	total, failed, err = s.VerificationCounts(repoA, now.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 4, total)
+	require.EqualValues(t, 3, failed)
+
+	// dismissing a failure stops it counting at all, not just from the banner
+	require.NoError(t, s.DismissVerifications([]int64{bad, badSample}))
+
+	total, failed, err = s.VerificationCounts(repoA, now.Add(-24*time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.EqualValues(t, 1, failed)
-
-	// dismissing the failure stops it counting at all, not just from the banner
-	require.NoError(t, s.DismissVerifications([]int64{bad}))
-
-	total, failed, err = s.NewDataVerificationCounts(repoA, now.Add(-24*time.Hour))
-	require.NoError(t, err)
-	require.EqualValues(t, 1, total)
-	require.EqualValues(t, 0, failed)
 }
 
-// TestNewDataVerificationCountsIsPerRepo proves the same source string in two different repos doesn't have
-// its new-data counts conflated.
-func TestNewDataVerificationCountsIsPerRepo(t *testing.T) {
+// TestVerificationCountsIsPerRepo proves the same source string in two different repos doesn't have its
+// counts conflated.
+func TestVerificationCountsIsPerRepo(t *testing.T) {
 	s, _ := openStore(t)
 	now := time.Now().UTC()
 
@@ -167,12 +167,12 @@ func TestNewDataVerificationCountsIsPerRepo(t *testing.T) {
 	rec(repoA, false)
 	rec(repoB, false)
 
-	total, failed, err := s.NewDataVerificationCounts(repoA, now.Add(-time.Hour))
+	total, failed, err := s.VerificationCounts(repoA, now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 2, total)
 	require.EqualValues(t, 1, failed)
 
-	total, failed, err = s.NewDataVerificationCounts(repoB, now.Add(-time.Hour))
+	total, failed, err = s.VerificationCounts(repoB, now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.EqualValues(t, 1, failed)
@@ -330,7 +330,7 @@ func TestRecordVerificationReportsWhatItClearedAndFindsItByTask(t *testing.T) {
 	require.Empty(t, ids, "nothing finished after a cutoff in the future")
 }
 
-func TestFailingNewDataVerificationsNamesTheSourceAndRespectsDismissal(t *testing.T) {
+func TestFailingVerificationsSinceNamesEveryModeAndRespectsDismissal(t *testing.T) {
 	s, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
@@ -339,27 +339,26 @@ func TestFailingNewDataVerificationsNamesTheSourceAndRespectsDismissal(t *testin
 	}, nil)
 	require.NoError(t, err)
 
-	// a sample failure is a different check's business
-	_, _, err = s.RecordVerification(taskstore.Verification{
+	// a sample failure is named too: one rollup now covers every mode
+	sampleID, _, err := s.RecordVerification(taskstore.Verification{
 		RepoID: repoA, SnapshotID: "s2", Source: "u@h:/Users", Mode: "sample", StartedAt: now, FinishedAt: now, OK: false, ErrorCount: 1,
 	}, nil)
 	require.NoError(t, err)
 
-	got, err := s.FailingNewDataVerifications(repoA, now.Add(-time.Hour))
+	got, err := s.FailingVerificationsSince(repoA, now.Add(-time.Hour))
 	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.Equal(t, "u@h:/Applications", got[0].Source)
+	require.Len(t, got, 2)
 
-	require.NoError(t, s.DismissVerifications([]int64{id}))
+	require.NoError(t, s.DismissVerifications([]int64{id, sampleID}))
 
-	got, err = s.FailingNewDataVerifications(repoA, now.Add(-time.Hour))
+	got, err = s.FailingVerificationsSince(repoA, now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
 
-// TestFailingNewDataVerificationsIsPerRepo proves the same source string failing in two different repos
+// TestFailingVerificationsSinceIsPerRepo proves the same source string failing in two different repos
 // doesn't leak between them.
-func TestFailingNewDataVerificationsIsPerRepo(t *testing.T) {
+func TestFailingVerificationsSinceIsPerRepo(t *testing.T) {
 	s, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
@@ -373,12 +372,12 @@ func TestFailingNewDataVerificationsIsPerRepo(t *testing.T) {
 	rec(repoA)
 	rec(repoB)
 
-	a, err := s.FailingNewDataVerifications(repoA, now.Add(-time.Hour))
+	a, err := s.FailingVerificationsSince(repoA, now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.Len(t, a, 1)
 	require.Equal(t, repoA, a[0].RepoID)
 
-	b, err := s.FailingNewDataVerifications(repoB, now.Add(-time.Hour))
+	b, err := s.FailingVerificationsSince(repoB, now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.Len(t, b, 1)
 	require.Equal(t, repoB, b[0].RepoID)

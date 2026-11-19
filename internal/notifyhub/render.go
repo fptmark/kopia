@@ -11,7 +11,6 @@ var checkLabels = map[HealthCheck]string{ //nolint:gochecknoglobals
 	CheckRecent:   "snapshots are out of date",
 	CheckSkips:    "too many files were skipped",
 	CheckSample:   "stored data failed verification",
-	CheckRestore:  "a test restore did not match",
 }
 
 // Render returns the title and text of an event. It is the single place messages are written.

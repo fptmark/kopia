@@ -8,6 +8,8 @@ import (
 
 	"github.com/pkg/errors"
 
+	"github.com/kopia/kopia/fs"
+	"github.com/kopia/kopia/fs/localfs"
 	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/uitask"
@@ -263,6 +265,18 @@ func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.C
 		root, err := snapshotfs.SnapshotRoot(rep, m)
 		if err != nil {
 			return errors.Wrap(err, "unable to open the snapshot")
+		}
+
+		// a file this read-back already reads is also compared against its live copy, when there is one --
+		// folding in what used to be a separate, once-a-day, one-random-file "restore" check. A source this
+		// machine can't resolve locally (a different host's source, or one that's moved) just gets no live
+		// comparison, same as if nothing had changed since the snapshot.
+		opts.RootPath = m.Source.Path
+
+		if live, err := localfs.NewEntry(m.Source.Path); err == nil {
+			if liveDir, ok := live.(fs.Directory); ok {
+				opts.LiveRoot = liveDir
+			}
 		}
 
 		ctrl.ReportProgressInfo("reading the snapshot back")

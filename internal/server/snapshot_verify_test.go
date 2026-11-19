@@ -184,6 +184,58 @@ func TestVerifyTreesWithoutAReadStillChecksTheStorageListing(t *testing.T) {
 	require.EqualValues(t, res.Errors, len(res.Failures))
 }
 
+// TestVerifyTreesComparesAgainstTheLiveFileWhenConfigured covers folding the old, separate, once-a-day
+// "restore" check into the percent-based read-back: whatever file checkFile already reads back from the
+// repository, it also compares against the live file at the same path when LiveRoot is set.
+func TestVerifyTreesComparesAgainstTheLiveFileWhenConfigured(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+	live := mockfs.NewDirectory()
+	live.AddFile("a.txt", []byte("alpha content, long enough to matter"), 0o644)
+	live.AddFile("b.txt", []byte("bravo content, long enough to matter"), 0o644)
+	live.AddFile("c.txt", []byte("charlie content, long enough to matter"), 0o644)
+
+	src := snapshot.SourceInfo{Host: env.Repository.ClientOptions().Hostname, UserName: env.Repository.ClientOptions().Username, Path: "/data"}
+
+	m, err := upload.NewUploader(env.RepositoryWriter).Upload(ctx, live, nil, src)
+	require.NoError(t, err)
+	require.NoError(t, env.RepositoryWriter.Flush(ctx))
+
+	root, err := snapshotfs.SnapshotRoot(env.Repository, m)
+	require.NoError(t, err)
+
+	roots := []treeRoot{{Path: "/data", Entry: root}}
+	opts := func() snapVerifyOptions { return snapVerifyOptions{Percent: 100, LiveRoot: live, RootPath: "/data"} }
+
+	// nothing has changed: every file compares equal, no failures
+	res := verifyTrees(ctx, env.Repository, roots, opts())
+	require.Zero(t, res.Errors, "%v", res.Failures)
+	require.EqualValues(t, 3, res.ReadFiles)
+
+	// a live file that changed since the snapshot (different size) isn't comparable -- skipped, not failed
+	live.Remove("a.txt")
+	live.AddFile("a.txt", []byte("a completely different, longer alpha content now"), 0o644)
+	res = verifyTrees(ctx, env.Repository, roots, opts())
+	require.Zero(t, res.Errors, "a changed live file is skipped, not failed: %v", res.Failures)
+
+	// a live file tampered with but left the same size (and so, in mockfs, the same modtime too): a real mismatch
+	live.Remove("b.txt")
+	live.AddFile("b.txt", []byte("BRAVO CONTENT, long enough to matter"), 0o644) // same length as the original
+	res = verifyTrees(ctx, env.Repository, roots, opts())
+	require.EqualValues(t, 1, res.Errors)
+	require.Contains(t, res.Failures[0].Path, "b.txt")
+	require.Contains(t, res.Failures[0].Error, "differs from the live file")
+
+	// restore it so only the next scenario's file is the one under test
+	live.Remove("b.txt")
+	live.AddFile("b.txt", []byte("bravo content, long enough to matter"), 0o644)
+
+	// the live file is gone entirely: also skipped, not failed
+	live.Remove("c.txt")
+	res = verifyTrees(ctx, env.Repository, roots, opts())
+	require.Zero(t, res.Errors, "a missing live file is skipped, not failed: %v", res.Failures)
+}
+
 func TestVerifyNewContentsChecksOnlyWhatTheWindowWrote(t *testing.T) {
 	ctx, env, m := manyFilesEnv(t)
 	dr := env.Repository.(repo.DirectRepository)
@@ -212,6 +264,35 @@ func TestVerifyNewContentsChecksOnlyWhatTheWindowWrote(t *testing.T) {
 	require.Contains(t, bad.Failures[0].Path, "pack ")
 
 	_ = m
+}
+
+// TestEnsureBaselineVerifiedQueuesASampleVerifyThroughTheSharedPath covers the deep health check's baseline
+// read going through the exact same path manual/post-snapshot/scheduled Verify already share
+// (runQueuedVerifyOnce), instead of a private reimplementation -- so it's visible to the collision guard
+// and shows up as a real, task-tracked Verify.
+func TestEnsureBaselineVerifiedQueuesASampleVerifyThroughTheSharedPath(t *testing.T) {
+	ctx, env, m := manyFilesEnv(t)
+	s, h, _ := newHistoryServer(t)
+	installTestRepo(s, env.Repository)
+
+	v := &verifier{id: LegacyRepoID, srv: s, rep: env.Repository}
+
+	v.ensureBaselineVerified(ctx, map[snapshot.SourceInfo]*snapshot.Manifest{m.Source: m})
+
+	got, err := h.LatestVerifications([]string{string(m.ID)})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, taskstore.VerifyModeSample, got[0].Mode)
+	require.True(t, got[0].OK)
+	require.Positive(t, got[0].TaskSeq, "went through the real task-tracked path, visible to the collision guard")
+
+	// a source already verified (any mode but new) within the window is left alone, not re-verified again
+	v.ensureBaselineVerified(ctx, map[snapshot.SourceInfo]*snapshot.Manifest{m.Source: m})
+
+	again, err := h.LatestVerifications([]string{string(m.ID)})
+	require.NoError(t, err)
+	require.Len(t, again, 1, "already covered within the window: no second verify queued")
+	require.Equal(t, got[0].ID, again[0].ID)
 }
 
 func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
@@ -378,35 +459,36 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 	require.Len(t, recorded(), 2, "still just the two from before -- off means off")
 }
 
-func TestNewDataHealthCheckFailsForADayAfterABadReadBack(t *testing.T) {
+func TestVerifiedCheckFailsForADayAfterABadReadBack(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
 	v := &verifier{id: LegacyRepoID, srv: s}
 
-	_, ok := v.newDataCheck()
+	_, ok := v.verifiedCheck()
 	require.False(t, ok, "no results: no row")
 
-	rec := func(good bool) {
+	rec := func(mode string, good bool) {
 		_, _, err := h.RecordVerification(taskstore.Verification{
-			RepoID: LegacyRepoID, SnapshotID: "s", Source: "u@h:/x", Mode: taskstore.VerifyModeNew, StartedAt: time.Now(), FinishedAt: time.Now(), OK: good,
+			RepoID: LegacyRepoID, SnapshotID: "s", Source: "u@h:/x", Mode: mode, StartedAt: time.Now(), FinishedAt: time.Now(), OK: good,
 		}, nil)
 		require.NoError(t, err)
 	}
 
-	rec(true)
+	rec(taskstore.VerifyModeNew, true)
 
-	c, ok := v.newDataCheck()
+	c, ok := v.verifiedCheck()
 	require.True(t, ok)
 	require.True(t, c.OK)
-	require.Contains(t, c.Detail, "1 snapshots")
+	require.Contains(t, c.Detail, "1 read-backs")
 
-	rec(false)
+	// a sample verification counts toward the same rollup as a new-data one -- one merged check, any mode
+	rec(taskstore.VerifyModeSample, false)
 
-	c, _ = v.newDataCheck()
+	c, _ = v.verifiedCheck()
 	require.False(t, c.OK)
 	require.Contains(t, c.Detail, "1 of 2")
 }
 
-func TestNewDataHealthCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T) {
+func TestVerifiedCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
 	v := &verifier{id: LegacyRepoID, srv: s}
 
@@ -416,13 +498,14 @@ func TestNewDataHealthCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T
 	}, []taskstore.VerificationFailure{{Path: "/a", Error: "bad"}})
 	require.NoError(t, err)
 
-	c, ok := v.newDataCheck()
+	c, ok := v.verifiedCheck()
 	require.True(t, ok)
 	require.False(t, c.OK)
 	require.Contains(t, c.Detail, "/Applications", "names the source, not just a count")
-	require.Equal(t, id, c.VerificationID, "links the one failure for drill-down, the same way the Sample check does")
+	require.Equal(t, id, c.VerificationID, "links the one failure for drill-down")
 	require.EqualValues(t, 3, c.FailureCount)
 	require.Equal(t, []serverapi.VerifyFailure{{Path: "/a", Error: "bad"}}, c.Failures)
+	require.Equal(t, []snapshot.SourceInfo{{Host: "h", UserName: "u", Path: "/Applications"}}, c.Sources, "feeds the Tasks page's Src chip the same way the other checks do")
 
 	// a second failing source: still named, but no single verification to link to
 	_, _, err = h.RecordVerification(taskstore.Verification{
@@ -431,9 +514,10 @@ func TestNewDataHealthCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T
 	}, nil)
 	require.NoError(t, err)
 
-	c, ok = v.newDataCheck()
+	c, ok = v.verifiedCheck()
 	require.True(t, ok)
 	require.Contains(t, c.Detail, "/Applications")
 	require.Contains(t, c.Detail, "/Users/mark")
 	require.Zero(t, c.VerificationID, "no single source to link to with two failing")
+	require.Len(t, c.Sources, 2)
 }

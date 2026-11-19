@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"hash"
 	"io"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -74,6 +77,15 @@ type snapVerifyOptions struct {
 	// live re-check, so a BlobMap miss is reported as missing immediately.
 	BlobReader blob.Reader
 	Progress   func(snapVerifyStats)
+	// LiveRoot, when set, is the live filesystem corresponding to RootPath (the single tree root being
+	// verified): every file this run already reads back from the repository (the Percent gate below) is also
+	// compared against its live copy at the same relative path, instead of the old once-a-day, one-random-
+	// file "restore" check running as a separate operation. A live file that's missing, or has changed (a
+	// different size or modification time) since the snapshot, isn't comparable and is silently skipped, not
+	// failed -- the same rule the old check used. Nil (the default) skips the live comparison entirely, same
+	// as today.
+	LiveRoot fs.Directory
+	RootPath string
 }
 
 // snapVerify reads a snapshot back. Unlike snapshotfs.Verifier it keeps the path of every failure and never
@@ -264,7 +276,15 @@ func (v *snapVerify) checkFile(ctx context.Context, j verifyJob) {
 
 	defer r.Close() //nolint:errcheck
 
-	n, err := io.Copy(io.Discard, r)
+	var dst io.Writer = io.Discard
+
+	var sum hash.Hash
+	if v.opts.LiveRoot != nil {
+		sum = sha256.New()
+		dst = sum
+	}
+
+	n, err := io.Copy(dst, r)
 	if err != nil {
 		v.fail(ctx, j.path, errors.Wrap(err, "unable to read the stored data back"))
 
@@ -273,6 +293,46 @@ func (v *snapVerify) checkFile(ctx context.Context, j verifyJob) {
 
 	v.readFiles.Add(1)
 	v.readBytes.Add(n)
+
+	if sum != nil {
+		if err := v.compareLive(ctx, j, sum); err != nil {
+			v.fail(ctx, j.path, err)
+		}
+	}
+}
+
+// compareLive compares a file this read-back already pulled from the repository against its live copy on
+// disk, folding in what used to be a separate, once-a-day, one-random-file "restore" check -- coverage of
+// the live files now scales with whatever percent the read-back itself is already set to. A live file
+// that's missing, or has changed (a different size or modification time) since the snapshot, isn't
+// comparable and is silently skipped (nil, not a failure), the same rule the old check used.
+func (v *snapVerify) compareLive(ctx context.Context, j verifyJob, storedSum hash.Hash) error {
+	rel := strings.TrimPrefix(j.path, v.opts.RootPath+"/")
+
+	live, err := entryAt(ctx, v.opts.LiveRoot, rel)
+	if err != nil {
+		return nil //nolint:nilerr // deleted or moved since the snapshot
+	}
+
+	liveFile, ok := live.(fs.File)
+	if !ok || liveFile.Size() != j.entry.Size() || !liveFile.ModTime().Equal(j.entry.ModTime()) {
+		return nil
+	}
+
+	liveSum, _, err := hashFile(ctx, liveFile)
+	if err != nil {
+		return nil //nolint:nilerr // not a backup problem
+	}
+
+	var want [sha256.Size]byte
+
+	copy(want[:], storedSum.Sum(nil))
+
+	if liveSum != want {
+		return errors.New("differs from the live file")
+	}
+
+	return nil
 }
 
 // checkPacks confirms each content lies inside a pack blob that is in storage.

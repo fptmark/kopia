@@ -33,7 +33,6 @@ const (
 	CheckRecent
 	CheckSkips
 	CheckSample
-	CheckRestore
 )
 
 // Problem is a fixed code for a failure of the backup system itself.

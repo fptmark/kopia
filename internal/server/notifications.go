@@ -86,11 +86,16 @@ func (s *Server) emit(ctx context.Context, e notifyhub.Event) {
 	}
 }
 
-// emitSnapshotOutcome tells destinations how a snapshot went: a failure, skipped files, or completion.
+// emitSnapshotOutcome tells destinations how a snapshot went: a failure, skipped files, or completion. A
+// failure right after the process resumes from a gap in wall-clock continuity (see watchForSleep) is held
+// back: the environment (network, a NAS mount) very likely just wasn't ready yet, and the retry-tier burst
+// will probably recover it within minutes -- it's still recorded as a failed task either way (Tasks history
+// stays honest, and the retry budget is still spent, per docs/retry-tiers.md's "no exception for cause"),
+// only the proactive alert is what's held back.
 func (s *Server) emitSnapshotOutcome(ctx context.Context, id, path string, err error, failedFiles, totalFiles int64, elapsed time.Duration) {
 	switch {
 	case err != nil:
-		if !strings.Contains(err.Error(), "canceled") && ctx.Err() == nil {
+		if !strings.Contains(err.Error(), "canceled") && ctx.Err() == nil && !s.justWokeFromSleep() {
 			s.emit(ctx, notifyhub.Event{ID: notifyhub.EventFailed, RepoID: id, Source: path})
 		}
 	default:

@@ -450,7 +450,7 @@ func TestMessagesNeverCarrySensitiveText(t *testing.T) {
 	secrets := []string{"passport.pdf", "library/mail", "backup@fulcrum.local", "192.168.0.214", "dial tcp", "no route to host", "password"}
 
 	events := []notifyhub.Event{
-		{ID: notifyhub.EventHealth, Checks: []notifyhub.HealthCheck{notifyhub.CheckReadable, notifyhub.CheckRecent, notifyhub.CheckSkips, notifyhub.CheckSample, notifyhub.CheckRestore}, Since: time.Now()},
+		{ID: notifyhub.EventHealth, Checks: []notifyhub.HealthCheck{notifyhub.CheckReadable, notifyhub.CheckRecent, notifyhub.CheckSkips, notifyhub.CheckSample}, Since: time.Now()},
 		{ID: notifyhub.EventHealth, Recovered: true},
 		{ID: notifyhub.EventFailed, Source: "/Users/me"},
 		{ID: notifyhub.EventFailed, Source: "/Users/me", Recovered: true},

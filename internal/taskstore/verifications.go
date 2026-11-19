@@ -354,15 +354,15 @@ func (s *Store) DismissVerifications(seqs []int64) error {
 	return errors.Wrap(tx.Commit(), "unable to dismiss verifications")
 }
 
-// NewDataVerificationCounts says how many new-data read-backs (the automatic check right after a snapshot
-// finishes, mode "new") finished since the given time, and how many of those failed and have not been
-// dismissed. A sample or full check failing is a different check's business, not this one's.
-func (s *Store) NewDataVerificationCounts(repoID string, since time.Time) (total, failed int64, err error) {
+// VerificationCounts says how many read-backs of any mode (new-data, sample, or full) finished since the
+// given time, and how many of those failed and have not been dismissed -- the single rollup the health
+// check's merged "data verifies" check reads, covering whatever mix of modes actually ran.
+func (s *Store) VerificationCounts(repoID string, since time.Time) (total, failed int64, err error) {
 	var bad *int64
 
 	err = s.db.QueryRow(
 		`SELECT COUNT(*), SUM(ok = 0) FROM snapshot_verifications v
-		 WHERE v.repo_id = ? AND v.finished_at >= ? AND v.mode = 'new'
+		 WHERE v.repo_id = ? AND v.finished_at >= ?
 		   AND v.seq NOT IN (SELECT verification_seq FROM dismissed_verifications)`,
 		repoID, since.UnixNano()).Scan(&total, &bad)
 	if bad != nil {
@@ -372,12 +372,12 @@ func (s *Store) NewDataVerificationCounts(repoID string, since time.Time) (total
 	return total, failed, errors.Wrap(err, "unable to count verifications")
 }
 
-// FailingNewDataVerifications returns the mode="new" verifications that failed since the given time and have
-// not been dismissed, so the check that reports them can name the source and snapshot responsible.
-func (s *Store) FailingNewDataVerifications(repoID string, since time.Time) ([]Verification, error) {
+// FailingVerificationsSince returns the verifications, of any mode, that failed since the given time and
+// have not been dismissed, so the check that reports them can name the source and snapshot responsible.
+func (s *Store) FailingVerificationsSince(repoID string, since time.Time) ([]Verification, error) {
 	rows, err := s.db.Query(
 		`SELECT `+verificationColumns+` FROM snapshot_verifications v
-		 WHERE v.repo_id = ? AND v.finished_at >= ? AND v.mode = 'new' AND v.ok = 0
+		 WHERE v.repo_id = ? AND v.finished_at >= ? AND v.ok = 0
 		   AND v.seq NOT IN (SELECT verification_seq FROM dismissed_verifications)
 		 ORDER BY v.finished_at`, repoID, since.UnixNano())
 	if err != nil {

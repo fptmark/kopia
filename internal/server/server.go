@@ -113,6 +113,14 @@ type Server struct {
 	// calls for.
 	snapVerifs snapVerifyRegistry
 
+	// wakeMu guards wakeGraceUntil, the one shared "did we just resume from a gap in wall-clock continuity"
+	// signal (see watchForSleep/justWokeFromSleep) -- replaces what used to be the health check's own
+	// private copy of this detection, so a scheduled snapshot that fails right after the same gap is covered
+	// too, not just whatever the health check's own next tick notices.
+	wakeMu         sync.Mutex
+	wakeLastTick   time.Time // +checklocks:wakeMu
+	wakeGraceUntil time.Time // +checklocks:wakeMu
+
 	// notifier receives events for the notification destinations; notifyHub is the real one (nil in tests).
 	notifier  eventSink
 	notifyHub *notifyhub.Hub
@@ -1638,6 +1646,8 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 
 		go s.maintainTaskHistory(ctx)
 	}
+
+	go s.watchForSleep(ctx)
 
 	// The scheduler runs for the whole process lifetime (stopped only by Close), not 1:1 with a single
 	// repo's connection -- multiple repos share it, and it must already be running before the first

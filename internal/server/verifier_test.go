@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,15 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/fs"
-	"github.com/kopia/kopia/internal/mockfs"
 	"github.com/kopia/kopia/internal/notifyhub"
-	"github.com/kopia/kopia/internal/repotesting"
 	"github.com/kopia/kopia/internal/uitask"
-	"github.com/kopia/kopia/repo/blob"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
-	"github.com/kopia/kopia/snapshot/snapshotfs"
-	"github.com/kopia/kopia/snapshot/upload"
 )
 
 func manifestAt(src snapshot.SourceInfo, start time.Time, failed int) *snapshot.Manifest {
@@ -163,120 +157,6 @@ func TestVerifyQuickChecksSkipsFreshnessDuringGrace(t *testing.T) {
 	require.Len(t, quickChecks(now, ms, false, defaultLimit, noRun, nil), 1)
 }
 
-type verifyTestEnv struct {
-	ctx  context.Context
-	env  *repotesting.Environment
-	live *mockfs.Directory
-	m    *snapshot.Manifest
-}
-
-func newVerifyTestEnv(t *testing.T) *verifyTestEnv {
-	t.Helper()
-
-	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
-
-	live := mockfs.NewDirectory()
-	docs := live.AddDir("docs", 0o755)
-	docs.AddFile("a.txt", []byte("the first file, with some content"), 0o644)
-	docs.AddFile("b.txt", []byte("another file with different content"), 0o644)
-	live.AddDir("deep", 0o755).AddDir("er", 0o755).AddFile("c.txt", []byte("a deeply nested file"), 0o644)
-
-	src := snapshot.SourceInfo{Host: env.Repository.ClientOptions().Hostname, UserName: env.Repository.ClientOptions().Username, Path: "/data"}
-
-	m, err := upload.NewUploader(env.RepositoryWriter).Upload(ctx, live, nil, src)
-	require.NoError(t, err)
-	require.NoError(t, env.RepositoryWriter.Flush(ctx))
-
-	return &verifyTestEnv{ctx: ctx, env: env, live: live, m: m}
-}
-
-func (e *verifyTestEnv) snapDir(t *testing.T) fs.Directory {
-	t.Helper()
-
-	root, err := snapshotfs.SnapshotRoot(e.env.Repository, e.m)
-	require.NoError(t, err)
-
-	return root.(fs.Directory)
-}
-
-func TestReadBackPassesWhenSnapshotMatchesLiveFiles(t *testing.T) {
-	e := newVerifyTestEnv(t)
-	rnd := rand.New(rand.NewPCG(1, 2))
-
-	for i := 0; i < 10; i++ {
-		rel, size, err := readBack(e.ctx, rnd, e.snapDir(t), e.live)
-		require.NoError(t, err)
-		require.NotEmpty(t, rel)
-		require.Positive(t, size)
-	}
-}
-
-func TestReadBackSkipsFilesChangedSinceTheSnapshot(t *testing.T) {
-	e := newVerifyTestEnv(t)
-	rnd := rand.New(rand.NewPCG(3, 4))
-
-	// every file is edited after the snapshot, so nothing can be compared
-	docs := e.live.Subdir("docs")
-	docs.Remove("a.txt")
-	docs.Remove("b.txt")
-	docs.AddFile("a.txt", []byte("edited"), 0o644)
-	docs.AddFile("b.txt", []byte("edited too"), 0o644)
-	e.live.Subdir("deep").Subdir("er").Remove("c.txt")
-
-	_, _, err := readBack(e.ctx, rnd, e.snapDir(t), e.live)
-	require.ErrorContains(t, err, "no unchanged file")
-}
-
-func TestReadBackDetectsContentThatDiffersFromTheSnapshot(t *testing.T) {
-	e := newVerifyTestEnv(t)
-	rnd := rand.New(rand.NewPCG(5, 6))
-
-	// same name, size and modification time but different bytes: what the snapshot returns is not what was backed up
-	docs := e.live.Subdir("docs")
-	docs.Remove("a.txt")
-	docs.Remove("b.txt")
-	docs.AddFile("a.txt", []byte("the first file, with some CONTENT"), 0o644)
-	docs.AddFile("b.txt", []byte("another file with different CONTENT"), 0o644)
-	e.live.Subdir("deep").Subdir("er").Remove("c.txt")
-	e.live.Subdir("deep").Subdir("er").AddFile("c.txt", []byte("a deeply nested FILE"), 0o644)
-
-	rel, _, err := readBack(e.ctx, rnd, e.snapDir(t), e.live)
-	require.ErrorContains(t, err, "differs from the live file")
-	require.NotEmpty(t, rel)
-}
-
-func TestSampleVerifyPassesOnAHealthyRepository(t *testing.T) {
-	e := newVerifyTestEnv(t)
-
-	res, err := sampleVerify(e.ctx, e.env.Repository, map[snapshot.SourceInfo]*snapshot.Manifest{e.m.Source: e.m}, 100)
-	require.NoError(t, err)
-	require.Zero(t, res.Errors)
-	require.EqualValues(t, 3, res.ReadFiles)
-}
-
-func TestSampleVerifyDetectsMissingDataInStorage(t *testing.T) {
-	e := newVerifyTestEnv(t)
-
-	// lose every pack blob in storage, as a damaged or partially restored NAS volume would
-	var packs []blob.ID
-
-	require.NoError(t, e.env.RootStorage().ListBlobs(e.ctx, "p", func(bm blob.Metadata) error {
-		packs = append(packs, bm.BlobID)
-		return nil
-	}))
-	require.NotEmpty(t, packs)
-
-	for _, id := range packs {
-		require.NoError(t, e.env.RootStorage().DeleteBlob(e.ctx, id))
-	}
-
-	res, err := sampleVerify(e.ctx, e.env.Repository, map[snapshot.SourceInfo]*snapshot.Manifest{e.m.Source: e.m}, 1)
-	require.NoError(t, err)
-	require.EqualValues(t, 3, res.Errors, "every file is named, not just the first few")
-	require.Len(t, res.Failures, 3)
-	require.Contains(t, res.Failures[0].Path, "/data/")
-}
-
 type recordingNotifier struct{ got []string }
 
 func (r *recordingNotifier) Emit(_ context.Context, e notifyhub.Event) {
@@ -303,10 +183,10 @@ func TestVerifierReportsEveryFailingRunAndTheRecoveryOnce(t *testing.T) {
 	require.Contains(t, n.got[0], "Backup problem")
 	require.Contains(t, n.got[0], "snapshots are out of date")
 
-	v.finish(ctx, []verifyCheck{failed(checkRecent, "broken"), failed(checkSample, "also broken")}, true)
+	v.finish(ctx, []verifyCheck{failed(checkRecent, "broken"), failed(checkVerified, "also broken")}, true)
 	require.Contains(t, n.got[3], "stored data failed verification", "a different set of failing checks is reported as it is")
 
-	allGood := []verifyCheck{passed(checkRecent, "ok"), passed(checkSample, "ok")}
+	allGood := []verifyCheck{passed(checkRecent, "ok"), passed(checkVerified, "ok")}
 	v.finish(ctx, allGood, true)
 	require.Len(t, n.got, 5)
 	require.Contains(t, n.got[4], "healthy again")
@@ -347,21 +227,24 @@ func TestDeepDue(t *testing.T) {
 	require.True(t, deepDue(at(23, 21, 0), last(22, 3, 0)), "36 hours late runs at any hour")
 }
 
-func TestVerifierKeepsFullCheckResultsBetweenQuickRuns(t *testing.T) {
+// TestVerifierKeepsOptionalCheckResultsBetweenRuns covers checks that aren't always part of a given run --
+// checkExclusions (only once rules are imported) and checkVerified (only once something's been checked) --
+// staying visible with their last result when a later run doesn't recompute them, instead of vanishing.
+func TestVerifierKeepsOptionalCheckResultsBetweenRuns(t *testing.T) {
 	n := &recordingNotifier{}
 	v := &verifier{srv: &Server{notifier: n}, known: map[string]verifyCheck{}}
 	v.status.State = "unknown"
 
 	ctx := context.Background()
 
-	// the daily full check
+	// a run where both optional checks are present
 	v.finish(ctx, []verifyCheck{
 		passed(checkRecent, "ok"),
-		passed(checkSample, "7744 files"),
-		passed(checkRestore, "matches"),
+		passed(checkExclusions, "3 rules, all in force"),
+		passed(checkVerified, "7744 read-backs"),
 	}, true)
 
-	// later quick runs only report the quick checks
+	// a later run where neither is recomputed only reports the checks that ran
 	v.finish(ctx, []verifyCheck{passed(checkReadable, "48 snapshots"), passed(checkRecent, "ok")}, false)
 
 	st := v.getStatus()
@@ -372,14 +255,14 @@ func TestVerifierKeepsFullCheckResultsBetweenQuickRuns(t *testing.T) {
 		require.False(t, c.CheckedAt.IsZero(), c.Name)
 	}
 
-	require.Equal(t, []string{checkReadable, checkRecent, checkSample, checkRestore}, names, "listed in a fixed order, full check results kept")
+	require.Equal(t, []string{checkReadable, checkRecent, checkExclusions, checkVerified}, names, "listed in a fixed order, optional checks' results kept")
 
-	// a failed full check stays failing until the next full check, quick runs do not clear it
-	v.finish(ctx, []verifyCheck{failed(checkRestore, "differs")}, true)
+	// a failed optional check stays failing until it's recomputed and passes; a run that leaves it out does not clear it
+	v.finish(ctx, []verifyCheck{failed(checkVerified, "differs")}, true)
 	v.finish(ctx, []verifyCheck{passed(checkReadable, "48 snapshots")}, false)
 	require.Equal(t, "failing", v.getStatus().State)
 
-	v.finish(ctx, []verifyCheck{passed(checkRestore, "matches")}, true)
+	v.finish(ctx, []verifyCheck{passed(checkVerified, "matches")}, true)
 	require.Equal(t, "ok", v.getStatus().State)
 }
 
@@ -391,7 +274,7 @@ func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
 	v1 := &verifier{srv: &Server{options: Options{UIPreferencesFile: prefs}, notifier: n1}, known: map[string]verifyCheck{}}
 	v1.status.State = "unknown"
 
-	v1.finish(ctx, []verifyCheck{passed(checkSample, "7744 files"), failed(checkRestore, "differs")}, true)
+	v1.finish(ctx, []verifyCheck{passed(checkExclusions, "3 rules, all in force"), failed(checkVerified, "differs")}, true)
 	require.Len(t, n1.got, 1)
 
 	// the server restarts
@@ -408,7 +291,7 @@ func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
 	// repeat state (tested there) keeps the destinations from being told twice
 	v2.finish(ctx, []verifyCheck{passed(checkReadable, "48 snapshots")}, false)
 	require.Len(t, n2.got, 1)
-	require.Contains(t, n2.got[0], "a test restore did not match")
+	require.Contains(t, n2.got[0], "stored data failed verification")
 
 	// a damaged state file is ignored
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(prefs), "verifier-state.json"), []byte("{broken"), 0o600))
@@ -421,16 +304,16 @@ func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
 func TestTaskErrorSummaryIsNamesOnlyUnlikeFailedSummary(t *testing.T) {
 	checks := []verifyCheck{
 		passed(checkReadable, "48 snapshots"),
-		failed(checkSample, "7 of 557085 files failed to read back; first: /a: bad"),
-		failed(checkNewData, "1 of 53 read-backs in the last 24 hours found data that does not read back: /Applications (Oct 26, 9:00 PM)"),
+		failed(checkFailedFilesName, "/home: failed files went from 2 to 15"),
+		failed(checkVerified, "1 of 53 read-backs in the last 24 hours found data that does not read back: /Applications (Oct 26, 9:00 PM)"),
 	}
 
 	require.Equal(t,
-		"Sample of stored data verifies: 7 of 557085 files failed to read back; first: /a: bad; "+
-			"Data added by recent snapshots reads back: 1 of 53 read-backs in the last 24 hours found data that does not read back: /Applications (Oct 26, 9:00 PM)",
+		"Snapshots skip no unexpected files: /home: failed files went from 2 to 15; "+
+			"Snapshot data verifies: 1 of 53 read-backs in the last 24 hours found data that does not read back: /Applications (Oct 26, 9:00 PM)",
 		failedSummary(checks), "the full signature keeps every detail, so a notification still reflects a worsening failure")
 
-	require.Equal(t, "Sample of stored data verifies; Data added by recent snapshots reads back", taskErrorSummary(checks),
+	require.Equal(t, "Snapshots skip no unexpected files; Snapshot data verifies", taskErrorSummary(checks),
 		"the task's own error is just the names, so it reads well in the Tasks list; the detail is already in the task's log lines")
 }
 

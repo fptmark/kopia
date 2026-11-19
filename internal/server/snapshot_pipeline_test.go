@@ -178,7 +178,7 @@ func TestIdenticalSnapshotIsSkippedAndFlaggedNoChanges(t *testing.T) {
 	require.Equal(t, int64(1), task.Counters["No changes"].Value)
 }
 
-func TestAFailedSampleCheckClearsOnceTheNewestSnapshotsAreVerified(t *testing.T) {
+func TestAFailedVerifiedCheckClearsOnceTheNewestSnapshotsAreVerified(t *testing.T) {
 	ctx, env, m := manyFilesEnv(t)
 	s, h, _ := newHistoryServer(t)
 	installTestRepo(s, env.Repository)
@@ -186,7 +186,7 @@ func TestAFailedSampleCheckClearsOnceTheNewestSnapshotsAreVerified(t *testing.T)
 
 	failedAt := time.Now().Add(-time.Hour)
 	v := &verifier{srv: s, rep: env.Repository, known: map[string]verifyCheck{
-		checkSample: {Name: checkSample, OK: false, Detail: "5 errors", CheckedAt: failedAt},
+		checkVerified: {Name: checkVerified, OK: false, Detail: "5 errors", CheckedAt: failedAt},
 	}}
 
 	state := func() string {
@@ -206,21 +206,21 @@ func TestAFailedSampleCheckClearsOnceTheNewestSnapshotsAreVerified(t *testing.T)
 
 	// nothing verified since the failure
 	v.clearIfVerified(ctx)
-	require.False(t, v.known[checkSample].OK)
+	require.False(t, v.known[checkVerified].OK)
 
 	// verified before the failure only
 	record(true, 2*time.Hour, taskstore.VerifyModeSample)
 	v.clearIfVerified(ctx)
-	require.False(t, v.known[checkSample].OK)
+	require.False(t, v.known[checkVerified].OK)
 
 	// a later verification that failed
 	record(false, 30*time.Minute, taskstore.VerifyModeFull)
 	v.clearIfVerified(ctx)
-	require.False(t, v.known[checkSample].OK)
+	require.False(t, v.known[checkVerified].OK)
 
 	// a later one that passed
 	record(true, time.Minute, taskstore.VerifyModeFull)
 	v.clearIfVerified(ctx)
-	require.True(t, v.known[checkSample].OK)
+	require.True(t, v.known[checkVerified].OK)
 	require.Equal(t, "ok", state())
 }
