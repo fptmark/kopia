@@ -528,6 +528,7 @@ func calculateStorageUsage(ctx context.Context, id string, dr repo.DirectReposit
 
 	if history != nil {
 		if err := history.RecordStorageUsage(taskstore.StorageUsage{
+			RepoID:     id,
 			ComputedAt: st.cached.ComputedAt,
 			TotalBytes: total,
 			BlobCount:  count,

@@ -1541,12 +1541,12 @@ func (s *Server) refreshScheduler(reason string) {
 	}
 }
 
-func (s *Server) lastVerificationTime(src snapshot.SourceInfo, mode string) (time.Time, bool) {
+func (s *Server) lastVerificationTime(id string, src snapshot.SourceInfo, mode string) (time.Time, bool) {
 	if s.options.TaskHistory == nil {
 		return time.Time{}, false
 	}
 
-	t, ok, err := s.options.TaskHistory.LastVerificationOfSource(src.String(), mode)
+	t, ok, err := s.options.TaskHistory.LastVerificationOfSource(id, src.String(), mode)
 	if err != nil {
 		return time.Time{}, false
 	}

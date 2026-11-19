@@ -30,7 +30,7 @@ type sourceManagerServerInterface interface {
 	refreshScheduler(reason string)
 	// lastVerificationTime returns when src was last verified in mode's bucket ("new" is its own bucket,
 	// sample and full share one), so a periodic verify schedule knows whether it's due.
-	lastVerificationTime(src snapshot.SourceInfo, mode string) (time.Time, bool)
+	lastVerificationTime(id string, src snapshot.SourceInfo, mode string) (time.Time, bool)
 	// retryTierSettings resolves the current often/occasional retry-tier preferences. See docs/retry-tiers.md.
 	retryTierSettings() retryTierSettings
 }
@@ -695,7 +695,7 @@ func (s *sourceManager) findClosestNextVerifyTimeReadLocked() *time.Time {
 
 	now := clock.Now()
 
-	lastCompletion, hasCompletion := s.server.lastVerificationTime(s.src, s.verifyPol.EffectiveMode())
+	lastCompletion, hasCompletion := s.server.lastVerificationTime(s.id, s.src, s.verifyPol.EffectiveMode())
 
 	previousVerifyTime := lastCompletion
 	if s.lastAttemptedVerifyTime.After(previousVerifyTime) {

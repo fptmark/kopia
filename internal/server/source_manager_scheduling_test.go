@@ -68,7 +68,7 @@ func (noopSMServer) runQueuedVerifyOnce(context.Context, string, repo.Repository
 
 func (noopSMServer) refreshScheduler(string) {}
 
-func (noopSMServer) lastVerificationTime(snapshot.SourceInfo, string) (time.Time, bool) {
+func (noopSMServer) lastVerificationTime(string, snapshot.SourceInfo, string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
@@ -309,6 +309,6 @@ type lastVerifiedAtSMServer struct {
 	lastVerify time.Time
 }
 
-func (s lastVerifiedAtSMServer) lastVerificationTime(snapshot.SourceInfo, string) (time.Time, bool) {
+func (s lastVerifiedAtSMServer) lastVerificationTime(string, snapshot.SourceInfo, string) (time.Time, bool) {
 	return s.lastVerify, true
 }

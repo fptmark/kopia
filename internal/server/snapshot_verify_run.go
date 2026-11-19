@@ -276,6 +276,7 @@ func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.C
 	}
 
 	v := taskstore.Verification{
+		RepoID:     id,
 		SnapshotID: string(m.ID), Source: m.Source.String(), Mode: rv.Mode, Percent: rv.Percent,
 		StartedAt: started, FinishedAt: clock.Now(), OK: res.Errors == 0,
 		Files: res.Files, Bytes: res.Bytes, ReadFiles: res.ReadFiles, ReadBytes: res.ReadBytes,

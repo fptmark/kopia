@@ -324,8 +324,8 @@ func (s *Store) TaskStarted(info uitask.Info) error {
 	}
 
 	_, err = s.db.Exec(
-		`INSERT OR REPLACE INTO tasks (seq, kind, description, status, start_time, counters) VALUES (?, ?, ?, ?, ?, ?)`,
-		seq, info.Kind, info.Description, string(info.Status), info.StartTime.UnixNano(), countersJSON(info.Counters))
+		`INSERT OR REPLACE INTO tasks (seq, repo_id, kind, description, status, start_time, counters) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		seq, info.RepoID, info.Kind, info.Description, string(info.Status), info.StartTime.UnixNano(), countersJSON(info.Counters))
 
 	return errors.Wrap(err, "unable to record task start")
 }
@@ -359,8 +359,8 @@ func (s *Store) TaskFinished(info uitask.Info, logLines []json.RawMessage) error
 	if n, _ := res.RowsAffected(); n == 0 {
 		// the start was not recorded (e.g. the history was attached while the task was running)
 		if _, err := tx.Exec(
-			`INSERT INTO tasks (seq, kind, description, status, start_time, end_time, error, counters, cancel_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			seq, info.Kind, info.Description, string(info.Status), info.StartTime.UnixNano(), end, info.ErrorMessage, countersJSON(info.Counters), info.CancelReason); err != nil {
+			`INSERT INTO tasks (seq, repo_id, kind, description, status, start_time, end_time, error, counters, cancel_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			seq, info.RepoID, info.Kind, info.Description, string(info.Status), info.StartTime.UnixNano(), end, info.ErrorMessage, countersJSON(info.Counters), info.CancelReason); err != nil {
 			return errors.Wrap(err, "unable to record task")
 		}
 	}
@@ -408,7 +408,7 @@ func scanTask(row interface{ Scan(...any) error }) (uitask.Info, error) {
 		statusText string
 	)
 
-	if err := row.Scan(&seq, &info.Kind, &info.Description, &statusText, &start, &end, &info.ErrorMessage, &counters, &info.FailedFiles, &info.CancelReason); err != nil {
+	if err := row.Scan(&seq, &info.RepoID, &info.Kind, &info.Description, &statusText, &start, &end, &info.ErrorMessage, &counters, &info.FailedFiles, &info.CancelReason); err != nil {
 		return uitask.Info{}, err //nolint:wrapcheck
 	}
 
@@ -427,7 +427,7 @@ func scanTask(row interface{ Scan(...any) error }) (uitask.Info, error) {
 	return info, nil
 }
 
-const taskColumns = `seq, kind, description, status, start_time, end_time, error, counters, failed_files, cancel_reason`
+const taskColumns = `seq, repo_id, kind, description, status, start_time, end_time, error, counters, failed_files, cancel_reason`
 
 // ListTasks implements uitask.HistoryStore.
 func (s *Store) ListTasks(q uitask.TaskQuery) ([]uitask.Info, int, error) {
@@ -439,6 +439,10 @@ func (s *Store) ListTasks(q uitask.TaskQuery) ([]uitask.Info, int, error) {
 	add := func(cond string, a ...any) {
 		where = append(where, cond)
 		args = append(args, a...)
+	}
+
+	if q.RepoID != "" {
+		add("repo_id = ?", q.RepoID)
 	}
 
 	if q.Status != "" {
@@ -638,6 +642,9 @@ func (s *Store) SnapshotErrors(taskID string) ([]SnapshotError, error) {
 
 // StorageUsage is the size of the repository at one point in time.
 type StorageUsage struct {
+	// RepoID is the connected-repo id this size was computed for (see server.LegacyRepoID). Part of the
+	// table's own primary key alongside ComputedAt -- see schemaV10.
+	RepoID     string    `json:"repoId,omitempty"`
 	ComputedAt time.Time `json:"computedAt"`
 	TotalBytes int64     `json:"totalBytes"`
 	BlobCount  int64     `json:"blobCount"`
@@ -647,19 +654,21 @@ type StorageUsage struct {
 // RecordStorageUsage keeps the result of a repository size calculation.
 func (s *Store) RecordStorageUsage(u StorageUsage) error {
 	_, err := s.db.Exec(
-		`INSERT OR REPLACE INTO storage_usage (computed_at, total_bytes, blob_count, elapsed_ms) VALUES (?, ?, ?, ?)`,
-		u.ComputedAt.UnixNano(), u.TotalBytes, u.BlobCount, u.ElapsedMS)
+		`INSERT OR REPLACE INTO storage_usage (repo_id, computed_at, total_bytes, blob_count, elapsed_ms) VALUES (?, ?, ?, ?, ?)`,
+		u.RepoID, u.ComputedAt.UnixNano(), u.TotalBytes, u.BlobCount, u.ElapsedMS)
 
 	return errors.Wrap(err, "unable to record storage usage")
 }
 
-// StorageUsageHistory returns recorded repository sizes, newest first.
-func (s *Store) StorageUsageHistory(limit int) ([]StorageUsage, error) {
+// StorageUsageHistory returns one repo's recorded sizes, newest first.
+func (s *Store) StorageUsageHistory(repoID string, limit int) ([]StorageUsage, error) {
 	if limit <= 0 {
 		limit = defaultListLimit
 	}
 
-	rows, err := s.db.Query(`SELECT computed_at, total_bytes, blob_count, elapsed_ms FROM storage_usage ORDER BY computed_at DESC LIMIT ?`, limit)
+	rows, err := s.db.Query(
+		`SELECT repo_id, computed_at, total_bytes, blob_count, elapsed_ms FROM storage_usage WHERE repo_id = ? ORDER BY computed_at DESC LIMIT ?`,
+		repoID, limit)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read storage usage history")
 	}
@@ -674,7 +683,7 @@ func (s *Store) StorageUsageHistory(limit int) ([]StorageUsage, error) {
 			at int64
 		)
 
-		if err := rows.Scan(&at, &u.TotalBytes, &u.BlobCount, &u.ElapsedMS); err != nil {
+		if err := rows.Scan(&u.RepoID, &at, &u.TotalBytes, &u.BlobCount, &u.ElapsedMS); err != nil {
 			return nil, errors.Wrap(err, "unable to read storage usage history")
 		}
 
@@ -797,10 +806,11 @@ type SourceError struct {
 	SnapshotError
 }
 
-// LatestSnapshotErrors returns the failed files of the newest finished snapshot of every source.
-func (s *Store) LatestSnapshotErrors() ([]SourceError, error) {
+// LatestSnapshotErrors returns the failed files of the newest finished snapshot of every source in one repo.
+func (s *Store) LatestSnapshotErrors(repoID string) ([]SourceError, error) {
 	rows, err := s.db.Query(`SELECT t.source, e.path, e.error FROM snapshot_errors e JOIN tasks t ON t.seq = e.task_seq
-WHERE t.seq IN (SELECT MAX(seq) FROM tasks WHERE source <> '' AND kind = 'Snapshot' AND status = 'SUCCESS' GROUP BY source)`)
+WHERE t.seq IN (SELECT MAX(seq) FROM tasks WHERE repo_id = ? AND source <> '' AND kind = 'Snapshot' AND status = 'SUCCESS' GROUP BY source)`,
+		repoID)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read snapshot errors")
 	}

@@ -387,7 +387,7 @@ func TestNewDataHealthCheckFailsForADayAfterABadReadBack(t *testing.T) {
 
 	rec := func(good bool) {
 		_, _, err := h.RecordVerification(taskstore.Verification{
-			SnapshotID: "s", Source: "u@h:/x", Mode: taskstore.VerifyModeNew, StartedAt: time.Now(), FinishedAt: time.Now(), OK: good,
+			RepoID: LegacyRepoID, SnapshotID: "s", Source: "u@h:/x", Mode: taskstore.VerifyModeNew, StartedAt: time.Now(), FinishedAt: time.Now(), OK: good,
 		}, nil)
 		require.NoError(t, err)
 	}
@@ -411,7 +411,7 @@ func TestNewDataHealthCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T
 	v := &verifier{srv: s}
 
 	id, _, err := h.RecordVerification(taskstore.Verification{
-		SnapshotID: "s1", Source: "u@h:/Applications", Mode: taskstore.VerifyModeNew,
+		RepoID: LegacyRepoID, SnapshotID: "s1", Source: "u@h:/Applications", Mode: taskstore.VerifyModeNew,
 		StartedAt: time.Now(), FinishedAt: time.Now(), OK: false, ErrorCount: 3, Files: 10,
 	}, []taskstore.VerificationFailure{{Path: "/a", Error: "bad"}})
 	require.NoError(t, err)
@@ -426,7 +426,7 @@ func TestNewDataHealthCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T
 
 	// a second failing source: still named, but no single verification to link to
 	_, _, err = h.RecordVerification(taskstore.Verification{
-		SnapshotID: "s2", Source: "u@h:/Users/mark", Mode: taskstore.VerifyModeNew,
+		RepoID: LegacyRepoID, SnapshotID: "s2", Source: "u@h:/Users/mark", Mode: taskstore.VerifyModeNew,
 		StartedAt: time.Now(), FinishedAt: time.Now(), OK: false, ErrorCount: 1,
 	}, nil)
 	require.NoError(t, err)

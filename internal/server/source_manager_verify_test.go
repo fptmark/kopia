@@ -33,7 +33,7 @@ func (s *stubSourceManagerServer) runQueuedVerifyOnce(context.Context, string, r
 
 func (s *stubSourceManagerServer) refreshScheduler(string) {}
 
-func (s *stubSourceManagerServer) lastVerificationTime(snapshot.SourceInfo, string) (time.Time, bool) {
+func (s *stubSourceManagerServer) lastVerificationTime(string, snapshot.SourceInfo, string) (time.Time, bool) {
 	return s.lastVerify, s.lastVerifyOK
 }
 

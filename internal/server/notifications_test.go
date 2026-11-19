@@ -92,8 +92,8 @@ func TestBuildSummaryFromTaskHistory(t *testing.T) {
 	add(6, "Maintenance", uitask.StatusSuccess, 4, "", 0, 0)
 	add(7, "Maintenance", uitask.StatusFailed, 5, "", 0, 0)
 
-	require.NoError(t, h.RecordStorageUsage(taskstore.StorageUsage{ComputedAt: base.Add(-2 * time.Hour), TotalBytes: 100}))
-	require.NoError(t, h.RecordStorageUsage(taskstore.StorageUsage{ComputedAt: base.Add(6 * time.Hour), TotalBytes: 160}))
+	require.NoError(t, h.RecordStorageUsage(taskstore.StorageUsage{RepoID: LegacyRepoID, ComputedAt: base.Add(-2 * time.Hour), TotalBytes: 100}))
+	require.NoError(t, h.RecordStorageUsage(taskstore.StorageUsage{RepoID: LegacyRepoID, ComputedAt: base.Add(6 * time.Hour), TotalBytes: 160}))
 
 	sum, err := s.buildSummary(context.Background(), base, base.Add(8*time.Hour), "daily")
 	require.NoError(t, err)

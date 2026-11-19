@@ -837,7 +837,8 @@ func (v *verifier) newDataCheck() (verifyCheck, bool) {
 
 	since := clock.Now().Add(-verifyNewDataWindow)
 
-	total, bad, err := h.NewDataVerificationCounts(since)
+	// LegacyRepoID -- verify stays Server-wide/single-repo, same documented limitation as elsewhere in this file.
+	total, bad, err := h.NewDataVerificationCounts(LegacyRepoID, since)
 	if err != nil {
 		return failed(checkNewData, "unable to read the results: "+err.Error()), true
 	}
@@ -857,7 +858,7 @@ func (v *verifier) newDataCheck() (verifyCheck, bool) {
 func (v *verifier) newDataFailure(h *taskstore.Store, since time.Time, bad, total int64) verifyCheck {
 	detail := fmt.Sprintf("%d of %d read-backs in the last 24 hours found data that does not read back", bad, total)
 
-	failing, err := h.FailingNewDataVerifications(since)
+	failing, err := h.FailingNewDataVerifications(LegacyRepoID, since)
 	if err != nil || len(failing) == 0 {
 		return failed(checkNewData, detail+" (History page, Verified column)")
 	}
@@ -922,6 +923,7 @@ func (v *verifier) sampleCheck(ctx context.Context, ctrl uitask.Controller, late
 		}
 
 		rec := taskstore.Verification{
+			RepoID:     LegacyRepoID, // verify stays Server-wide/single-repo, same documented limitation as elsewhere in this file
 			SnapshotID: string(e.Manifest.ID), Source: e.Manifest.Source.String(), Mode: taskstore.VerifyModeSample, Percent: verifySamplePercent,
 			StartedAt: e.Started, FinishedAt: e.Finished, OK: r.Errors == 0, TaskSeq: taskSeq,
 			Files: r.Files, Bytes: r.Bytes, ReadFiles: r.ReadFiles, ReadBytes: r.ReadBytes, ErrorCount: r.Errors,

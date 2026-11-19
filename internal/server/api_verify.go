@@ -35,14 +35,14 @@ func describeFailingVerification(v taskstore.Verification) (badge, detail string
 		fmt.Sprintf("%d of %d files failed to read back during a check of %s.", v.ErrorCount, v.Files, scope)
 }
 
-func failingSnapshots(h *taskstore.Store) []serverapi.FailingSnapshot {
+func failingSnapshots(h *taskstore.Store, repoID string) []serverapi.FailingSnapshot {
 	out := []serverapi.FailingSnapshot{}
 
 	if h == nil {
 		return out
 	}
 
-	vs, err := h.FailingVerifications()
+	vs, err := h.FailingVerifications(repoID)
 	if err != nil {
 		return out
 	}
@@ -70,7 +70,8 @@ func handleVerifyStatus(_ context.Context, rc requestContext) (any, *apiError) {
 		st = v.getStatus()
 	}
 
-	st.FailingSnapshots = failingSnapshots(srv.options.TaskHistory)
+	// LegacyRepoID: wiring rc.repoID through is a separate, later step (HTTP-handler repo scoping).
+	st.FailingSnapshots = failingSnapshots(srv.options.TaskHistory, LegacyRepoID)
 	st.ClearedTaskIDs = clearedTaskIDs(srv.options.TaskHistory)
 
 	return st, nil

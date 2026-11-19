@@ -61,6 +61,13 @@ func record(t *testing.T, s *taskstore.Store, i uitask.Info, logs ...string) {
 
 var t0 = time.Date(2026, time.October, 1, 12, 0, 0, 0, time.UTC)
 
+// repoA and repoB are two distinct connected-repo ids, used by tests that prove a query stays scoped to one
+// repo instead of leaking another's rows -- see e.g. TestStorageUsageHistory and the *IsPerRepo tests.
+const (
+	repoA = "repo-a"
+	repoB = "repo-b"
+)
+
 func TestOpenCreatesAndReopens(t *testing.T) {
 	s, path := openStore(t)
 	record(t, s, info(1, "Snapshot", "first", uitask.StatusSuccess, t0))
@@ -276,6 +283,39 @@ func TestListFiltersAndPaging(t *testing.T) {
 	require.Equal(t, 30, stillThere)
 }
 
+// TestListTasksIsPerRepo proves RepoID actually filters (it has existed on uitask.TaskQuery since Stage 3b
+// step 2, but nothing read it until now) and that an empty RepoID still means "every repo", matching its
+// documented meaning (see uitask.TaskQuery.RepoID).
+func TestListTasksIsPerRepo(t *testing.T) {
+	s, _ := openStore(t)
+
+	ta := info(1, "Snapshot", "a", uitask.StatusSuccess, t0)
+	ta.RepoID = repoA
+	record(t, s, ta)
+
+	tb := info(2, "Snapshot", "b", uitask.StatusSuccess, t0.Add(time.Hour))
+	tb.RepoID = repoB
+	record(t, s, tb)
+
+	a, total, err := s.ListTasks(uitask.TaskQuery{RepoID: repoA})
+	require.NoError(t, err)
+	require.Equal(t, 1, total)
+	require.Len(t, a, 1)
+	require.Equal(t, "a", a[0].Description)
+	require.Equal(t, repoA, a[0].RepoID)
+
+	b, total, err := s.ListTasks(uitask.TaskQuery{RepoID: repoB})
+	require.NoError(t, err)
+	require.Equal(t, 1, total)
+	require.Len(t, b, 1)
+	require.Equal(t, "b", b[0].Description)
+
+	all, total, err := s.ListTasks(uitask.TaskQuery{})
+	require.NoError(t, err)
+	require.Equal(t, 2, total, "no RepoID means every repo")
+	require.Len(t, all, 2)
+}
+
 func uniq(in []string) map[string]bool {
 	m := map[string]bool{}
 	for _, s := range in {
@@ -316,6 +356,38 @@ func TestSnapshotResultAndErrors(t *testing.T) {
 	require.Len(t, got, 1)
 
 	require.Error(t, s.RecordSnapshotResult("zz", taskstore.SnapshotResult{}))
+}
+
+// TestLatestSnapshotErrorsIsPerRepo proves two repos whose sources happen to share the exact same
+// user@host:/path string (realistic: the same local machine backed up to two different repos) don't leak
+// each other's failed files into the Errors page -- LatestSnapshotErrors had no test coverage at all before
+// this, single-repo or otherwise.
+func TestLatestSnapshotErrorsIsPerRepo(t *testing.T) {
+	s, _ := openStore(t)
+
+	const src = "u@h:/Users/u"
+
+	ta := info(1, "Snapshot", "snap", uitask.StatusSuccess, t0)
+	ta.RepoID = repoA
+	record(t, s, ta)
+	require.NoError(t, s.RecordSnapshotResult("1", taskstore.SnapshotResult{
+		Source: src, Errors: []taskstore.SnapshotError{{Path: "a", Error: "A failed"}},
+	}))
+
+	tb := info(2, "Snapshot", "snap", uitask.StatusSuccess, t0.Add(time.Hour))
+	tb.RepoID = repoB
+	record(t, s, tb)
+	require.NoError(t, s.RecordSnapshotResult("2", taskstore.SnapshotResult{
+		Source: src, Errors: []taskstore.SnapshotError{{Path: "b", Error: "B failed"}},
+	}))
+
+	a, err := s.LatestSnapshotErrors(repoA)
+	require.NoError(t, err)
+	require.Equal(t, []taskstore.SourceError{{Source: src, SnapshotError: taskstore.SnapshotError{Path: "a", Error: "A failed"}}}, a)
+
+	b, err := s.LatestSnapshotErrors(repoB)
+	require.NoError(t, err)
+	require.Equal(t, []taskstore.SourceError{{Source: src, SnapshotError: taskstore.SnapshotError{Path: "b", Error: "B failed"}}}, b)
 }
 
 func TestFailedFileCountIsPartOfTheTask(t *testing.T) {
@@ -383,23 +455,45 @@ func TestPruneRemovesOldTasksAndTheirData(t *testing.T) {
 func TestStorageUsageHistory(t *testing.T) {
 	s, _ := openStore(t)
 
-	h, err := s.StorageUsageHistory(10)
+	h, err := s.StorageUsageHistory(repoA, 10)
 	require.NoError(t, err)
 	require.NotNil(t, h)
 	require.Empty(t, h)
 
-	require.NoError(t, s.RecordStorageUsage(taskstore.StorageUsage{ComputedAt: t0, TotalBytes: 100, BlobCount: 5, ElapsedMS: 10}))
-	require.NoError(t, s.RecordStorageUsage(taskstore.StorageUsage{ComputedAt: t0.Add(time.Hour), TotalBytes: 250, BlobCount: 9, ElapsedMS: 20}))
+	require.NoError(t, s.RecordStorageUsage(taskstore.StorageUsage{RepoID: repoA, ComputedAt: t0, TotalBytes: 100, BlobCount: 5, ElapsedMS: 10}))
+	require.NoError(t, s.RecordStorageUsage(taskstore.StorageUsage{RepoID: repoA, ComputedAt: t0.Add(time.Hour), TotalBytes: 250, BlobCount: 9, ElapsedMS: 20}))
 
-	h, err = s.StorageUsageHistory(10)
+	h, err = s.StorageUsageHistory(repoA, 10)
 	require.NoError(t, err)
 	require.Len(t, h, 2)
 	require.EqualValues(t, 250, h[0].TotalBytes, "newest first")
 	require.True(t, h[1].ComputedAt.Equal(t0))
 
-	h, err = s.StorageUsageHistory(1)
+	h, err = s.StorageUsageHistory(repoA, 1)
 	require.NoError(t, err)
 	require.Len(t, h, 1)
+}
+
+// TestStorageUsageHistoryIsPerRepo proves a query scoped to one repo never returns another's recorded size,
+// even when both repos happen to record at the exact same instant (storage_usage's primary key is now
+// (repo_id, computed_at), not computed_at alone -- see schemaV10).
+func TestStorageUsageHistoryIsPerRepo(t *testing.T) {
+	s, _ := openStore(t)
+
+	require.NoError(t, s.RecordStorageUsage(taskstore.StorageUsage{RepoID: repoA, ComputedAt: t0, TotalBytes: 100, BlobCount: 5, ElapsedMS: 10}))
+	require.NoError(t, s.RecordStorageUsage(taskstore.StorageUsage{RepoID: repoB, ComputedAt: t0, TotalBytes: 999, BlobCount: 99, ElapsedMS: 99}))
+
+	a, err := s.StorageUsageHistory(repoA, 10)
+	require.NoError(t, err)
+	require.Len(t, a, 1)
+	require.EqualValues(t, 100, a[0].TotalBytes)
+	require.Equal(t, repoA, a[0].RepoID)
+
+	b, err := s.StorageUsageHistory(repoB, 10)
+	require.NoError(t, err)
+	require.Len(t, b, 1)
+	require.EqualValues(t, 999, b[0].TotalBytes)
+	require.Equal(t, repoB, b[0].RepoID)
 }
 
 func TestBackupIsAConsistentCopy(t *testing.T) {

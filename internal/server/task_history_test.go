@@ -248,7 +248,7 @@ func callAPIWithVars(t *testing.T, s *Server, handler func(context.Context, requ
 func TestStorageUsageHistoryAPI(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
 
-	require.NoError(t, h.RecordStorageUsage(taskstore.StorageUsage{ComputedAt: time.Now(), TotalBytes: 123, BlobCount: 4, ElapsedMS: 5}))
+	require.NoError(t, h.RecordStorageUsage(taskstore.StorageUsage{RepoID: LegacyRepoID, ComputedAt: time.Now(), TotalBytes: 123, BlobCount: 4, ElapsedMS: 5}))
 
 	res, aerr := callAPI(t, s, handleStorageUsageHistory, "")
 	require.Nil(t, aerr)

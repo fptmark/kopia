@@ -56,7 +56,8 @@ func handleIgnoredErrorsList(_ context.Context, rc requestContext) (any, *apiErr
 	var sources []string
 
 	if h := rc.srv.getOptions().TaskHistory; h != nil {
-		if errs, err := h.LatestSnapshotErrors(); err == nil {
+		// LegacyRepoID: wiring rc.repoID through is a separate, later step (HTTP-handler repo scoping).
+		if errs, err := h.LatestSnapshotErrors(LegacyRepoID); err == nil {
 			for _, e := range errs {
 				latest = append(latest, ignoreerr.Failure{Path: e.Path, Error: e.Error})
 				sources = append(sources, sourcePath(e.Source))

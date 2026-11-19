@@ -189,7 +189,8 @@ func handleStorageUsageHistory(_ context.Context, rc requestContext) (any, *apiE
 		return []any{}, nil
 	}
 
-	hist, err := h.StorageUsageHistory(500) //nolint:mnd
+	// LegacyRepoID: wiring rc.repoID through is a separate, later step (HTTP-handler repo scoping).
+	hist, err := h.StorageUsageHistory(LegacyRepoID, 500) //nolint:mnd
 	if err != nil {
 		return nil, internalServerError(err)
 	}

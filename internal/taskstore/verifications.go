@@ -29,7 +29,10 @@ type VerificationFailure struct {
 
 // Verification is the outcome of reading back one snapshot.
 type Verification struct {
-	ID         int64     `json:"id"`
+	ID int64 `json:"id"`
+	// RepoID is the connected-repo id this verification ran against (see server.LegacyRepoID). Carried on the
+	// struct rather than a separate parameter since RecordVerification's signature stays as-is.
+	RepoID     string    `json:"repoId,omitempty"`
 	SnapshotID string    `json:"snapshotId"`
 	Source     string    `json:"source"`
 	Mode       string    `json:"mode"`
@@ -70,9 +73,11 @@ func (s *Store) RecordVerification(v Verification, failures []VerificationFailur
 
 		var priorOK int
 
+		// scoped to this verification's own repo, or two repos sharing the same source string (e.g. the same
+		// local username@hostname:/path backed by two different repos) would clear each other's failures.
 		switch err := tx.QueryRow(
-			`SELECT seq, ok FROM snapshot_verifications WHERE source = ? AND (mode = 'new') = (? = 'new')
-			 ORDER BY seq DESC LIMIT 1`, v.Source, v.Mode).Scan(&priorSeq, &priorOK); {
+			`SELECT seq, ok FROM snapshot_verifications WHERE repo_id = ? AND source = ? AND (mode = 'new') = (? = 'new')
+			 ORDER BY seq DESC LIMIT 1`, v.RepoID, v.Source, v.Mode).Scan(&priorSeq, &priorOK); {
 		case err == nil:
 			if priorOK == 0 {
 				clearedSeq = priorSeq
@@ -86,9 +91,9 @@ func (s *Store) RecordVerification(v Verification, failures []VerificationFailur
 
 	res, err := tx.Exec(
 		`INSERT INTO snapshot_verifications
-		 (snapshot_id, source, mode, percent, started_at, finished_at, ok, files, bytes, read_files, read_bytes, error_count, interrupted_count, error, task_seq, cleared_seq)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		v.SnapshotID, v.Source, v.Mode, v.Percent, v.StartedAt.UnixNano(), v.FinishedAt.UnixNano(), boolInt(v.OK),
+		 (repo_id, snapshot_id, source, mode, percent, started_at, finished_at, ok, files, bytes, read_files, read_bytes, error_count, interrupted_count, error, task_seq, cleared_seq)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		v.RepoID, v.SnapshotID, v.Source, v.Mode, v.Percent, v.StartedAt.UnixNano(), v.FinishedAt.UnixNano(), boolInt(v.OK),
 		v.Files, v.Bytes, v.ReadFiles, v.ReadBytes, v.ErrorCount, v.InterruptedCount, v.Error, v.TaskSeq, clearedSeq)
 	if err != nil {
 		return 0, 0, errors.Wrap(err, "unable to record verification")
@@ -125,7 +130,7 @@ func boolInt(b bool) int {
 	return 0
 }
 
-const verificationColumns = `v.seq, v.snapshot_id, v.source, v.mode, v.percent, v.started_at, v.finished_at, v.ok, v.files, v.bytes,
+const verificationColumns = `v.seq, v.repo_id, v.snapshot_id, v.source, v.mode, v.percent, v.started_at, v.finished_at, v.ok, v.files, v.bytes,
 	v.read_files, v.read_bytes, v.error_count, v.interrupted_count, v.error, v.task_seq, v.cleared_seq,
 	(SELECT COUNT(*) FROM verification_failures f WHERE f.verification_seq = v.seq)`
 
@@ -138,7 +143,7 @@ func scanVerification(row rowScanner) (Verification, error) {
 		ok         int
 	)
 
-	if err := row.Scan(&v.ID, &v.SnapshotID, &v.Source, &v.Mode, &v.Percent, &start, &end, &ok, &v.Files, &v.Bytes,
+	if err := row.Scan(&v.ID, &v.RepoID, &v.SnapshotID, &v.Source, &v.Mode, &v.Percent, &start, &end, &ok, &v.Files, &v.Bytes,
 		&v.ReadFiles, &v.ReadBytes, &v.ErrorCount, &v.InterruptedCount, &v.Error, &v.TaskSeq, &v.ClearedSeq, &v.FailureKept); err != nil {
 		return v, errors.Wrap(err, "unable to read verification")
 	}
@@ -290,14 +295,15 @@ func (s *Store) VerificationFailures(id int64, limit int) ([]VerificationFailure
 // FailingVerifications returns the newest verification of each source, for the full/sample mode and for the
 // new-data mode separately (a source can have one of each failing at once), but only the ones that currently
 // show a failure and have not been dismissed with DismissVerifications.
-func (s *Store) FailingVerifications() ([]Verification, error) {
+func (s *Store) FailingVerifications(repoID string) ([]Verification, error) {
 	rows, err := s.db.Query(
-		`SELECT ` + verificationColumns + ` FROM snapshot_verifications v
-		 WHERE v.seq = (SELECT MAX(w.seq) FROM snapshot_verifications w
-		                WHERE w.source = v.source AND (w.mode = 'new') = (v.mode = 'new'))
+		`SELECT `+verificationColumns+` FROM snapshot_verifications v
+		 WHERE v.repo_id = ?
+		   AND v.seq = (SELECT MAX(w.seq) FROM snapshot_verifications w
+		                WHERE w.repo_id = v.repo_id AND w.source = v.source AND (w.mode = 'new') = (v.mode = 'new'))
 		   AND v.ok = 0
 		   AND v.seq NOT IN (SELECT verification_seq FROM dismissed_verifications)
-		 ORDER BY v.source, v.mode, v.seq`)
+		 ORDER BY v.source, v.mode, v.seq`, repoID)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read failing verifications")
 	}
@@ -351,14 +357,14 @@ func (s *Store) DismissVerifications(seqs []int64) error {
 // NewDataVerificationCounts says how many new-data read-backs (the automatic check right after a snapshot
 // finishes, mode "new") finished since the given time, and how many of those failed and have not been
 // dismissed. A sample or full check failing is a different check's business, not this one's.
-func (s *Store) NewDataVerificationCounts(since time.Time) (total, failed int64, err error) {
+func (s *Store) NewDataVerificationCounts(repoID string, since time.Time) (total, failed int64, err error) {
 	var bad *int64
 
 	err = s.db.QueryRow(
 		`SELECT COUNT(*), SUM(ok = 0) FROM snapshot_verifications v
-		 WHERE v.finished_at >= ? AND v.mode = 'new'
+		 WHERE v.repo_id = ? AND v.finished_at >= ? AND v.mode = 'new'
 		   AND v.seq NOT IN (SELECT verification_seq FROM dismissed_verifications)`,
-		since.UnixNano()).Scan(&total, &bad)
+		repoID, since.UnixNano()).Scan(&total, &bad)
 	if bad != nil {
 		failed = *bad
 	}
@@ -368,12 +374,12 @@ func (s *Store) NewDataVerificationCounts(since time.Time) (total, failed int64,
 
 // FailingNewDataVerifications returns the mode="new" verifications that failed since the given time and have
 // not been dismissed, so the check that reports them can name the source and snapshot responsible.
-func (s *Store) FailingNewDataVerifications(since time.Time) ([]Verification, error) {
+func (s *Store) FailingNewDataVerifications(repoID string, since time.Time) ([]Verification, error) {
 	rows, err := s.db.Query(
 		`SELECT `+verificationColumns+` FROM snapshot_verifications v
-		 WHERE v.finished_at >= ? AND v.mode = 'new' AND v.ok = 0
+		 WHERE v.repo_id = ? AND v.finished_at >= ? AND v.mode = 'new' AND v.ok = 0
 		   AND v.seq NOT IN (SELECT verification_seq FROM dismissed_verifications)
-		 ORDER BY v.finished_at`, since.UnixNano())
+		 ORDER BY v.finished_at`, repoID, since.UnixNano())
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read failing verifications")
 	}
@@ -425,12 +431,12 @@ func (s *Store) RecentlyClearedTaskIDs(since time.Time) ([]string, error) {
 // is its own bucket; sample and full share one, same as FailingVerifications), so a scheduled periodic
 // verify knows whether it's due -- a manual or automatic run of the same kind already counts, same as a
 // manually-triggered snapshot counts toward a source's own snapshot schedule.
-func (s *Store) LastVerificationOfSource(source, mode string) (time.Time, bool, error) {
+func (s *Store) LastVerificationOfSource(repoID, source, mode string) (time.Time, bool, error) {
 	var finishedAt int64
 
 	err := s.db.QueryRow(
-		`SELECT finished_at FROM snapshot_verifications WHERE source = ? AND (mode = 'new') = (? = 'new')
-		 ORDER BY seq DESC LIMIT 1`, source, mode).Scan(&finishedAt)
+		`SELECT finished_at FROM snapshot_verifications WHERE repo_id = ? AND source = ? AND (mode = 'new') = (? = 'new')
+		 ORDER BY seq DESC LIMIT 1`, repoID, source, mode).Scan(&finishedAt)
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

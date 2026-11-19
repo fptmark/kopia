@@ -153,7 +153,8 @@ func (s *Server) buildSummary(_ context.Context, from, to time.Time, _ string) (
 		return sum, errors.Wrap(err, "maintenance activity")
 	}
 
-	if usage, uerr := h.StorageUsageHistory(500); uerr == nil && len(usage) > 0 {
+	// LegacyRepoID: notifyHub's own repo-tagging is deferred to Stage 3c.
+	if usage, uerr := h.StorageUsageHistory(LegacyRepoID, 500); uerr == nil && len(usage) > 0 {
 		sum.HaveRepo, sum.RepoBytes = true, usage[0].TotalBytes
 
 		for _, u := range usage { // newest first: the first one at or before the start of the period
