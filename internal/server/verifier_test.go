@@ -32,6 +32,10 @@ func manifestAt(src snapshot.SourceInfo, start time.Time, failed int) *snapshot.
 
 func defaultLimit(snapshot.SourceInfo) time.Duration { return verifyMaxSnapshotAge }
 
+// noRun is a lastRun func reporting no known run for any source, so checkFreshness falls back to the
+// manifest-only age -- what every test that isn't specifically about IgnoreIdenticalSnapshots wants.
+func noRun(snapshot.SourceInfo) time.Time { return time.Time{} }
+
 func TestFreshnessLimitFollowsTheSchedule(t *testing.T) {
 	sec := func(d time.Duration) int64 { return int64(d / time.Second) }
 
@@ -63,13 +67,14 @@ func TestADailySourceIsNotStaleAfterThreeHours(t *testing.T) {
 	limit := func(s snapshot.SourceInfo) time.Duration { return limits[s] }
 
 	by := newestFirst([]*snapshot.Manifest{manifestAt(hourly, now.Add(-time.Hour), 0), manifestAt(daily, now.Add(-30*time.Hour), 0)})
-	require.True(t, checkFreshness(now, by, limit).OK)
+	require.True(t, checkFreshness(now, by, limit, noRun).OK)
 
 	by = newestFirst([]*snapshot.Manifest{manifestAt(hourly, now.Add(-time.Hour), 0), manifestAt(daily, now.Add(-50*time.Hour), 0)})
-	c := checkFreshness(now, by, limit)
+	c := checkFreshness(now, by, limit, noRun)
 	require.False(t, c.OK)
 	require.Contains(t, c.Detail, "/daily")
 	require.NotContains(t, c.Detail, "/hourly")
+	require.Equal(t, []snapshot.SourceInfo{daily}, c.Sources)
 }
 
 func TestVerifyCheckFreshness(t *testing.T) {
@@ -78,24 +83,46 @@ func TestVerifyCheckFreshness(t *testing.T) {
 	apps := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/Apps"}
 
 	fresh := newestFirst([]*snapshot.Manifest{manifestAt(home, now.Add(-30*time.Minute), 0), manifestAt(apps, now.Add(-2*time.Hour), 0)})
-	require.True(t, checkFreshness(now, fresh, defaultLimit).OK)
+	require.True(t, checkFreshness(now, fresh, defaultLimit, noRun).OK)
 
 	// only the newest snapshot of a source counts
 	old := newestFirst([]*snapshot.Manifest{manifestAt(home, now.Add(-30*time.Minute), 0), manifestAt(home, now.Add(-9*time.Hour), 0)})
-	require.True(t, checkFreshness(now, old, defaultLimit).OK)
+	require.True(t, checkFreshness(now, old, defaultLimit, noRun).OK)
 
 	stale := newestFirst([]*snapshot.Manifest{manifestAt(home, now.Add(-30*time.Minute), 0), manifestAt(apps, now.Add(-5*time.Hour), 0)})
-	c := checkFreshness(now, stale, defaultLimit)
+	c := checkFreshness(now, stale, defaultLimit, noRun)
 	require.False(t, c.OK)
 	require.Contains(t, c.Detail, "/Apps")
 	require.NotContains(t, c.Detail, "/home")
+	require.Equal(t, []snapshot.SourceInfo{apps}, c.Sources)
 
-	require.False(t, checkFreshness(now, newestFirst(nil), defaultLimit).OK, "no snapshots at all is a failure")
+	require.False(t, checkFreshness(now, newestFirst(nil), defaultLimit, noRun).OK, "no snapshots at all is a failure")
 
 	// incomplete snapshots are not counted as recent
 	inc := manifestAt(home, now.Add(-10*time.Minute), 0)
 	inc.IncompleteReason = "checkpoint"
-	require.False(t, checkFreshness(now, newestFirst([]*snapshot.Manifest{inc}), defaultLimit).OK)
+	require.False(t, checkFreshness(now, newestFirst([]*snapshot.Manifest{inc}), defaultLimit, noRun).OK)
+}
+
+// TestVerifyCheckFreshnessCountsASuccessfulSkipAsARun covers IgnoreIdenticalSnapshots: a source whose
+// schedule keeps running but finds nothing new to capture never saves a new manifest, so the freshness check
+// must fall back to lastRun instead of judging staleness off the manifest alone.
+func TestVerifyCheckFreshnessCountsASuccessfulSkipAsARun(t *testing.T) {
+	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	home := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/home"}
+
+	// the only saved manifest is old enough to be stale on its own...
+	by := newestFirst([]*snapshot.Manifest{manifestAt(home, now.Add(-9*time.Hour), 0)})
+
+	// ...but the schedule has kept running since then, just finding nothing new to save each time.
+	lastRun := func(snapshot.SourceInfo) time.Time { return now.Add(-20 * time.Minute) }
+
+	c := checkFreshness(now, by, defaultLimit, lastRun)
+	require.True(t, c.OK, "a successful skip-as-unchanged run counts as the schedule working, not as staleness")
+
+	// a schedule that really has stopped (lastRun is older than the limit too) is still caught
+	stopped := func(snapshot.SourceInfo) time.Time { return now.Add(-9 * time.Hour) }
+	require.False(t, checkFreshness(now, by, defaultLimit, stopped).OK)
 }
 
 func TestVerifyCheckFailedFiles(t *testing.T) {
@@ -119,6 +146,7 @@ func TestVerifyCheckFailedFiles(t *testing.T) {
 	c := check(0, 144)
 	require.False(t, c.OK)
 	require.Contains(t, c.Detail, "144")
+	require.Equal(t, []snapshot.SourceInfo{home}, c.Sources)
 
 	require.False(t, check(40, 40).OK, "constantly high is still reported")
 	require.False(t, check(2, 15).OK, "a jump over the previous snapshot is reported")
@@ -130,9 +158,9 @@ func TestVerifyQuickChecksSkipsFreshnessDuringGrace(t *testing.T) {
 	home := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/home"}
 	ms := []*snapshot.Manifest{manifestAt(home, now.Add(-8*time.Hour), 0)}
 
-	require.Len(t, quickChecks(now, ms, true, defaultLimit, nil), 2)
-	require.False(t, quickChecks(now, ms, true, defaultLimit, nil)[0].OK)
-	require.Len(t, quickChecks(now, ms, false, defaultLimit, nil), 1)
+	require.Len(t, quickChecks(now, ms, true, defaultLimit, noRun, nil), 2)
+	require.False(t, quickChecks(now, ms, true, defaultLimit, noRun, nil)[0].OK)
+	require.Len(t, quickChecks(now, ms, false, defaultLimit, noRun, nil), 1)
 }
 
 type verifyTestEnv struct {
@@ -404,4 +432,87 @@ func TestTaskErrorSummaryIsNamesOnlyUnlikeFailedSummary(t *testing.T) {
 
 	require.Equal(t, "Sample of stored data verifies; Data added by recent snapshots reads back", taskErrorSummary(checks),
 		"the task's own error is just the names, so it reads well in the Tasks list; the detail is already in the task's log lines")
+}
+
+// TestFailedSummarySignatureDoesNotDriftWithAge is the churn-bug fix: checkFreshness's Detail embeds the
+// stale source's age rounded to the minute, which changes on every 10-minute quick tick even though nothing
+// about the failure changed -- that used to defeat finish()'s "only notify when it changes" dedup and fire a
+// new Tasks row every tick instead of the intended 12h reminder. The same source staying stale across two
+// ticks must produce the same signature even though its Detail text (and thus age) differs.
+func TestFailedSummarySignatureDoesNotDriftWithAge(t *testing.T) {
+	apps := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/Applications"}
+
+	tick1 := failed(checkRecent, "/Applications: newest snapshot is 16h0m0s old")
+	tick1.Sources = []snapshot.SourceInfo{apps}
+
+	tick2 := failed(checkRecent, "/Applications: newest snapshot is 16h10m0s old")
+	tick2.Sources = []snapshot.SourceInfo{apps}
+
+	require.Equal(t, failedSummary([]verifyCheck{tick1}), failedSummary([]verifyCheck{tick2}),
+		"the same stale source 10 minutes later must keep the same signature despite the age text changing")
+
+	// a genuinely different set of affected sources must still be treated as a change
+	other := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/Users/markmalamut"}
+	tick3 := failed(checkRecent, "/Applications: newest snapshot is 16h20m0s old; /Users/markmalamut: newest snapshot is 5h old")
+	tick3.Sources = []snapshot.SourceInfo{apps, other}
+
+	require.NotEqual(t, failedSummary([]verifyCheck{tick1}), failedSummary([]verifyCheck{tick3}),
+		"a newly-affected source is a real change and must still be reported at once")
+}
+
+// TestVerifierChecksDismissHidesUntilItChangesOrClears covers the banner's per-check dismiss: hides a
+// failing check from getStatus() until its signature changes or it passes again, and never permanently
+// suppresses a later, different failure of the same check.
+func TestVerifierChecksDismissHidesUntilItChangesOrClears(t *testing.T) {
+	v := &verifier{srv: &Server{notifier: &recordingNotifier{}}, known: map[string]verifyCheck{}}
+	v.status.State = "unknown"
+	ctx := context.Background()
+
+	stale := failed(checkRecent, "/Applications: newest snapshot is 16h old")
+	stale.Sources = []snapshot.SourceInfo{{Host: "h", UserName: "u", Path: "/Applications"}}
+	v.finish(ctx, []verifyCheck{stale}, true)
+
+	st := v.getStatus()
+	require.False(t, st.Checks[0].Dismissed)
+
+	v.dismiss(ctx, []string{checkRecent})
+	require.True(t, v.getStatus().Checks[0].Dismissed, "dismissed while the same failure persists")
+
+	// the same failure again (e.g. the next quick tick) stays dismissed
+	v.finish(ctx, []verifyCheck{stale}, true)
+	require.True(t, v.getStatus().Checks[0].Dismissed)
+
+	// a worsening/changed failure of the same check is not suppressed by the stale dismiss entry
+	v.finish(ctx, []verifyCheck{failed(checkRecent, "/Applications: newest snapshot is 20h old; /home: newest snapshot is 9h old")}, true)
+	require.False(t, v.getStatus().Checks[0].Dismissed, "a changed failure must not stay hidden behind an old dismiss")
+
+	v.dismiss(ctx, []string{checkRecent})
+	require.True(t, v.getStatus().Checks[0].Dismissed)
+
+	// clearing drops the dismiss entry, so a brand new failure later is not hidden either
+	v.finish(ctx, []verifyCheck{passed(checkRecent, "ok")}, true)
+	v.finish(ctx, []verifyCheck{stale}, true)
+	require.False(t, v.getStatus().Checks[0].Dismissed, "a failure after a real recovery must not stay hidden behind the old dismiss")
+}
+
+// TestProblemFoundTaskCountersNameTheFailingSource is step 5 of the Tasks-page redesign: the Tasks list has
+// no other way to know which source a repo-wide "Backup health check" task is about, so finish() flags the
+// task with a Source counter per affected source, the same idiom source_manager.go already uses for "No
+// changes".
+func TestProblemFoundTaskCountersNameTheFailingSource(t *testing.T) {
+	s, _, _ := newHistoryServer(t)
+	v := &verifier{id: LegacyRepoID, srv: s, known: map[string]verifyCheck{}}
+	v.status.State = "unknown"
+
+	ctx := context.Background()
+
+	c := failed(checkRecent, "/Applications: newest snapshot is 16h old")
+	c.Sources = []snapshot.SourceInfo{{Host: "host", UserName: "mark", Path: "/Applications"}}
+
+	v.finish(ctx, []verifyCheck{c}, false)
+
+	tasks, _, err := s.taskmgr.QueryTasks(ctx, uitask.TaskQuery{Kind: "Verify", Limit: 10})
+	require.NoError(t, err)
+	require.NotEmpty(t, tasks)
+	require.Contains(t, tasks[0].Counters, "Source: mark@host:/Applications")
 }

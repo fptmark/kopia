@@ -473,6 +473,12 @@ type VerifyCheck struct {
 	FailureCount   int             `json:"failureCount,omitempty"`
 	Failures       []VerifyFailure `json:"failures,omitempty"`
 	VerificationID int64           `json:"verificationId,omitempty"`
+	// Sources are the sources this check's failure is about, when it has one (not every check does); the
+	// banner uses it to show a chip and pick a useful action, e.g. "Snapshot now" for that exact source.
+	Sources []snapshot.SourceInfo `json:"sources,omitempty"`
+	// Dismissed is computed, not stored on the check: true once the user has dismissed this check while it
+	// was failing for this same reason, until it changes or clears.
+	Dismissed bool `json:"dismissed,omitempty"`
 }
 
 // FailingSnapshot is one snapshot whose latest verification (of one mode) currently fails: one row in the

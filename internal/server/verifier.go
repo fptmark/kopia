@@ -156,8 +156,21 @@ func (v *verifier) limitFor(src snapshot.SourceInfo) time.Duration {
 	return verifyMaxSnapshotAge
 }
 
-// checkFreshness fails when the newest snapshot of a source is older than the limit for that source.
-func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manifest, limit func(snapshot.SourceInfo) time.Duration) verifyCheck {
+// lastRunFor returns when a source's scheduler last finished a snapshot attempt successfully, saved or not
+// -- IgnoreIdenticalSnapshots can finish a run without saving a new manifest. Zero when unknown.
+func (v *verifier) lastRunFor(src snapshot.SourceInfo) time.Time {
+	if sm, ok := v.srv.snapshotAllSourceManagers(v.id)[src]; ok {
+		return sm.lastRun()
+	}
+
+	return time.Time{}
+}
+
+// checkFreshness fails when the newest snapshot of a source is older than the limit for that source. A
+// source whose schedule keeps running but keeps finding nothing new to capture (IgnoreIdenticalSnapshots)
+// counts as fresh too: lastRun advances on every successful run, saved or not, so age is measured from
+// whichever is newer, the last saved snapshot or the last run.
+func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manifest, limit func(snapshot.SourceInfo) time.Duration, lastRun func(snapshot.SourceInfo) time.Time) verifyCheck {
 	const name = checkRecent
 
 	if len(by) == 0 {
@@ -166,15 +179,26 @@ func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manife
 
 	var bad []string
 
+	var badSources []snapshot.SourceInfo
+
 	for _, src := range sortedSources(by) {
-		age := now.Sub(by[src][0].StartTime.ToTime())
+		basis := by[src][0].StartTime.ToTime()
+		if lr := lastRun(src); lr.After(basis) {
+			basis = lr
+		}
+
+		age := now.Sub(basis)
 		if age > limit(src) {
 			bad = append(bad, fmt.Sprintf("%v: newest snapshot is %v old", src.Path, age.Round(time.Minute)))
+			badSources = append(badSources, src)
 		}
 	}
 
 	if len(bad) > 0 {
-		return failed(name, strings.Join(bad, "; "))
+		c := failed(name, strings.Join(bad, "; "))
+		c.Sources = badSources
+
+		return c
 	}
 
 	return passed(name, fmt.Sprintf("newest snapshot of each of %d sources is recent enough for its schedule", len(by)))
@@ -210,6 +234,8 @@ func checkFailedFiles(by map[snapshot.SourceInfo][]*snapshot.Manifest, ignored *
 
 	var bad []string
 
+	var badSources []snapshot.SourceInfo
+
 	for _, src := range sortedSources(by) {
 		l := by[src]
 		newest := failedFiles(l[0], ignored)
@@ -222,26 +248,31 @@ func checkFailedFiles(by map[snapshot.SourceInfo][]*snapshot.Manifest, ignored *
 		switch {
 		case newest > verifyMaxFailedFiles:
 			bad = append(bad, fmt.Sprintf("%v: %d files could not be backed up (limit %d)", src.Path, newest, verifyMaxFailedFiles))
+			badSources = append(badSources, src)
 		case newest > prev+verifyFailedFilesJump:
 			bad = append(bad, fmt.Sprintf("%v: failed files went from %d to %d", src.Path, prev, newest))
+			badSources = append(badSources, src)
 		}
 	}
 
 	if len(bad) > 0 {
-		return failed(name, strings.Join(bad, "; "))
+		c := failed(name, strings.Join(bad, "; "))
+		c.Sources = badSources
+
+		return c
 	}
 
 	return passed(name, "failed files are within limits")
 }
 
 // quickChecks are the checks that only read snapshot manifests.
-func quickChecks(now time.Time, ms []*snapshot.Manifest, checkAge bool, limit func(snapshot.SourceInfo) time.Duration, ignored *ignoreerr.Store) []verifyCheck {
+func quickChecks(now time.Time, ms []*snapshot.Manifest, checkAge bool, limit func(snapshot.SourceInfo) time.Duration, lastRun func(snapshot.SourceInfo) time.Time, ignored *ignoreerr.Store) []verifyCheck {
 	by := newestFirst(ms)
 
 	var checks []verifyCheck
 
 	if checkAge {
-		checks = append(checks, checkFreshness(now, by, limit))
+		checks = append(checks, checkFreshness(now, by, limit, lastRun))
 	}
 
 	return append(checks, checkFailedFiles(by, ignored))
@@ -455,6 +486,11 @@ type verifier struct {
 	// +checklocks:mu
 	lastSignature string
 	// +checklocks:mu
+	// dismissed maps a check's name to the checkSignature it had when the user dismissed it from the
+	// banner; cleared the moment that check passes again, so a later, new failure is never permanently
+	// hidden by a stale entry.
+	dismissed map[string]string
+	// +checklocks:mu
 	lastNotified time.Time
 	// +checklocks:mu
 	graceUntil time.Time
@@ -467,11 +503,12 @@ type verifier struct {
 // persistedVerifier is what survives a restart: the latest result of every check and what was last reported,
 // so the page is not empty after a start and an alert already sent is not sent again.
 type persistedVerifier struct {
-	Checks        []verifyCheck `json:"checks"`
-	State         string        `json:"state"`
-	Since         time.Time     `json:"since"`
-	LastSignature string        `json:"lastSignature"`
-	LastNotified  time.Time     `json:"lastNotified"`
+	Checks        []verifyCheck     `json:"checks"`
+	State         string            `json:"state"`
+	Since         time.Time         `json:"since"`
+	LastSignature string            `json:"lastSignature"`
+	LastNotified  time.Time         `json:"lastNotified"`
+	Dismissed     map[string]string `json:"dismissed,omitempty"`
 }
 
 func (v *verifier) stateFile() string {
@@ -516,6 +553,7 @@ func (v *verifier) loadState(ctx context.Context) {
 	v.status.Since = p.Since
 	v.lastSignature = p.LastSignature
 	v.lastNotified = p.LastNotified
+	v.dismissed = p.Dismissed
 }
 
 func (v *verifier) saveState(ctx context.Context, p persistedVerifier) {
@@ -720,7 +758,7 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 		checks = append(checks, passed(checkRecent, "not checked yet: waits until "+graceUntil.Local().Format("3:04 PM")+" for the first hourly snapshot after a start or wake"))
 	}
 
-	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.srv.ignoredErrors())...)
+	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.lastRunFor, v.srv.ignoredErrors())...)
 
 	if c, ok := v.srv.exclusionCheck(ctx, v.id, v.rep); ok {
 		checks = append(checks, c)
@@ -1004,12 +1042,31 @@ func (v *verifier) readBackCheck(ctx context.Context, latest map[snapshot.Source
 	return failed(name, "no file could be compared")
 }
 
+// checkSignature is what failedSummary uses to detect a real change. It is the check's Detail for every
+// check except checkRecent, whose Detail embeds a rounded age that drifts every quick tick even when
+// nothing about the failure actually changed -- there, it's the sorted list of affected sources instead, so
+// a reminder isn't mistaken for a change every 10 minutes.
+func checkSignature(c verifyCheck) string {
+	if c.Name != checkRecent {
+		return c.Detail
+	}
+
+	paths := make([]string, len(c.Sources))
+	for i, s := range c.Sources {
+		paths[i] = s.Host + ":" + s.Path
+	}
+
+	sort.Strings(paths)
+
+	return strings.Join(paths, ",")
+}
+
 func failedSummary(checks []verifyCheck) string {
 	var bad []string
 
 	for _, c := range checks {
 		if !c.OK {
-			bad = append(bad, c.Name+": "+c.Detail)
+			bad = append(bad, c.Name+": "+checkSignature(c))
 		}
 	}
 
@@ -1030,6 +1087,32 @@ func taskErrorSummary(checks []verifyCheck) string {
 	return strings.Join(names, "; ")
 }
 
+// failingSourceCounters flags the Tasks list with every source named by a currently-failing check -- the
+// same "report a fact as a counter" idiom source_manager.go already uses for "No changes", so the Tasks page
+// can show a real Src chip for a task whose own description has no source in it (see tasks.js:taskSource).
+func failingSourceCounters(checks []verifyCheck) map[string]uitask.CounterValue {
+	seen := map[string]bool{}
+	counters := map[string]uitask.CounterValue{}
+
+	for _, c := range checks {
+		if c.OK {
+			continue
+		}
+
+		for _, src := range c.Sources {
+			// matches the GUI's sourceString() convention (user@host:path) so the Tasks page can parse it
+			// with the same helper used everywhere else, rather than a one-off format.
+			key := "Source: " + src.UserName + "@" + src.Host + ":" + src.Path
+			if !seen[key] {
+				seen[key] = true
+				counters[key] = uitask.NoticeCounter(1)
+			}
+		}
+	}
+
+	return counters
+}
+
 // finish stores the outcome and sends notifications when it changed (or as a reminder while it persists).
 func (v *verifier) finish(ctx context.Context, checks []verifyCheck, deep bool) {
 	now := clock.Now()
@@ -1047,6 +1130,12 @@ func (v *verifier) finish(ctx context.Context, checks []verifyCheck, deep bool) 
 
 	checks = sortedChecks(v.known)
 	bad := failedSummary(checks)
+
+	for _, c := range checks {
+		if c.OK {
+			delete(v.dismissed, c.Name)
+		}
+	}
 
 	prevState := v.status.State
 	prevSig := v.lastSignature
@@ -1079,7 +1168,10 @@ func (v *verifier) finish(ctx context.Context, checks []verifyCheck, deep bool) 
 
 	since := v.status.Since
 	deepTask := v.status.LastDeepTaskID
-	saved := persistedVerifier{Checks: checks, State: v.status.State, Since: v.status.Since, LastSignature: v.lastSignature, LastNotified: v.lastNotified}
+	saved := persistedVerifier{
+		Checks: checks, State: v.status.State, Since: v.status.Since,
+		LastSignature: v.lastSignature, LastNotified: v.lastNotified, Dismissed: v.dismissed,
+	}
 
 	v.mu.Unlock()
 
@@ -1107,7 +1199,9 @@ func (v *verifier) finish(ctx context.Context, checks []verifyCheck, deep bool) 
 	if notifyNow {
 		if !deep {
 			//nolint:errcheck
-			_ = v.srv.taskmgr.Run(ctx, v.id, "Verify", "Backup health check (problem found)", func(ctx context.Context, _ uitask.Controller) error {
+			_ = v.srv.taskmgr.Run(ctx, v.id, "Verify", "Backup health check (problem found)", func(ctx context.Context, ctrl uitask.Controller) error {
+				ctrl.ReportCounters(failingSourceCounters(checks))
+
 				for _, c := range checks {
 					if c.OK {
 						continue
@@ -1222,5 +1316,38 @@ func (v *verifier) getStatus() serverapi.VerifyStatus {
 	st.Checks = append([]verifyCheck(nil), st.Checks...)
 	st.DeepRunning = v.deepRunning
 
+	for i, c := range st.Checks {
+		// an explicit presence check matters here: a check with no Sources signs as "", which must never be
+		// confused with "not dismissed" (map access alone returns "" for an absent key too).
+		if sig, dismissed := v.dismissed[c.Name]; !c.OK && dismissed && sig == checkSignature(c) {
+			st.Checks[i].Dismissed = true
+		}
+	}
+
 	return st
+}
+
+// dismiss hides each named failing check from the banner until its outcome actually changes or clears --
+// finish() clears the entry itself the moment the check passes again.
+func (v *verifier) dismiss(ctx context.Context, names []string) {
+	v.mu.Lock()
+
+	if v.dismissed == nil {
+		v.dismissed = map[string]string{}
+	}
+
+	for _, name := range names {
+		if c, ok := v.known[name]; ok && !c.OK {
+			v.dismissed[name] = checkSignature(c)
+		}
+	}
+
+	saved := persistedVerifier{
+		Checks: sortedChecks(v.known), State: v.status.State, Since: v.status.Since,
+		LastSignature: v.lastSignature, LastNotified: v.lastNotified, Dismissed: v.dismissed,
+	}
+
+	v.mu.Unlock()
+
+	v.saveState(ctx, saved)
 }

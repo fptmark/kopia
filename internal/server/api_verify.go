@@ -113,6 +113,33 @@ func handleVerifyDismiss(_ context.Context, rc requestContext) (any, *apiError) 
 	return serverapi.Empty{}, nil
 }
 
+type verifyChecksDismissRequest struct {
+	Names []string `json:"names"`
+}
+
+// handleVerifyChecksDismiss hides the named failing checks (staleness, failed files, ...) from the banner
+// until their outcome actually changes or clears; it does not affect notifications or the Tasks history.
+func handleVerifyChecksDismiss(ctx context.Context, rc requestContext) (any, *apiError) {
+	srv, ok := rc.srv.(*Server)
+	if !ok {
+		return nil, requestError(serverapi.ErrorNotConnected, "not connected to a repository")
+	}
+
+	v := srv.currentVerifier(rc.repoID)
+	if v == nil {
+		return nil, requestError(serverapi.ErrorNotConnected, "the health check is not running")
+	}
+
+	var req verifyChecksDismissRequest
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
+	}
+
+	v.dismiss(ctx, req.Names)
+
+	return serverapi.Empty{}, nil
+}
+
 // handleVerifyRun starts the full health check in the background.
 func handleVerifyRun(ctx context.Context, rc requestContext) (any, *apiError) {
 	srv, ok := rc.srv.(*Server)

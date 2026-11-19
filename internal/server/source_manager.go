@@ -117,8 +117,23 @@ type sourceManager struct {
 	snapshotInProgress bool
 	// +checklocks:sourceMutex
 	verifyInProgress bool
+	// +checklocks:sourceMutex
+	// lastRunAt is when a snapshot attempt last finished successfully, whether or not it saved a new
+	// manifest -- IgnoreIdenticalSnapshots (see snapshotInternal) can finish a run without one. The health
+	// check's freshness test uses this (lastRun) instead of the newest manifest alone, so a source that is
+	// running on schedule and correctly finding nothing new to capture is never mistaken for stale.
+	lastRunAt time.Time
 
 	progress *upload.CountingUploadProgress
+}
+
+// lastRun is when a snapshot attempt for this source last finished successfully (saved or not). Zero if none
+// has yet.
+func (s *sourceManager) lastRun() time.Time {
+	s.sourceMutex.RLock()
+	defer s.sourceMutex.RUnlock()
+
+	return s.lastRunAt
 }
 
 func (s *sourceManager) Status() *serverapi.SourceStatus {
@@ -304,6 +319,9 @@ func (s *sourceManager) runAttempt(ctx context.Context, kind string, scheduled b
 
 	s.sourceMutex.Lock()
 	*retry = advanceRetryState(*retry, s.server.retryTierSettings(), err != nil, scheduled, periodEstimate)
+	if kind == "snapshot" && err == nil {
+		s.lastRunAt = clock.Now()
+	}
 	s.sourceMutex.Unlock()
 
 	s.refreshStatus(ctx)
