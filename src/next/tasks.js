@@ -92,6 +92,49 @@ export function taskSource(t) {
   return null;
 }
 
+export const HEALTH_CHECK_DESCRIPTION = "Backup health check (problem found)";
+
+const SOURCE_COUNTER_RE = /^Source: ([^@]*)@([^:]*):(.+)$/;
+
+/**
+ * The sources a "Backup health check" task's failing checks named, read from its Source: ... counters --
+ * unlike Snapshot/per-snapshot Verify, this task's own description has no source in it at all (it's
+ * repo-wide), so the server flags it with a counter per affected source instead (see verifier.go:finish).
+ */
+export function healthCheckSources(t) {
+  return Object.keys(t.counters || {})
+    .map((k) => SOURCE_COUNTER_RE.exec(k))
+    .filter(Boolean)
+    .map((m) => ({ userName: m[1], host: m[2], path: m[3] }));
+}
+
+/**
+ * Collapses adjacent "problem found" health-check tasks that share the same error into one row, so a
+ * staleness failure that keeps re-reporting every quick tick shows as one ongoing problem (first seen,
+ * how many times) instead of flooding the list with near-identical rows. Tasks not separated by real work
+ * are "adjacent"; a recurrence after a gap stays its own row, which is correct -- it's news, not noise.
+ * Every health-check row (grouped or not) is flagged healthCheckGroup so the Kind/Src columns can treat it
+ * specially; groupCount > 1 is what actually triggers the "N collapsed" caption.
+ */
+export function groupHealthCheckRuns(tasks) {
+  const out = [];
+
+  for (const t of tasks) {
+    const isHealthCheck = t.kind === "Verify" && t.description === HEALTH_CHECK_DESCRIPTION;
+    const prev = out[out.length - 1];
+
+    if (isHealthCheck && prev?.healthCheckGroup && prev.errorMessage === t.errorMessage) {
+      prev.groupCount += 1;
+      prev.firstStartTime = t.startTime; // tasks arrive newest-first: the last one merged in is the oldest
+      continue;
+    }
+
+    out.push(isHealthCheck ? { ...t, healthCheckGroup: true, groupCount: 1, firstStartTime: t.startTime } : t);
+  }
+
+  return out;
+}
+
 /**
  * "What" once Kind, Src and Started already say the rest: the verify mode, why an automatic verify ran, or
  * the maintenance/repository trigger -- empty when Kind alone says it all, e.g. a plain Snapshot.

@@ -2,16 +2,15 @@ import React, { useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
-import { Link } from "react-router";
 import { errorMessage } from "../api";
-import { formatDateTime } from "../format";
-import { hasOtherFailingChecks, loadHealth } from "../health";
+import { dismissChecks, loadHealth, otherFailingChecks, runHealthCheck } from "../health";
 import { useLoad } from "../hooks";
-import { loadSources, sourcePathFromString } from "../snapshots";
+import { historyUrl, sourcePathFromString, startSnapshot } from "../snapshots";
 import { dismissVerifications, groupVerifications, loadVerifications, verifySnapshots } from "../verification";
 import { DateTimeText, StatusBadge } from "./Cells";
 import { Notice } from "./Feedback";
-import { TIP_DELAY, VerifyDialog, VerifyFailuresDialog, VerifyProgress } from "./Verification";
+import { FromLink } from "./FromLink";
+import { TIP_DELAY, VerifyFailuresDialog, VerifyProgress } from "./Verification";
 
 const SHOWN_COLLAPSED = 2;
 
@@ -136,77 +135,119 @@ function SnapshotFailures({ items, onCleared }) {
   );
 }
 
-/** The old, aggregate banner: used only when something is failing that has no single snapshot to verify, such
- * as a source gone stale or exclusion rules out of sync with policy. */
-function AggregateFailure({ since }) {
-  const [ids, setIds] = useState([]);
-  const [asking, setAsking] = useState(false);
+// CHECK_ICON gives each check a small glyph; anything not listed falls back to a plain warning mark.
+const CHECK_ICON = {
+  "Snapshots are recent": "⏱",
+};
+
+/** The action a check's row offers: either a client-side route (to) or something to run (run). Checks tied
+ * to exactly one source get a direct, specific action; more than one source falls back to a plain link to
+ * the Sources page rather than guessing which one to act on. The two repo-wide checks (readable, restore
+ * spot check) have no single source at all, so their action re-runs the full health check. */
+function actionFor(check, { onRun }) {
+  switch (check.name) {
+    case "Snapshots are recent":
+      return check.sources?.length === 1
+        ? { label: "Snapshot now", run: () => startSnapshot(check.sources[0]) }
+        : { label: "View sources", to: "/snapshots" };
+    case "Snapshots skip no unexpected files":
+      return check.sources?.length === 1
+        ? { label: "Review files", to: historyUrl(check.sources[0]) }
+        : { label: "View sources", to: "/snapshots" };
+    case "Exclusion rules match the policies":
+      return { label: "Open Exclusions", to: "/exclusions" };
+    default:
+      return { label: "Run full check", run: onRun };
+  }
+}
+
+function CheckRow({ check, onCleared }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const verifying = useLoad(() => loadVerifications(ids), [ids], { enabled: ids.length > 0, refreshMs: 3000 });
-  const running = ids.length > 0 && (verifying.data?.running?.length ?? 0) > 0;
 
-  const open = () => {
+  const dismiss = () => {
     setError("");
-    setBusy(true);
-    loadSources()
-      .then((d) => {
-        const newest = (d.sources || []).map((r) => r.lastSnapshot?.id).filter(Boolean);
-        if (newest.length === 0) {
-          setError("There are no snapshots to verify.");
-          return;
-        }
-        setIds(newest);
-        setAsking(true);
-      })
-      .catch((e) => setError(errorMessage(e)))
-      .finally(() => setBusy(false));
+    dismissChecks([check.name])
+      .then(onCleared)
+      .catch((e) => setError("Not dismissed: " + errorMessage(e)));
   };
 
-  const start = (mode, percent) => {
-    setBusy(true);
-    verifySnapshots(ids, mode, percent)
-      .then(() => {
-        setAsking(false);
-        verifying.reload();
-      })
-      .catch((e) => {
-        setIds([]);
-        setError("Not started: " + errorMessage(e));
-      })
-      .finally(() => setBusy(false));
+  const action = actionFor(check, {
+    onRun: () => {
+      setBusy(true);
+      runHealthCheck()
+        .catch((e) => setError("Not started: " + errorMessage(e)))
+        .finally(() => setBusy(false));
+    },
+  });
+
+  return (
+    <div className="nx-fail-row" data-testid="check-banner-row">
+      <div className="nx-fail-left">
+        <span aria-hidden="true">{CHECK_ICON[check.name] ?? "⚠"}</span>
+        <span className="nx-fail-src">{check.detail}</span>
+        {error && <span className="text-danger">{error}</span>}
+      </div>
+      <div className="nx-fail-actions">
+        {action.to ? (
+          <Button as={FromLink} variant="secondary" size="sm" to={action.to}>
+            {action.label}
+          </Button>
+        ) : (
+          <Button variant="secondary" size="sm" disabled={busy} onClick={action.run}>
+            {busy ? "Starting…" : action.label}
+          </Button>
+        )}
+        <button
+          type="button"
+          className="btn btn-sm nx-icon-btn"
+          title="Dismiss until this changes"
+          aria-label="Dismiss until this changes"
+          onClick={dismiss}
+        >
+          &times;
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The checks with no single snapshot to verify (staleness, failed files, exclusion drift, the two
+ * repo-wide checks): one row each, its own action and dismiss, a header "Dismiss all". */
+function OtherChecks({ checks, onCleared }) {
+  const [error, setError] = useState("");
+
+  const dismissAll = () => {
+    setError("");
+    dismissChecks(checks.map((c) => c.name))
+      .then(onCleared)
+      .catch((e) => setError("Not dismissed: " + errorMessage(e)));
   };
 
   return (
     <>
-      <div className="nx-inline">
-        <strong>Backup failure</strong> on {formatDateTime(since)}
-        <Button variant="danger" size="sm" disabled={busy || running} onClick={open}>
-          {running ? "Verifying…" : "Verify"}
+      <div className="nx-row">
+        <strong>{checks.length === 1 ? "1 issue needs attention" : `${checks.length} issues need attention`}</strong>
+        <Button variant="secondary" size="sm" className="nx-end" onClick={dismissAll}>
+          Dismiss all
         </Button>
-        <Link to="/repo">Details</Link>
       </div>
-      {error && <span>{error}</span>}
-      {asking && (
-        <VerifyDialog
-          count={ids.length}
-          busy={busy}
-          onStart={start}
-          onCancel={() => {
-            setAsking(false);
-            setIds([]);
-          }}
-        />
-      )}
+      <div className="nx-fail-list">
+        {checks.map((c) => (
+          <CheckRow key={c.name} check={c} onCleared={onCleared} />
+        ))}
+      </div>
+      {error && <span className="text-danger">{error}</span>}
     </>
   );
 }
 
 /**
  * A red banner shown on every page while a backup health check fails: one row per failing snapshot (Verify,
- * Details and a clear act on that snapshot alone), a header Clear all, and a "Show N more" past the first two.
- * Falls back to a single aggregate notice for a failure with no snapshot of its own, such as staleness. Never
- * in the way: no status, no banner.
+ * Details and a clear act on that snapshot alone), a header Clear all, and a "Show N more" past the first
+ * two. Falls back to OtherChecks -- one row per failing check with no snapshot of its own (staleness, failed
+ * files, exclusion drift, the two repo-wide checks), each with its own action and dismiss. Never in the way:
+ * no status, no banner.
  */
 export function HealthBanner() {
   const state = useLoad(loadHealth, [], { refreshMs: 60000 });
@@ -217,11 +258,9 @@ export function HealthBanner() {
   }
 
   const items = status.failingSnapshots ?? [];
-  // a cleared item drops out of failingSnapshots right away; status.state itself only catches up at the next
-  // check, so it stays "failing" until then -- show nothing rather than falling back to the aggregate notice.
-  const otherFailing = status.state === "failing" && hasOtherFailingChecks(status);
+  const others = otherFailingChecks(status);
 
-  if (items.length === 0 && !otherFailing) {
+  if (items.length === 0 && others.length === 0) {
     return null;
   }
 
@@ -230,7 +269,7 @@ export function HealthBanner() {
       {items.length > 0 ? (
         <SnapshotFailures items={items} onCleared={() => state.reload()} />
       ) : (
-        <AggregateFailure since={status.since} />
+        <OtherChecks checks={others} onCleared={() => state.reload()} />
       )}
     </Notice>
   );

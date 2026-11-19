@@ -319,39 +319,39 @@ describe("HealthBanner", () => {
       </MemoryRouter>,
     );
 
-  it("says when the backup failed, verifies the newest snapshots with the usual options, and shows nothing otherwise", async () => {
+  it("shows one row per other failing check, with a check-specific action, and dismisses it", async () => {
     axios.get.mockReset().mockImplementation((url) =>
       Promise.resolve({
         data:
-          url === "/api/v1/sources"
-            ? { sources: [{ lastSnapshot: { id: "s1" } }, { lastSnapshot: { id: "s2" } }, {}] }
-            : {
+          url === "/api/v1/verify/status"
+            ? {
                 state: "failing",
                 since: "2026-10-23T10:00:00Z",
-                checks: [{ name: "Snapshots are recent", ok: false }],
-              },
+                checks: [
+                  {
+                    name: "Snapshots are recent",
+                    ok: false,
+                    detail: "/Applications: newest snapshot is 16h old",
+                    sources: [{ userName: "u", host: "h", path: "/Applications" }],
+                  },
+                ],
+              }
+            : { verifications: [], running: [] },
       }),
     );
-    axios.post.mockReset().mockImplementation((url) =>
-      Promise.resolve({
-        data:
-          url === "/api/v1/snapshots/verifications" ? { verifications: [], running: [] } : { started: ["s1", "s2"] },
-      }),
-    );
-    const { unmount } = renderBanner();
-    await waitFor(() => expect(screen.getByTestId("verify-banner")).toHaveTextContent("Backup failure on"));
-    expect(screen.getByText("Details")).toHaveAttribute("href", "/repo");
+    axios.post.mockReset().mockResolvedValue({ data: {} });
 
-    fireEvent.click(screen.getByText("Verify"));
-    await waitFor(() => expect(screen.getByTestId("verify-dialog")).toBeInTheDocument());
-    fireEvent.click(screen.getByLabelText("Verify files"));
-    fireEvent.click(screen.getByTestId("confirm"));
+    const { unmount } = renderBanner();
     await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/snapshots/verify", {
-        snapshotIds: ["s1", "s2"],
-        mode: "sample",
-        percent: 10,
-      }),
+      expect(screen.getByTestId("verify-banner")).toHaveTextContent("/Applications: newest snapshot is 16h old"),
+    );
+
+    fireEvent.click(screen.getByText("Snapshot now"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/sources/upload?"), {}));
+
+    fireEvent.click(screen.getByTitle("Dismiss until this changes"));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/verify/checks/dismiss", { names: ["Snapshots are recent"] }),
     );
     unmount();
 
@@ -359,6 +359,28 @@ describe("HealthBanner", () => {
     renderBanner();
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId("verify-banner")).not.toBeInTheDocument();
+  });
+
+  it("falls back to re-running the full check for a repo-wide check with no single source", async () => {
+    axios.get.mockReset().mockImplementation((url) =>
+      Promise.resolve({
+        data:
+          url === "/api/v1/verify/status"
+            ? {
+                state: "failing",
+                since: "2026-10-23T10:00:00Z",
+                checks: [{ name: "Snapshots can be read", ok: false, detail: "unable to list manifests" }],
+              }
+            : { verifications: [], running: [] },
+      }),
+    );
+    axios.post.mockReset().mockResolvedValue({ data: {} });
+
+    renderBanner();
+    await waitFor(() => expect(screen.getByTestId("verify-banner")).toHaveTextContent("unable to list manifests"));
+
+    fireEvent.click(screen.getByText("Run full check"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/verify/run", {}));
   });
 
   it("stays out of the way when the status cannot be read", async () => {

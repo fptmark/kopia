@@ -11,6 +11,8 @@ import { historyUrl, loadSources, sourceString } from "../snapshots";
 import {
   cancelTask,
   failedWithMessage,
+  groupHealthCheckRuns,
+  healthCheckSources,
   isRunning,
   isSuccess,
   loadTaskErrors,
@@ -18,6 +20,7 @@ import {
   loadUpcomingTasks,
   shortTaskError,
   TASK_STATUSES,
+  TaskStatus,
   taskDescription,
   taskSource,
   taskStatus,
@@ -43,7 +46,10 @@ import {
 /** The status of a task: its badge, a running Verify's progress bar, and, for one that failed or skipped
  * files, the button that explains it. */
 function StatusCell({ task, onDetails, onCancel }) {
-  const s = taskStatus(task);
+  const s =
+    task.healthCheckGroup && task.groupCount > 1 && task.status === TaskStatus.FAILED
+      ? { kind: "error", text: "Failing · ongoing" }
+      : taskStatus(task);
   const hasError = failedWithMessage(task);
   const skipped = task.failedFiles > 0;
   const verifying = isRunning(task) && task.kind === "Verify";
@@ -107,7 +113,19 @@ function resolveTaskSource(task, sources) {
 function SrcCell({ task, sources }) {
   const r = resolveTaskSource(task, sources);
   if (!r) {
-    return <span className="nx-muted">{"—"}</span>;
+    const hcSources = task.healthCheckGroup ? healthCheckSources(task) : [];
+    if (hcSources.length === 0) {
+      return <span className="nx-muted">{"—"}</span>;
+    }
+    return (
+      <span className="nx-inline">
+        {hcSources.map((src) => (
+          <Link key={sourceString(src)} className="nx-chip" to={historyUrl(src)} title={"Open " + src.path}>
+            {lastPathSegment(src.path)}
+          </Link>
+        ))}
+      </span>
+    );
   }
   if (!r.source) {
     return (
@@ -217,7 +235,9 @@ function TaskHistory() {
 
   const first = state.data?.tasks ?? [];
   const olderTasks = older.key === key ? older.tasks.filter((t) => !first.some((f) => f.id === t.id)) : [];
-  const shown = [...first, ...olderTasks];
+  // grouping needs the server's own newest-first order, before the older page (already filtered above) is
+  // concatenated on, so a group never spans the boundary between the two.
+  const shown = [...groupHealthCheckRuns(first), ...groupHealthCheckRuns(olderTasks)];
   const total = state.data?.total ?? shown.length;
   const history = !!state.data?.history;
   const kinds = state.data?.kinds?.length ? state.data.kinds : [...new Set(first.map((t) => t.kind))];
@@ -281,7 +301,12 @@ function TaskHistory() {
       accessor: (t) => t.status,
       cell: (t) => <StatusCell task={t} onDetails={details} onCancel={(x) => cancelTask(x.id).then(state.refresh)} />,
     },
-    { id: "kind", header: "Kind", accessor: (t) => t.kind },
+    {
+      id: "kind",
+      header: "Kind",
+      accessor: (t) => t.kind,
+      cell: (t) => (t.healthCheckGroup ? "Health check" : t.kind),
+    },
     {
       id: "src",
       header: "Src",
@@ -305,6 +330,13 @@ function TaskHistory() {
             <span className="text-success" data-testid="task-cleared-inline">
               {" "}
               · cleared a previous failure
+            </span>
+          )}
+          {t.groupCount > 1 && (
+            <span className="nx-muted small" data-testid="task-group-subtext">
+              {" "}
+              · checked every ~10 min since <DateTimeText value={t.firstStartTime} /> · {t.groupCount} checks
+              collapsed into this row
             </span>
           )}
         </span>
