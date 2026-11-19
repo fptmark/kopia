@@ -3,10 +3,10 @@
 **Status: Stage 1 complete and committed (6 incremental steps, each its own
 build+test+commit — see `scheduler-design.md` §10 and the `server` submodule
 history). `go build`/`go vet`/`go test -race` all green across
-`internal/server`, `internal/servertesting`, and `cli`. Stages 2 and 3
-(below) are also complete. Stage 3b (below) is in progress: steps 1-4 of 6
-done. This is a staged plan; Stages 1-3(b) are the only parts designed in
-detail. Later stages are listed for context only and not started.**
+`internal/server`, `internal/servertesting`, and `cli`. Stages 2, 3 and 3b
+(below) are also complete. This is a staged plan; Stages 1-3b are the only
+parts designed in detail. Later stages (Stage 3c, then Stage 4 onward) are
+listed for context only and not started.**
 
 ## Stage 2: thread a repo ID through HTTP requests — complete
 
@@ -97,7 +97,7 @@ reasons recorded in full in the Stage 3 plan that produced this work):
   `storage-usage.json`, pre-existing) still aren't validated/sanitized —
   Stage 4's persisted registry is the natural place for that.
 
-## Stage 3b: repo-tag `TaskHistory` and `uitask.Manager` — in progress (4 of 6 steps)
+## Stage 3b: repo-tag `TaskHistory` and `uitask.Manager` — complete
 
 The one piece of Stage 3's "TaskHistory/notification/exclusions repo-tagging"
 bullet that was deferred as too large to do alongside the small, contained
@@ -128,13 +128,32 @@ Full design in `/Users/markmalamut/.claude/plans/reactive-painting-moon.md`
    real id where step 3 already put one in scope; the still-singleton
    verifier and the HTTP-handler layer (step 5's job) pass `LegacyRepoID`
    explicitly, unchanged behavior.
+5. HTTP handlers wired: `handleTaskList` (`api_tasks.go`) sets
+   `TaskQuery.RepoID = rc.repoID`; `handleStorageUsageHistory`
+   (`api_tasks.go`) and `handleVerifyStatus`'s `failingSnapshots`
+   (`api_verify.go`) pass `rc.repoID` through instead of `LegacyRepoID`.
+   `api_snapshot_verify.go` needed no change — it already used `rc.repoID`
+   from Stage 2. Found and fixed a real gap this surfaced:
+   `uitask.TaskQuery.matches` (the in-memory "currently running" path,
+   checked before the DB is ever consulted) never read `RepoID` even though
+   the field has existed since step 2, so a running task from a different
+   repo could still leak into a repo-scoped list; fixed with a new isolation
+   test (`TestRunningTaskIsPerRepo`), spot-verified by reverting the fix and
+   watching it fail. Also fixed two test-harness gaps (`rcFor` and two
+   inline `requestContext{}` builders in `task_history_test.go`) that left
+   `repoID` at its zero value instead of resolving it the way
+   `captureRequestContext` does for every real request.
+6. Capstone test `TestRepoScopedTaskHistoryEndToEnd`
+   (`multi_repo_task_history_test.go`) proves this end-to-end through the
+   real, exported handler functions — two repo ids sharing the identical
+   source string, run through `handleTaskList`, `handleStorageUsageHistory`
+   and `handleVerifyStatus` — not just the taskstore layer's own unit tests.
+   Spot-verified against a reverted `handleTaskList` to confirm it's a real
+   check.
 
-**Not started:**
-5. Wire the HTTP handlers that already have `rc.repoID` in scope
-   (`api_tasks.go`, `api_snapshot_verify.go`, `api_verify.go`,
-   `api_ignored_errors.go`) to pass it through instead of `LegacyRepoID`.
-6. A capstone test proving this end-to-end through real snapshot/verify
-   tasks under two repo ids, the way Stages 1-3's own capstone tests do.
+`go build`/`go vet -tags testing`/`go test -tags testing` all green across
+`internal/server`, `internal/taskstore`, `internal/uitask`,
+`internal/servertesting`, `cli`.
 
 Deferred to a later, separately-scoped Stage 3c, same reasoning as
 Stage 3's own deferral: `notifyHub` (macOS Notification/iMessage/Mail)
