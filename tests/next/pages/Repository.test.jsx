@@ -192,7 +192,7 @@ describe("repository helpers", () => {
 
   it("names the files a failed data check could not read, and loads all of them on request", async () => {
     const check = {
-      name: "Sample of stored data verifies",
+      name: "Snapshot data verifies",
       ok: false,
       detail: "7 of 900 files failed to read back; first: /Applications/A.app/x: bad",
       failureCount: 7,
