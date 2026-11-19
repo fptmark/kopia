@@ -72,6 +72,19 @@ const (
 	checkVerified = "Snapshot data verifies"
 )
 
+// isKnownCheck says whether name is one of the checks this build still computes -- used when loading
+// persisted state so a check renamed or removed across a deploy (see checkVerified's history) doesn't sit
+// in v.known forever showing an ever-staler result that nothing will ever refresh or clear again.
+func isKnownCheck(name string) bool {
+	for _, n := range verifyCheckOrder {
+		if n == name {
+			return true
+		}
+	}
+
+	return false
+}
+
 func checkRank(name string) int {
 	for i, n := range verifyCheckOrder {
 		if n == name {
@@ -385,7 +398,9 @@ func (v *verifier) loadState(ctx context.Context) {
 	defer v.mu.Unlock()
 
 	for _, c := range p.Checks {
-		v.known[c.Name] = c
+		if isKnownCheck(c.Name) {
+			v.known[c.Name] = c
+		}
 	}
 
 	v.status.Checks = sortedChecks(v.known)

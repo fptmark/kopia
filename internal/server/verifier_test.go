@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -299,6 +300,34 @@ func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
 	v3 := &verifier{srv: &Server{options: Options{UIPreferencesFile: prefs}, notifier: &recordingNotifier{}}, known: map[string]verifyCheck{}}
 	v3.loadState(ctx)
 	require.Empty(t, v3.getStatus().Checks)
+}
+
+// TestLoadStateDropsCheckNamesThisBuildNoLongerComputes covers a deploy that renames or removes a check
+// (like checkNewData/checkSample/checkRestore merging into checkVerified): a persisted entry under the old
+// name must not sit in v.known forever showing an ever-staler result nothing will ever refresh or clear.
+func TestLoadStateDropsCheckNamesThisBuildNoLongerComputes(t *testing.T) {
+	prefs := filepath.Join(t.TempDir(), "ui-preferences.json")
+	ctx := context.Background()
+
+	raw, err := json.Marshal(persistedVerifier{
+		Checks: []verifyCheck{
+			passed(checkReadable, "48 snapshots"),
+			passed("A random file restores identically", "stale from a previous build"),
+		},
+		State: "ok",
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(prefs), "verifier-state.json"), raw, 0o600))
+
+	v := &verifier{srv: &Server{options: Options{UIPreferencesFile: prefs}}, known: map[string]verifyCheck{}}
+	v.loadState(ctx)
+
+	names := make([]string, 0, len(v.getStatus().Checks))
+	for _, c := range v.getStatus().Checks {
+		names = append(names, c.Name)
+	}
+
+	require.Equal(t, []string{checkReadable}, names, "the obsolete name is dropped on load, not kept forever")
 }
 
 func TestTaskErrorSummaryIsNamesOnlyUnlikeFailedSummary(t *testing.T) {
