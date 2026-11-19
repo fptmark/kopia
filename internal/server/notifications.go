@@ -167,7 +167,8 @@ func (s *Server) buildSummary(_ context.Context, from, to time.Time, _ string) (
 
 	sum.Health = "not run"
 
-	if v := s.currentVerifier(); v != nil {
+	// LegacyRepoID: notifyHub's own repo-tagging is deferred to Stage 3c.
+	if v := s.currentVerifier(LegacyRepoID); v != nil {
 		if st := v.getStatus(); st.State == "failing" {
 			sum.Health = "failing"
 		} else if st.LastDeep != nil {

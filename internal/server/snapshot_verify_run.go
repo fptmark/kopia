@@ -306,7 +306,7 @@ func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.C
 		return errors.Errorf("%d of %d reads interrupted by a connection problem; not confirmed bad, will retry", res.Interrupted, res.Files)
 	}
 
-	if hv := s.currentVerifier(); hv != nil {
+	if hv := s.currentVerifier(id); hv != nil {
 		hv.clearIfVerified(ctx)
 	}
 

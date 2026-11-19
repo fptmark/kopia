@@ -10,8 +10,8 @@ import (
 	"github.com/kopia/kopia/internal/taskstore"
 )
 
-func (s *Server) currentVerifier() *verifier {
-	return s.verify.Load()
+func (s *Server) currentVerifier(id string) *verifier {
+	return s.verify.get(id)
 }
 
 // describeFailingVerification turns one failing taskstore.Verification into the banner's short badge and its
@@ -66,7 +66,7 @@ func handleVerifyStatus(_ context.Context, rc requestContext) (any, *apiError) {
 	}
 
 	st := serverapi.VerifyStatus{State: "unknown", Checks: []serverapi.VerifyCheck{}}
-	if v := srv.currentVerifier(); v != nil {
+	if v := srv.currentVerifier(rc.repoID); v != nil {
 		st = v.getStatus()
 	}
 
@@ -116,11 +116,11 @@ func handleVerifyDismiss(_ context.Context, rc requestContext) (any, *apiError) 
 // handleVerifyRun starts the full health check in the background.
 func handleVerifyRun(ctx context.Context, rc requestContext) (any, *apiError) {
 	srv, ok := rc.srv.(*Server)
-	if !ok || srv.currentVerifier() == nil {
+	if !ok || srv.currentVerifier(rc.repoID) == nil {
 		return nil, requestError(serverapi.ErrorNotConnected, "the health check is not running")
 	}
 
-	v := srv.currentVerifier()
+	v := srv.currentVerifier(rc.repoID)
 
 	go v.runDeep(context.WithoutCancel(ctx), "manual")
 

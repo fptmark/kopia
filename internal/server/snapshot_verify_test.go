@@ -380,7 +380,7 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 
 func TestNewDataHealthCheckFailsForADayAfterABadReadBack(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
-	v := &verifier{srv: s}
+	v := &verifier{id: LegacyRepoID, srv: s}
 
 	_, ok := v.newDataCheck()
 	require.False(t, ok, "no results: no row")
@@ -408,7 +408,7 @@ func TestNewDataHealthCheckFailsForADayAfterABadReadBack(t *testing.T) {
 
 func TestNewDataHealthCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
-	v := &verifier{srv: s}
+	v := &verifier{id: LegacyRepoID, srv: s}
 
 	id, _, err := h.RecordVerification(taskstore.Verification{
 		RepoID: LegacyRepoID, SnapshotID: "s1", Source: "u@h:/Applications", Mode: taskstore.VerifyModeNew,

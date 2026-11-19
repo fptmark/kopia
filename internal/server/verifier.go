@@ -149,9 +149,7 @@ func freshnessLimit(p policy.SchedulingPolicy) time.Duration {
 
 // limitFor returns the freshness limit of a source, following its current schedule.
 func (v *verifier) limitFor(src snapshot.SourceInfo) time.Duration {
-	// verify is still Server-scoped, single-repo (see its doc comment in server.go), so it always targets
-	// LegacyRepoID -- the same existing, documented limitation, not a new one.
-	if sm, ok := v.srv.snapshotAllSourceManagers(LegacyRepoID)[src]; ok {
+	if sm, ok := v.srv.snapshotAllSourceManagers(v.id)[src]; ok {
 		return freshnessLimit(sm.Status().SchedulingPolicy)
 	}
 
@@ -439,6 +437,7 @@ func sampleVerify(ctx context.Context, rep repo.Repository, roots map[snapshot.S
 
 // verifier runs the health checks of one connected repository.
 type verifier struct {
+	id  string
 	srv *Server
 	rep repo.Repository
 
@@ -552,10 +551,10 @@ func sortedChecks(known map[string]verifyCheck) []verifyCheck {
 	return all
 }
 
-func startVerifier(ctx context.Context, srv *Server, rep repo.Repository) *verifier {
+func startVerifier(ctx context.Context, srv *Server, id string, rep repo.Repository) *verifier {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 
-	v := &verifier{srv: srv, rep: rep, cancel: cancel, known: map[string]verifyCheck{}}
+	v := &verifier{id: id, srv: srv, rep: rep, cancel: cancel, known: map[string]verifyCheck{}}
 
 	now := clock.Now()
 	v.status = serverapi.VerifyStatus{Enabled: true, State: "unknown"}
@@ -723,7 +722,7 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 
 	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.srv.ignoredErrors())...)
 
-	if c, ok := v.srv.exclusionCheck(ctx, LegacyRepoID, v.rep); ok {
+	if c, ok := v.srv.exclusionCheck(ctx, v.id, v.rep); ok {
 		checks = append(checks, c)
 	}
 
@@ -771,7 +770,7 @@ func (v *verifier) runDeep(ctx context.Context, why string) {
 	taskID := ""
 
 	//nolint:errcheck // a failed check is reported through the checks, the task error only marks the task FAILED
-	_ = v.srv.taskmgr.Run(ctx, LegacyRepoID, "Verify", "Backup health check ("+why+")", func(ctx context.Context, ctrl uitask.Controller) error {
+	_ = v.srv.taskmgr.Run(ctx, v.id, "Verify", "Backup health check ("+why+")", func(ctx context.Context, ctrl uitask.Controller) error {
 		taskID = ctrl.CurrentTaskID()
 		checks = v.deepChecks(ctx, ctrl)
 
@@ -837,8 +836,7 @@ func (v *verifier) newDataCheck() (verifyCheck, bool) {
 
 	since := clock.Now().Add(-verifyNewDataWindow)
 
-	// LegacyRepoID -- verify stays Server-wide/single-repo, same documented limitation as elsewhere in this file.
-	total, bad, err := h.NewDataVerificationCounts(LegacyRepoID, since)
+	total, bad, err := h.NewDataVerificationCounts(v.id, since)
 	if err != nil {
 		return failed(checkNewData, "unable to read the results: "+err.Error()), true
 	}
@@ -858,7 +856,7 @@ func (v *verifier) newDataCheck() (verifyCheck, bool) {
 func (v *verifier) newDataFailure(h *taskstore.Store, since time.Time, bad, total int64) verifyCheck {
 	detail := fmt.Sprintf("%d of %d read-backs in the last 24 hours found data that does not read back", bad, total)
 
-	failing, err := h.FailingNewDataVerifications(LegacyRepoID, since)
+	failing, err := h.FailingNewDataVerifications(v.id, since)
 	if err != nil || len(failing) == 0 {
 		return failed(checkNewData, detail+" (History page, Verified column)")
 	}
@@ -923,7 +921,7 @@ func (v *verifier) sampleCheck(ctx context.Context, ctrl uitask.Controller, late
 		}
 
 		rec := taskstore.Verification{
-			RepoID:     LegacyRepoID, // verify stays Server-wide/single-repo, same documented limitation as elsewhere in this file
+			RepoID:     v.id,
 			SnapshotID: string(e.Manifest.ID), Source: e.Manifest.Source.String(), Mode: taskstore.VerifyModeSample, Percent: verifySamplePercent,
 			StartedAt: e.Started, FinishedAt: e.Finished, OK: r.Errors == 0, TaskSeq: taskSeq,
 			Files: r.Files, Bytes: r.Bytes, ReadFiles: r.ReadFiles, ReadBytes: r.ReadBytes, ErrorCount: r.Errors,
@@ -1109,7 +1107,7 @@ func (v *verifier) finish(ctx context.Context, checks []verifyCheck, deep bool) 
 	if notifyNow {
 		if !deep {
 			//nolint:errcheck
-			_ = v.srv.taskmgr.Run(ctx, LegacyRepoID, "Verify", "Backup health check (problem found)", func(ctx context.Context, _ uitask.Controller) error {
+			_ = v.srv.taskmgr.Run(ctx, v.id, "Verify", "Backup health check (problem found)", func(ctx context.Context, _ uitask.Controller) error {
 				for _, c := range checks {
 					if c.OK {
 						continue

@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -99,23 +98,19 @@ type Server struct {
 	// +checklocks:parallelSnapshotsMutex
 	pendingMultiSnapshotStatus notifydata.MultiSnapshotStatus
 
-	// verify is read lock-free (currentVerifier is called from deep inside code that already holds
-	// serverMutex as a writer, e.g. syncSourcesLocked via sourceManager scheduling) -- an RLock there
-	// would deadlock against serverMutex's own non-reentrant Lock. Writes still happen only inside
-	// setRepositoryLocked, which already serializes them under the write lock. Deliberately NOT moved into
-	// connectedRepo/s.repos: that's a plain map, so reading it lock-free (as currentVerifier's callers
-	// require) would race against ConnectRepo/DisconnectRepo's writes. Stays Server-scoped, single-repo --
-	// unlike maint, this is a real known limitation, not just unexercised: connecting a second id while
-	// EnableVerifier is on and a first id is already connected would leak the first repo's verifier and
-	// misattribute its stop to whichever id disconnects next. Safe today only because nothing real ever
-	// connects a second id (Stage 1's documented invariant); a later stage must solve this properly before
-	// that invariant can be relaxed.
-	verify atomic.Pointer[verifier]
+	// verify holds one *verifier per connected repo id, keyed the same way s.repos is. It is its own
+	// verifierRegistry (a dedicated RWMutex, never serverMutex) rather than a field on connectedRepo,
+	// because currentVerifier is called from deep inside code that already holds serverMutex as a writer
+	// (e.g. syncSourcesLocked via sourceManager scheduling) -- an RLock against serverMutex there would
+	// deadlock against serverMutex's own non-reentrant Lock, which a plain field on the s.repos map would
+	// require. verifierRegistry's own mutex has no such caller, so get/set/delete are always safe. Writes
+	// still happen only inside setRepositoryLocked, under serverMutex's write lock, same as before.
+	verify verifierRegistry
 
 	// snapVerifs tracks the read-back verifications of single snapshots that are queued or running. Stays
-	// Server-scoped: unlike maint/verify it has no connect/disconnect lifecycle of its own (nothing ever
-	// reassigns it), so it isn't corrupted by multiple connects the way verify is -- just not yet scoped
-	// per-repo the way the "one at a time, same storage" reasoning behind it eventually calls for.
+	// Server-scoped: it has no connect/disconnect lifecycle of its own (nothing ever reassigns it) -- just
+	// not yet scoped per-repo the way the "one at a time, same storage" reasoning behind it eventually
+	// calls for.
 	snapVerifs snapVerifyRegistry
 
 	// notifier receives events for the notification destinations; notifyHub is the real one (nil in tests).
@@ -154,8 +149,9 @@ type Server struct {
 // nested here (rather than keyed server-wide by a new composite {repo, SourceInfo}/{repo, object.ID} type)
 // so that two different repos producing the same SourceInfo or object.ID can never collide, and so a
 // per-repo teardown is just dropping the whole struct. maint lives here too -- every access already goes
-// through serverMutex, so nothing stops it being per-repo like rep/sourceManagers/mounts. verify and
-// snapVerifs deliberately do NOT live here -- see the doc comments on Server.verify/Server.snapVerifs.
+// through serverMutex, so nothing stops it being per-repo like rep/sourceManagers/mounts. verify is kept
+// per-id in its own verifierRegistry instead (see Server.verify's doc comment) so it stays readable without
+// serverMutex; snapVerifs deliberately does NOT live here -- see Server.snapVerifs's doc comment.
 type connectedRepo struct {
 	id    string
 	rep   repo.Repository
@@ -163,6 +159,44 @@ type connectedRepo struct {
 
 	sourceManagers map[snapshot.SourceInfo]*sourceManager
 	mounts         map[object.ID]mount.Controller
+}
+
+// verifierRegistry is a small id-keyed map with its own mutex (never serverMutex -- see Server.verify's
+// doc comment), so a *verifier can be looked up for a specific repo id without the clobbering that a single
+// shared slot had, and without the deadlock risk that storing it inside the serverMutex-guarded s.repos map
+// would have.
+type verifierRegistry struct {
+	mu sync.RWMutex
+	m  map[string]*verifier
+}
+
+func (r *verifierRegistry) get(id string) *verifier {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	return r.m[id]
+}
+
+func (r *verifierRegistry) set(id string, v *verifier) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.m == nil {
+		r.m = map[string]*verifier{}
+	}
+
+	r.m[id] = v
+}
+
+// delete removes and returns id's verifier, or nil if it had none.
+func (r *verifierRegistry) delete(id string) *verifier {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	v := r.m[id]
+	delete(r.m, id)
+
+	return v
 }
 
 // LegacyRepoID is the fixed ID every repo connects under today, since nothing yet lets more than one repo
@@ -778,9 +812,8 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 			existing.maint.stop(ctx)
 		}
 
-		if v := s.verify.Load(); v != nil {
+		if v := s.verify.delete(id); v != nil {
 			v.stop()
-			s.verify.Store(nil)
 		}
 
 		delete(s.repos, id)
@@ -810,7 +843,7 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 	cr.maint = maybeStartMaintenanceManager(ctx, id, rep, s, s.options.MinMaintenanceInterval)
 
 	if s.options.EnableVerifier {
-		s.verify.Store(startVerifier(ctx, s, rep))
+		s.verify.set(id, startVerifier(ctx, s, id, rep))
 	}
 
 	// the scheduler itself is started once in New() and stopped only in Close() -- it runs for the whole
