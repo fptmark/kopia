@@ -4,9 +4,9 @@
 build+test+commit — see `scheduler-design.md` §10 and the `server` submodule
 history). `go build`/`go vet`/`go test -race` all green across
 `internal/server`, `internal/servertesting`, and `cli`. Stages 2 and 3
-(below) are also complete. This is a staged plan; Stages 1-3 are the only
-parts designed in detail. Later stages are listed for context only and not
-started.**
+(below) are also complete. Stage 3b (below) is in progress: steps 1-4 of 6
+done. This is a staged plan; Stages 1-3(b) are the only parts designed in
+detail. Later stages are listed for context only and not started.**
 
 ## Stage 2: thread a repo ID through HTTP requests — complete
 
@@ -96,6 +96,50 @@ reasons recorded in full in the Stage 3 plan that produced this work):
 - ID-derived filenames (now also used by storage-usage's per-repo
   `storage-usage.json`, pre-existing) still aren't validated/sanitized —
   Stage 4's persisted registry is the natural place for that.
+
+## Stage 3b: repo-tag `TaskHistory` and `uitask.Manager` — in progress (4 of 6 steps)
+
+The one piece of Stage 3's "TaskHistory/notification/exclusions repo-tagging"
+bullet that was deferred as too large to do alongside the small, contained
+fixes: `taskstore.Store` (the SQLite database behind `TaskHistory`) had zero
+repo-id column, and `uitask.Manager` had no repo concept in its own API.
+Full design in `/Users/markmalamut/.claude/plans/reactive-painting-moon.md`
+(a plan-mode file, not part of this repo).
+
+**Done and committed** (`server` repo, `custom` branch):
+1. `schemaV10` — `repo_id` column on `tasks`, `snapshot_verifications`,
+   `storage_usage` (the three tables with no other way to tell which
+   connected repo a row belongs to); existing rows backfill to `"default"`
+   (`LegacyRepoID`'s literal value). `storage_usage`'s primary key changes
+   from `computed_at` alone to `(repo_id, computed_at)`.
+2. `uitask.Info.RepoID` / `uitask.TaskQuery.RepoID`.
+3. `id` threaded into `sourceManager`, `runSnapshotTask`,
+   `srvMaintenance`/`runMaintenanceTask`, and the verifier's existing
+   `LegacyRepoID` call sites.
+4. `taskstore.Store`'s methods pick up `repo_id`: `Verification`/
+   `StorageUsage` carry a `RepoID`; `TaskStarted`/`TaskFinished` record it;
+   `FailingVerifications`, `NewDataVerificationCounts`,
+   `FailingNewDataVerifications`, `LastVerificationOfSource`,
+   `StorageUsageHistory`, `LatestSnapshotErrors`, and `ListTasks`'s
+   `TaskQuery.RepoID` filter all scope by it now. One new isolation test per
+   changed query (two repo ids, a colliding source string, asserting no
+   cross-repo leak) — `LatestSnapshotErrors` and the `ListTasks` repo filter
+   had no test coverage at all before this. Every real call site threads a
+   real id where step 3 already put one in scope; the still-singleton
+   verifier and the HTTP-handler layer (step 5's job) pass `LegacyRepoID`
+   explicitly, unchanged behavior.
+
+**Not started:**
+5. Wire the HTTP handlers that already have `rc.repoID` in scope
+   (`api_tasks.go`, `api_snapshot_verify.go`, `api_verify.go`,
+   `api_ignored_errors.go`) to pass it through instead of `LegacyRepoID`.
+6. A capstone test proving this end-to-end through real snapshot/verify
+   tasks under two repo ids, the way Stages 1-3's own capstone tests do.
+
+Deferred to a later, separately-scoped Stage 3c, same reasoning as
+Stage 3's own deferral: `notifyHub` (macOS Notification/iMessage/Mail)
+repo-tagging, which needs the `verifier`-singleton precondition fixed
+first (see the Stage 1 completion notes below).
 
 ### Stage 1 completion notes (deviations from the original sketch, and why)
 
