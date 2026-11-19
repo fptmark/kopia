@@ -3,13 +3,11 @@
 **Status: Stage 1 complete and committed (6 incremental steps, each its own
 build+test+commit — see `scheduler-design.md` §10 and the `server` submodule
 history). `go build`/`go vet`/`go test -race` all green across
-`internal/server`, `internal/servertesting`, and `cli`. Stages 2, 3 and 3b
-(below) are also complete, and so is Stage 3b's own precondition for Stage
-3c: the `verifier`-singleton fix (see its own note at the end of the Stage
-3b section). Stage 3c itself (`notifyHub`'s own repo-tagging) is not yet
-started. This is a staged plan; Stages 1-3b plus the verifier fix are the
-only parts designed in detail. Later stages (Stage 3c, then Stage 4 onward)
-are listed for context only and not started.**
+`internal/server`, `internal/servertesting`, and `cli`. Stages 2, 3, 3b and
+3c (below) are all complete, including Stage 3b's own precondition for 3c
+(the `verifier`-singleton fix). This is a staged plan; Stages 1-3c are the
+only parts designed in detail. Later stages (Stage 4 onward) are listed for
+context only and not started.**
 
 ## Stage 2: thread a repo ID through HTTP requests — complete
 
@@ -158,11 +156,11 @@ Full design in `/Users/markmalamut/.claude/plans/reactive-painting-moon.md`
 `internal/server`, `internal/taskstore`, `internal/uitask`,
 `internal/servertesting`, `cli`.
 
-Deferred to a later, separately-scoped Stage 3c, same reasoning as
-Stage 3's own deferral: `notifyHub` (macOS Notification/iMessage/Mail)
+Originally deferred to a later, separately-scoped Stage 3c, same reasoning
+as Stage 3's own deferral: `notifyHub` (macOS Notification/iMessage/Mail)
 repo-tagging. It needed the `verifier`-singleton precondition fixed first
-(see the Stage 1 completion notes below) — **that precondition is now
-fixed** (`server` commit `5c4ef677`): `Server.verify` was one shared
+(see the Stage 1 completion notes below) — **that precondition is fixed**
+(`server` commit `5c4ef677`): `Server.verify` was one shared
 `atomic.Pointer[verifier]`, so connecting a second repo id silently
 clobbered the first repo's verifier (leaked goroutine, disconnects
 misattributed to whichever verifier was in the slot). Replaced with
@@ -174,8 +172,50 @@ otherwise have one repo's verifier silently read/write another repo's
 scheduling policy and verification data. Proven with a new capstone test,
 `TestConnectRepoKeepsTwoVerifiersSeparate` (`verifier_multi_repo_test.go`),
 spot-verified by reverting the registry to a single shared slot and
-watching it fail. Stage 3c itself (`notifyHub`'s own repo-tagging) is not
-started by this fix.
+watching it fail.
+
+## Stage 3c: tag notifyHub's audit log with repo id — complete
+
+**The key design question, put to the user and decided (2026-11-19)**:
+notifyHub's destinations config (`notification-destinations.json`) stays
+one server-wide file regardless — same as exclusion/ignore rules in Stage
+3, not a per-repo concern. The real choice was whether the *digest and
+repeat-suppression* should become per-repo once a second repo connects.
+**The user chose to keep these combined**: one shared daily/weekly digest
+and one shared repeat-suppression window across every connected repo,
+exactly like today. Only the per-event audit log gains a repo id, purely
+informational (so the History page can show which repo an event came
+from) — **this is a deliberate decision, not an oversight**: don't "finish"
+this later by splitting the digest/repeat state per repo without asking
+again first.
+
+**What shipped** (`server` commit `7113665f`):
+- `notification_log` gains a `repo_id` column (`schemaV11`); `notification_state`/
+  `notification_repeat` are untouched.
+- `notifyhub.Event`/`Entry` and `taskstore.NotificationEntry` carry
+  `RepoID`, threaded from the 4 emission call sites
+  (`emitSnapshotOutcome`, `watchRepositoryOpen`, `runMaintenanceTask`,
+  `verifier.finish` — the latter two needed zero signature change, thanks
+  to the verifier fix already giving them a real id in scope) through
+  `Hub.dispatch`/`deliver` to the stored row. It never reaches a rendered
+  message's title or body.
+- New capstone test, `TestFailuresFromDifferentReposShareTheRepeatSuppressionWindow`
+  (`internal/notifyhub/notifyhub_test.go`), proves both halves of the
+  decision in one test: two repos' entries carry their own distinct repo
+  ids, while an identical failure from a second repo is still suppressed by
+  the first repo's still-open repeat window. Spot-verified by reverting the
+  `RepoID` threading and watching the id assertion fail.
+- Corrected two assumptions the original plan doc carried, found during
+  investigation: `buildSummary`'s trailing `_ string` param is `freq` (from
+  `Hub.Digest`'s own signature), not a reserved repo-id slot — it stays
+  unparameterized by repo id, consistent with the digest staying combined.
+  And pushover/webhook are a wholly separate, already-repo-safe system
+  (`notifyprofile`, stored as repo manifests) — not part of `notifyhub` at
+  all, which only covers mac/imessage/email via AppleScript.
+
+`go build`/`go vet -tags testing`/`go test -tags testing` all green across
+`internal/server`, `internal/taskstore`, `internal/notifyhub`,
+`internal/uitask`, `cli`.
 
 ### Stage 1 completion notes (deviations from the original sketch, and why)
 
