@@ -419,6 +419,7 @@ describe("Policy page", () => {
     renderPage();
     await waitFor(() => expect(screen.getByTestId("tab-schedule")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("tab-schedule"));
+    fireEvent.click(screen.getByLabelText("At specific times of day"));
     fireEvent.change(screen.getByLabelText("Times of day"), { target: { value: "noon" } });
     fireEvent.click(screen.getByTestId("button-save"));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Invalid time of day: 'noon'"));
@@ -468,7 +469,7 @@ describe("Policy page", () => {
     );
   });
 
-  it("auto-verifies right after each snapshot, off by default", async () => {
+  it("auto-verifies right after each snapshot, inheriting by default", async () => {
     serve({ policy: { retention: { keepDaily: 7 } } });
     renderPage();
     await waitFor(() => expect(screen.getByTestId("tab-schedule")).toBeInTheDocument());
@@ -476,7 +477,7 @@ describe("Policy page", () => {
     await waitFor(() => expect(screen.getByTestId("policy-scheduling.afterSnapshotVerify")).toBeInTheDocument());
 
     const row = screen.getByTestId("policy-scheduling.afterSnapshotVerify");
-    expect(within(row).getByLabelText("Off")).toBeChecked();
+    expect(within(row).getByLabelText("Inherit")).toBeChecked();
 
     fireEvent.click(within(row).getByLabelText("Data added"));
     fireEvent.click(screen.getByTestId("button-save"));

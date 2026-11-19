@@ -179,7 +179,9 @@ function ScheduleControl({ field, policy, onChange }) {
   const interval = getPath(policy, field.path);
   const times = getPath(policy, field.altPath);
   const manual = field.manualPath && getPath(policy, field.manualPath);
-  const [mode, setMode] = useState(() => (manual ? "off" : interval ? "interval" : "times"));
+  const [mode, setMode] = useState(() =>
+    manual ? "off" : interval ? "interval" : times?.length ? "times" : "inherit",
+  );
   const name = "sched-" + field.path;
 
   const choose = (next) => {
@@ -197,6 +199,14 @@ function ScheduleControl({ field, policy, onChange }) {
 
   return (
     <div className="nx-stack">
+      <Form.Check
+        type="radio"
+        id={name + "-inherit"}
+        name={name}
+        label="Inherit"
+        checked={mode === "inherit"}
+        onChange={() => choose("inherit")}
+      />
       {field.manualPath && (
         <Form.Check
           type="radio"
@@ -260,7 +270,9 @@ function ScheduleControl({ field, policy, onChange }) {
 function AfterVerifyControl({ field, policy, onChange }) {
   const raw = getPath(policy, field.path);
   const storedPercent = getPath(policy, field.percentPath);
-  const [mode, setMode] = useState(() => (raw === "new" ? "new" : raw === "sample" || raw === "full" ? "sample" : "off"));
+  const [mode, setMode] = useState(() =>
+    raw === undefined ? "inherit" : raw === "new" ? "new" : raw === "sample" || raw === "full" ? "sample" : "off",
+  );
   const [percent, setPercent] = useState(() => (raw === "full" ? 100 : storedPercent || 10));
   const name = "averify-" + field.path;
 
@@ -269,6 +281,9 @@ function AfterVerifyControl({ field, policy, onChange }) {
     if (next === "sample") {
       onChange(field.path, percent >= 100 ? "full" : "sample");
       onChange(field.percentPath, percent);
+    } else if (next === "inherit") {
+      onChange(field.path, undefined);
+      onChange(field.percentPath, undefined);
     } else {
       onChange(field.path, next);
       onChange(field.percentPath, undefined);
@@ -283,6 +298,14 @@ function AfterVerifyControl({ field, policy, onChange }) {
 
   return (
     <div className="nx-stack">
+      <Form.Check
+        type="radio"
+        id={name + "-inherit"}
+        name={name}
+        label="Inherit"
+        checked={mode === "inherit"}
+        onChange={() => choose("inherit")}
+      />
       <Form.Check type="radio" id={name + "-off"} name={name} label="Off" checked={mode === "off"} onChange={() => choose("off")} />
       <Form.Check
         type="radio"
