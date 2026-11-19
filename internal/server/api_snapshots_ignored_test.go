@@ -82,18 +82,25 @@ func TestSourceOverdueUsesTheHealthCheckLimit(t *testing.T) {
 		}
 	}
 
+	noRun := time.Time{}
+
 	hourly := policy.SchedulingPolicy{IntervalSeconds: 3600}
-	require.False(t, sourceOverdue(status(2*time.Hour, hourly, "IDLE"), now))
-	require.True(t, sourceOverdue(status(3*time.Hour+time.Minute, hourly, "IDLE"), now))
-	require.False(t, sourceOverdue(status(30*time.Hour, hourly, "PAUSED"), now))
+	require.False(t, sourceOverdue(status(2*time.Hour, hourly, "IDLE"), noRun, now))
+	require.True(t, sourceOverdue(status(3*time.Hour+time.Minute, hourly, "IDLE"), noRun, now))
+	require.False(t, sourceOverdue(status(30*time.Hour, hourly, "PAUSED"), noRun, now))
 
 	// the schedules the old copy of this rule in the UI did not know about
 	daily := policy.SchedulingPolicy{TimesOfDay: []policy.TimeOfDay{{Hour: 3}}}
-	require.False(t, sourceOverdue(status(25*time.Hour, daily, "IDLE"), now))
-	require.True(t, sourceOverdue(status(27*time.Hour, daily, "IDLE"), now))
-	require.False(t, sourceOverdue(status(7*24*time.Hour, policy.SchedulingPolicy{Manual: true}, "IDLE"), now))
+	require.False(t, sourceOverdue(status(25*time.Hour, daily, "IDLE"), noRun, now))
+	require.True(t, sourceOverdue(status(27*time.Hour, daily, "IDLE"), noRun, now))
+	require.False(t, sourceOverdue(status(7*24*time.Hour, policy.SchedulingPolicy{Manual: true}, "IDLE"), noRun, now))
 
-	require.False(t, sourceOverdue(&serverapi.SourceStatus{SchedulingPolicy: hourly}, now))
+	require.False(t, sourceOverdue(&serverapi.SourceStatus{SchedulingPolicy: hourly}, noRun, now))
+
+	// IgnoreIdenticalSnapshots: the saved manifest alone looks overdue, but a successful skip-as-unchanged
+	// run more recent than it (and within the limit) must count, same as checkFreshness's own fallback.
+	require.False(t, sourceOverdue(status(9*time.Hour, hourly, "IDLE"), now.Add(-20*time.Minute), now))
+	require.True(t, sourceOverdue(status(9*time.Hour, hourly, "IDLE"), now.Add(-9*time.Hour), now), "a lastRun that is itself stale is still overdue")
 }
 
 func TestReportSeesNoFailuresWhenEveryOneIsIgnored(t *testing.T) {

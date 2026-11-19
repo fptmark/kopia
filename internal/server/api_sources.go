@@ -30,7 +30,7 @@ func handleSourcesList(_ context.Context, rc requestContext) (any, *apiError) {
 	for src, v := range rc.srv.snapshotAllSourceManagers(rc.repoID) {
 		if sourceMatchesURLFilter(src, rc.req.URL.Query()) {
 			st := v.Status()
-			st.Overdue = sourceOverdue(st, clock.Now())
+			st.Overdue = sourceOverdue(st, v.lastRun(), clock.Now())
 			markSourceIgnoredFailures(rc, st)
 			resp.Sources = append(resp.Sources, st)
 		}
@@ -117,12 +117,19 @@ func markSourceIgnoredFailures(rc requestContext, st *serverapi.SourceStatus) {
 	st.LastSnapshot = &m
 }
 
-// sourceOverdue says whether the newest snapshot of the source is older than its schedule allows. It uses the
-// same limit as the backup health check, so the two always agree.
-func sourceOverdue(st *serverapi.SourceStatus, now time.Time) bool {
+// sourceOverdue says whether the source is older than its schedule allows. It uses the same limit, and the
+// same last-run fallback for a successful IgnoreIdenticalSnapshots skip, as the backup health check's own
+// checkFreshness, so the two always agree -- lastRun is the sourceManager's own lastRun(), separate from
+// st.LastSnapshot because a skipped-as-unchanged run never saves a new manifest.
+func sourceOverdue(st *serverapi.SourceStatus, lastRun, now time.Time) bool {
 	if st.Status == "PAUSED" || st.LastSnapshot == nil {
 		return false
 	}
 
-	return now.Sub(st.LastSnapshot.StartTime.ToTime()) > freshnessLimit(st.SchedulingPolicy)
+	basis := st.LastSnapshot.StartTime.ToTime()
+	if lastRun.After(basis) {
+		basis = lastRun
+	}
+
+	return now.Sub(basis) > freshnessLimit(st.SchedulingPolicy)
 }
