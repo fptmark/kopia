@@ -18,6 +18,7 @@ type Provider interface {
 // Entry is the outcome of delivering one notification, for the audit log.
 type Entry struct {
 	At          time.Time
+	RepoID      string // purely informational, carried over from the Event that triggered it
 	Destination string
 	Event       string
 	Mode        string // now or summary
@@ -288,7 +289,7 @@ func (h *Hub) dispatch(ctx context.Context, ds []Destination, e Event) {
 		go func() {
 			defer h.wg.Done()
 
-			h.deliver(ctx, d, string(e.ID), "now", title, body)
+			h.deliver(ctx, d, string(e.ID), e.RepoID, "now", title, body)
 		}()
 	}
 }
@@ -296,7 +297,7 @@ func (h *Hub) dispatch(ctx context.Context, ds []Destination, e Event) {
 // Wait blocks until every delivery started by Emit or CheckSummaries has finished.
 func (h *Hub) Wait() { h.wg.Wait() }
 
-func (h *Hub) deliver(ctx context.Context, d Destination, event, mode, title, body string) {
+func (h *Hub) deliver(ctx context.Context, d Destination, event, repoID, mode, title, body string) {
 	delays := h.RetryDelays
 	if delays == nil {
 		delays = DefaultRetryDelays
@@ -316,7 +317,7 @@ func (h *Hub) deliver(ctx context.Context, d Destination, event, mode, title, bo
 		h.sleep(ctx, delays[attempts-1])
 	}
 
-	e := Entry{At: h.now(), Destination: d.ID, Event: event, Mode: mode, Status: "sent", Attempts: attempts}
+	e := Entry{At: h.now(), RepoID: repoID, Destination: d.ID, Event: event, Mode: mode, Status: "sent", Attempts: attempts}
 	if err != nil {
 		e.Status, e.Error = "failed", err.Error()
 		h.logf("notifications: %v to %v failed after %d attempts: %v", event, d.Name, attempts, err)
@@ -456,7 +457,7 @@ func (h *Hub) CheckSummaries(ctx context.Context) {
 		go func() {
 			defer h.wg.Done()
 
-			h.deliver(ctx, d, "summary", "summary", title, body)
+			h.deliver(ctx, d, "summary", "", "summary", title, body)
 		}()
 	}
 }

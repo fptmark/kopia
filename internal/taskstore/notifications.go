@@ -7,9 +7,12 @@ import (
 	"github.com/pkg/errors"
 )
 
-// NotificationEntry is one attempt to deliver a notification.
+// NotificationEntry is one attempt to deliver a notification. RepoID is purely informational (the History
+// page's own display, same digest/repeat-suppression across every connected repo either way) -- see
+// multi-repo-implementation-plan.md's Stage 3c notes.
 type NotificationEntry struct {
 	SentAt      time.Time `json:"sentAt"`
+	RepoID      string    `json:"repoId"`
 	Destination string    `json:"destination"`
 	Event       string    `json:"event"`
 	Mode        string    `json:"mode"`
@@ -21,19 +24,19 @@ type NotificationEntry struct {
 // RecordNotification keeps the outcome of delivering a notification.
 func (s *Store) RecordNotification(e NotificationEntry) error {
 	_, err := s.db.Exec(
-		`INSERT INTO notification_log (sent_at, destination, event, mode, status, attempts, error) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		e.SentAt.UnixNano(), e.Destination, e.Event, e.Mode, e.Status, e.Attempts, e.Error)
+		`INSERT INTO notification_log (sent_at, repo_id, destination, event, mode, status, attempts, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.SentAt.UnixNano(), e.RepoID, e.Destination, e.Event, e.Mode, e.Status, e.Attempts, e.Error)
 
 	return errors.Wrap(err, "unable to record notification")
 }
 
-// Notifications returns the recorded notifications, newest first.
+// Notifications returns the recorded notifications, newest first, across every connected repo.
 func (s *Store) Notifications(limit int) ([]NotificationEntry, error) {
 	if limit <= 0 {
 		limit = defaultListLimit
 	}
 
-	rows, err := s.db.Query(`SELECT sent_at, destination, event, mode, status, attempts, error FROM notification_log ORDER BY sent_at DESC, seq DESC LIMIT ?`, limit)
+	rows, err := s.db.Query(`SELECT sent_at, repo_id, destination, event, mode, status, attempts, error FROM notification_log ORDER BY sent_at DESC, seq DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read notification log")
 	}
@@ -48,7 +51,7 @@ func (s *Store) Notifications(limit int) ([]NotificationEntry, error) {
 			at int64
 		)
 
-		if err := rows.Scan(&at, &e.Destination, &e.Event, &e.Mode, &e.Status, &e.Attempts, &e.Error); err != nil {
+		if err := rows.Scan(&at, &e.RepoID, &e.Destination, &e.Event, &e.Mode, &e.Status, &e.Attempts, &e.Error); err != nil {
 			return nil, errors.Wrap(err, "unable to read notification log")
 		}
 

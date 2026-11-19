@@ -1085,7 +1085,7 @@ func (v *verifier) finish(ctx context.Context, checks []verifyCheck, deep bool) 
 
 	v.saveState(ctx, saved)
 
-	ev := notifyhub.Event{ID: notifyhub.EventHealth, Since: since, Recovered: bad == ""}
+	ev := notifyhub.Event{ID: notifyhub.EventHealth, RepoID: v.id, Since: since, Recovered: bad == ""}
 
 	for _, c := range checks {
 		if !c.OK {

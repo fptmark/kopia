@@ -560,9 +560,11 @@ func TestReadableViewsForTheCommandLine(t *testing.T) {
 func TestNotificationLogKeepsNewestFirst(t *testing.T) {
 	s, _ := openStore(t)
 
+	repoIDs := []string{"repo-a", "repo-b"}
+
 	for i, status := range []string{"sent", "failed"} {
 		require.NoError(t, s.RecordNotification(taskstore.NotificationEntry{
-			SentAt: t0.Add(time.Duration(i) * time.Hour), Destination: "iphone", Event: "failed", Mode: "now", Status: status, Attempts: i + 1, Error: "e",
+			SentAt: t0.Add(time.Duration(i) * time.Hour), RepoID: repoIDs[i], Destination: "iphone", Event: "failed", Mode: "now", Status: status, Attempts: i + 1, Error: "e",
 		}))
 	}
 
@@ -572,6 +574,8 @@ func TestNotificationLogKeepsNewestFirst(t *testing.T) {
 	require.Equal(t, "failed", got[0].Status)
 	require.Equal(t, 2, got[0].Attempts)
 	require.True(t, got[0].SentAt.Equal(t0.Add(time.Hour)))
+	require.Equal(t, "repo-b", got[0].RepoID, "the repo id round-trips, it is not dropped or merged across repos")
+	require.Equal(t, "repo-a", got[1].RepoID)
 
 	got, err = s.Notifications(1)
 	require.NoError(t, err)

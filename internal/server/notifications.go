@@ -67,7 +67,7 @@ func (s *Server) setupNotifications(ctx context.Context) {
 		h.Repeat = history
 		h.Record = func(e notifyhub.Entry) {
 			err := history.RecordNotification(taskstore.NotificationEntry{
-				SentAt: e.At, Destination: e.Destination, Event: e.Event, Mode: e.Mode, Status: e.Status, Attempts: e.Attempts, Error: e.Error,
+				SentAt: e.At, RepoID: e.RepoID, Destination: e.Destination, Event: e.Event, Mode: e.Mode, Status: e.Status, Attempts: e.Attempts, Error: e.Error,
 			})
 			if err != nil {
 				userLog(ctx).Errorf("unable to record notification: %v", err)
@@ -87,18 +87,18 @@ func (s *Server) emit(ctx context.Context, e notifyhub.Event) {
 }
 
 // emitSnapshotOutcome tells destinations how a snapshot went: a failure, skipped files, or completion.
-func (s *Server) emitSnapshotOutcome(ctx context.Context, path string, err error, failedFiles, totalFiles int64, elapsed time.Duration) {
+func (s *Server) emitSnapshotOutcome(ctx context.Context, id, path string, err error, failedFiles, totalFiles int64, elapsed time.Duration) {
 	switch {
 	case err != nil:
 		if !strings.Contains(err.Error(), "canceled") && ctx.Err() == nil {
-			s.emit(ctx, notifyhub.Event{ID: notifyhub.EventFailed, Source: path})
+			s.emit(ctx, notifyhub.Event{ID: notifyhub.EventFailed, RepoID: id, Source: path})
 		}
 	default:
 		if failedFiles > 0 {
-			s.emit(ctx, notifyhub.Event{ID: notifyhub.EventSkipped, Source: path, Skipped: failedFiles, Files: totalFiles})
+			s.emit(ctx, notifyhub.Event{ID: notifyhub.EventSkipped, RepoID: id, Source: path, Skipped: failedFiles, Files: totalFiles})
 		}
 
-		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventDone, Source: path, Files: totalFiles, Skipped: failedFiles, Elapsed: elapsed})
+		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventDone, RepoID: id, Source: path, Files: totalFiles, Skipped: failedFiles, Elapsed: elapsed})
 	}
 }
 
@@ -181,12 +181,12 @@ func (s *Server) buildSummary(_ context.Context, from, to time.Time, _ string) (
 
 // watchRepositoryOpen reports a repository that stays unreachable for longer than repoUnreachableAfter, and
 // its recovery. The returned function ends the watch and reports whether the open succeeded.
-func (s *Server) watchRepositoryOpen(ctx context.Context) func(ok bool) {
+func (s *Server) watchRepositoryOpen(ctx context.Context, id string) func(ok bool) {
 	start := clock.Now()
 
 	var reported atomic.Bool
 
-	down := notifyhub.Event{ID: notifyhub.EventMaint, Problem: notifyhub.ProblemRepoUnreachable, Since: start}
+	down := notifyhub.Event{ID: notifyhub.EventMaint, RepoID: id, Problem: notifyhub.ProblemRepoUnreachable, Since: start}
 
 	// the failure is reported again while it lasts; each destination hears of it once per repeat period
 	var tick *time.Ticker
@@ -215,7 +215,7 @@ func (s *Server) watchRepositoryOpen(ctx context.Context) func(ok bool) {
 		close(stop)
 
 		if ok && reported.Load() {
-			s.emit(ctx, notifyhub.Event{ID: notifyhub.EventMaint, Problem: notifyhub.ProblemRepoUnreachable, Recovered: true})
+			s.emit(ctx, notifyhub.Event{ID: notifyhub.EventMaint, RepoID: id, Problem: notifyhub.ProblemRepoUnreachable, Recovered: true})
 		}
 	}
 }

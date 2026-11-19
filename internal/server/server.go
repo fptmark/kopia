@@ -1146,7 +1146,7 @@ func (s *Server) InitRepositoryAsync(ctx context.Context, id, mode string, initi
 			cancel()
 		})
 
-		endWatch := s.watchRepositoryOpen(ctx)
+		endWatch := s.watchRepositoryOpen(ctx, id)
 
 		// run initializer in cancelable context.
 		rep, err := initializer(cctx)
@@ -1271,7 +1271,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 		failedCount, totalFiles = int64(failedFiles(&result.Manifest, s.ignored)), rs.DirSummary.TotalFileCount
 	}
 
-	s.emitSnapshotOutcome(ctx, src.Path, err, failedCount, totalFiles, clock.Now().Sub(started))
+	s.emitSnapshotOutcome(ctx, id, src.Path, err, failedCount, totalFiles, clock.Now().Sub(started))
 
 	return err
 }
@@ -1305,7 +1305,7 @@ func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.Dire
 		return runErr
 	})
 	if ctx.Err() == nil {
-		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventMaint, Problem: notifyhub.ProblemMaintFailed, Recovered: err == nil})
+		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventMaint, RepoID: id, Problem: notifyhub.ProblemMaintFailed, Recovered: err == nil})
 	}
 
 	return errors.Wrap(err, "unable to run maintenance")

@@ -42,23 +42,24 @@ func TestSnapshotOutcomeEvents(t *testing.T) {
 	ctx := context.Background()
 	sec := 16 * time.Second
 
-	s.emitSnapshotOutcome(ctx, "/Users/me", nil, 0, 100, sec)
-	s.emitSnapshotOutcome(ctx, "/Users/me", nil, 6, 662141, sec)
-	s.emitSnapshotOutcome(ctx, "/Applications", errors.New("snapshot task: dial tcp 192.168.0.214:22: no route to host"), 0, 0, sec)
-	s.emitSnapshotOutcome(ctx, "/Applications", errors.New("operation canceled"), 0, 0, sec)
+	// repo-a and repo-b, to prove the id on the emitted Event is the one passed in, not a stray constant.
+	s.emitSnapshotOutcome(ctx, "repo-a", "/Users/me", nil, 0, 100, sec)
+	s.emitSnapshotOutcome(ctx, "repo-a", "/Users/me", nil, 6, 662141, sec)
+	s.emitSnapshotOutcome(ctx, "repo-b", "/Applications", errors.New("snapshot task: dial tcp 192.168.0.214:22: no route to host"), 0, 0, sec)
+	s.emitSnapshotOutcome(ctx, "repo-b", "/Applications", errors.New("operation canceled"), 0, 0, sec)
 
 	require.Equal(t, []notifyhub.Event{
-		{ID: notifyhub.EventDone, Source: "/Users/me", Files: 100, Elapsed: sec},
-		{ID: notifyhub.EventSkipped, Source: "/Users/me", Skipped: 6, Files: 662141},
-		{ID: notifyhub.EventDone, Source: "/Users/me", Skipped: 6, Files: 662141, Elapsed: sec},
-		{ID: notifyhub.EventFailed, Source: "/Applications"},
+		{ID: notifyhub.EventDone, RepoID: "repo-a", Source: "/Users/me", Files: 100, Elapsed: sec},
+		{ID: notifyhub.EventSkipped, RepoID: "repo-a", Source: "/Users/me", Skipped: 6, Files: 662141},
+		{ID: notifyhub.EventDone, RepoID: "repo-a", Source: "/Users/me", Skipped: 6, Files: 662141, Elapsed: sec},
+		{ID: notifyhub.EventFailed, RepoID: "repo-b", Source: "/Applications"},
 	}, l.events())
 
 	// a server that is shutting down is not a failed backup
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
 
-	s.emitSnapshotOutcome(cctx, "/Users/me", errors.New("boom"), 0, 0, sec)
+	s.emitSnapshotOutcome(cctx, "repo-a", "/Users/me", errors.New("boom"), 0, 0, sec)
 	require.Len(t, l.events(), 4)
 }
 
@@ -127,12 +128,12 @@ func TestRepositoryOpenIsReportedOnlyWhenItStaysDown(t *testing.T) {
 	ctx := context.Background()
 
 	// a quick recovery (the first attempt after a deploy) is silent
-	s.watchRepositoryOpen(ctx)(true)
+	s.watchRepositoryOpen(ctx, "repo-a")(true)
 	time.Sleep(120 * time.Millisecond)
 	require.Empty(t, l.events())
 
 	// a failure that is given up on is silent too: the retries are what is being watched
-	s.watchRepositoryOpen(ctx)(false)
+	s.watchRepositoryOpen(ctx, "repo-a")(false)
 	time.Sleep(120 * time.Millisecond)
 	require.Empty(t, l.events())
 
@@ -142,12 +143,13 @@ func TestRepositoryOpenIsReportedOnlyWhenItStaysDown(t *testing.T) {
 
 	defer func() { repoUnreachableReport = oldReport }()
 
-	end := s.watchRepositoryOpen(ctx)
+	end := s.watchRepositoryOpen(ctx, "repo-a")
 	time.Sleep(200 * time.Millisecond)
 
 	got := l.events()
 	require.GreaterOrEqual(t, len(got), 3)
 	require.Equal(t, notifyhub.ProblemRepoUnreachable, got[0].Problem)
+	require.Equal(t, "repo-a", got[0].RepoID)
 	require.False(t, got[0].Since.IsZero())
 
 	end(true)

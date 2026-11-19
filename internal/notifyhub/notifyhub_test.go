@@ -102,6 +102,24 @@ func TestEmitSendsFailuresOnlyToDestinationsThatSelectedThem(t *testing.T) {
 	require.Equal(t, "failed", (*log)[0].Event)
 }
 
+// TestEventRepoIDReachesTheRecordedEntry is purely informational plumbing (the audit log's own display) --
+// RepoID never reaches a message's title or body, and delivery/repeat-suppression stay shared across
+// every connected repo (see multi-repo-implementation-plan.md's Stage 3c notes), which is exactly what this
+// asserts: the id survives into the recorded Entry while the rendered message text does not change.
+func TestEventRepoIDReachesTheRecordedEntry(t *testing.T) {
+	p := &fakeProvider{}
+	h, log := newHub(t, []notifyhub.Destination{
+		dest("all", notifyhub.FailureEvents, notifyhub.FreqOff),
+	}, p)
+
+	h.Emit(context.Background(), notifyhub.Event{ID: notifyhub.EventFailed, RepoID: "repo-a", Source: "/Users/me"})
+	h.Wait()
+
+	require.Equal(t, []sent{{"all", "Snapshot failed", "/Users/me could not be backed up."}}, p.got, "RepoID never reaches the message text")
+	require.Len(t, *log, 1)
+	require.Equal(t, "repo-a", (*log)[0].RepoID)
+}
+
 func TestSuccessIsImmediateOnlyWhenChosen(t *testing.T) {
 	p := &fakeProvider{}
 	h, _ := newHub(t, []notifyhub.Destination{
@@ -142,6 +160,31 @@ func TestARepeatedFailureIsSentOnceThenRemindedAfterTheRepeatPeriod(t *testing.T
 	now = now.Add(7 * time.Hour) // 12 hours after the first
 	fail("/Users/me")
 	require.Len(t, p.got, 3, "a failure that lasts is sent again after the default 12 hours")
+}
+
+// TestFailuresFromDifferentReposShareTheRepeatSuppressionWindow is Stage 3c's capstone: the user's explicit
+// choice (multi-repo-implementation-plan.md) was to tag the audit log with a repo id purely for display,
+// while keeping repeat-suppression and the digest shared across every connected repo -- not split per repo
+// the way taskstore/verify were in earlier stages. This proves both halves of that choice in one test: the
+// two repos' entries are tagged with their own distinct RepoID, and the second repo's identical failure is
+// still suppressed by the first repo's repeat window (same mechanism as
+// TestARepeatedFailureIsSentOnceThenRemindedAfterTheRepeatPeriod above, just across two repo ids instead of
+// one repeat).
+func TestFailuresFromDifferentReposShareTheRepeatSuppressionWindow(t *testing.T) {
+	p := &fakeProvider{}
+	h, log := newHub(t, []notifyhub.Destination{dest("d", notifyhub.FailureEvents, notifyhub.FreqOff)}, p)
+
+	fail := func(repoID string) {
+		h.Emit(context.Background(), notifyhub.Event{ID: notifyhub.EventFailed, RepoID: repoID, Source: "/Users/me"})
+		h.Wait()
+	}
+
+	fail("repo-a")
+	fail("repo-b") // the identical source/kind, from a different repo, moments later
+
+	require.Len(t, p.got, 1, "repo-b's failure is suppressed by repo-a's still-open repeat window, by design")
+	require.Len(t, *log, 1)
+	require.Equal(t, "repo-a", (*log)[0].RepoID, "only repo-a's own attempt was ever recorded")
 }
 
 func settingsHub(t *testing.T, repeat time.Duration, ds []notifyhub.Destination, p *fakeProvider) (*notifyhub.Hub, *time.Time) {

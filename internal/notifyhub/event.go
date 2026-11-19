@@ -51,6 +51,11 @@ const (
 type Event struct {
 	ID EventID
 
+	// RepoID is which connected repo this came from, purely for the audit log's own display -- it never
+	// reaches a message's title or body, and never affects delivery, repeat-suppression, or the digest,
+	// which stay shared across every connected repo.
+	RepoID string
+
 	// Source is the folder a snapshot was taken of (failed, skipped, done).
 	Source string
 	// Files and Skipped are counts (skipped, done).

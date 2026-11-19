@@ -247,8 +247,16 @@ DROP TABLE storage_usage;
 ALTER TABLE storage_usage_new RENAME TO storage_usage;
 `
 
+// schemaV11 tags notification_log with the repo id an event came from, purely so the History page can show
+// it -- notification_state/notification_repeat (rollup cadence and repeat-suppression) are deliberately left
+// alone: the user chose to keep the digest and repeat-suppression window shared across every connected
+// repo, not split per repo (see multi-repo-implementation-plan.md's Stage 3c notes).
+const schemaV11 = `
+ALTER TABLE notification_log ADD COLUMN repo_id TEXT NOT NULL DEFAULT 'default';
+`
+
 // migrations are applied in order; the database version is the number applied.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10} //nolint:gochecknoglobals
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11} //nolint:gochecknoglobals
 
 func (s *Store) migrate() error {
 	var v int
