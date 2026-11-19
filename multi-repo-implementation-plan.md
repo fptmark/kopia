@@ -4,9 +4,12 @@
 build+test+commit — see `scheduler-design.md` §10 and the `server` submodule
 history). `go build`/`go vet`/`go test -race` all green across
 `internal/server`, `internal/servertesting`, and `cli`. Stages 2, 3 and 3b
-(below) are also complete. This is a staged plan; Stages 1-3b are the only
-parts designed in detail. Later stages (Stage 3c, then Stage 4 onward) are
-listed for context only and not started.**
+(below) are also complete, and so is Stage 3b's own precondition for Stage
+3c: the `verifier`-singleton fix (see its own note at the end of the Stage
+3b section). Stage 3c itself (`notifyHub`'s own repo-tagging) is not yet
+started. This is a staged plan; Stages 1-3b plus the verifier fix are the
+only parts designed in detail. Later stages (Stage 3c, then Stage 4 onward)
+are listed for context only and not started.**
 
 ## Stage 2: thread a repo ID through HTTP requests — complete
 
@@ -157,8 +160,22 @@ Full design in `/Users/markmalamut/.claude/plans/reactive-painting-moon.md`
 
 Deferred to a later, separately-scoped Stage 3c, same reasoning as
 Stage 3's own deferral: `notifyHub` (macOS Notification/iMessage/Mail)
-repo-tagging, which needs the `verifier`-singleton precondition fixed
-first (see the Stage 1 completion notes below).
+repo-tagging. It needed the `verifier`-singleton precondition fixed first
+(see the Stage 1 completion notes below) — **that precondition is now
+fixed** (`server` commit `5c4ef677`): `Server.verify` was one shared
+`atomic.Pointer[verifier]`, so connecting a second repo id silently
+clobbered the first repo's verifier (leaked goroutine, disconnects
+misattributed to whichever verifier was in the slot). Replaced with
+`verifierRegistry`, a small id-keyed map with its own dedicated mutex
+(never `serverMutex`, preserving the lock-free-relative-to-serverMutex
+property `currentVerifier()` needed). `verifier` also gained its own `id`
+field, replacing 7 `LegacyRepoID` hardcodes inside `verifier.go` that would
+otherwise have one repo's verifier silently read/write another repo's
+scheduling policy and verification data. Proven with a new capstone test,
+`TestConnectRepoKeepsTwoVerifiersSeparate` (`verifier_multi_repo_test.go`),
+spot-verified by reverting the registry to a single shared slot and
+watching it fail. Stage 3c itself (`notifyHub`'s own repo-tagging) is not
+started by this fix.
 
 ### Stage 1 completion notes (deviations from the original sketch, and why)
 
@@ -170,21 +187,20 @@ first (see the Stage 1 completion notes below).
   ids) caught a real bug where a singular `s.maint` was silently overwritten
   on the second connect, leaking the first repo's maintenance manager and
   misattributing its stop to the wrong repo's disconnect.
-- **`verify` and `snapVerifs` deliberately did NOT move into `connectedRepo`**,
-  unlike the original sketch. `verify` is read lock-free by design
-  (`currentVerifier()` is called from deep inside code that already holds
-  `serverMutex` as a writer, so an `RLock` there would deadlock) — moving it
-  into a plain map read would trade that deadlock for a real data race
-  against `ConnectRepo`/`DisconnectRepo`'s writes, not merely a style
-  concern. This is a known, documented, currently-unreachable limitation:
-  enabling the verifier and connecting a second id would hit the same
-  leak/misattribution bug `maint` had, still unfixed for `verify`. Safe only
-  because nothing real ever connects a second id in Stage 1-3. `snapVerifs`
-  has no connect/disconnect lifecycle of its own (nothing reassigns it), so
-  it isn't corrupted the way `maint` was — it just isn't scoped per-repo yet,
-  which its own "same storage" reasoning eventually calls for.
-- A later stage must solve `verify`'s synchronization properly before a
-  second repo can safely enable the verifier.
+- **`verify` did NOT move into `connectedRepo`, even once fixed.** It hit
+  the same leak/misattribution bug `maint` had (confirmed, not just
+  theorized), but `connectedRepo`/`s.repos` is a plain map needing
+  `serverMutex` to read, while `currentVerifier()` is called from deep
+  inside code that already holds `serverMutex` as a writer (so an `RLock`
+  there would deadlock). Fixed instead with `verifierRegistry`, a small
+  id-keyed map with its own dedicated mutex — same lock-free-from-serverMutex
+  property, correctly scoped per id. See the Stage 3b section above for the
+  fix itself and its commit.
+- **`snapVerifs` is still Server-scoped**, unlike `verify`/`maint`. It has
+  no connect/disconnect lifecycle of its own (nothing reassigns it), so it
+  isn't corrupted the way `maint`/`verify` were — it just isn't scoped
+  per-repo yet, which its own "same storage" reasoning eventually calls for.
+  Not addressed by the verifier fix; left for a later stage.
 
 ## Context
 
