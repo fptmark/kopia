@@ -41,8 +41,6 @@ import {
   Toolbar,
 } from "../ui";
 
-const ADDED_BY = { manual: "Typed here", compare: "Compare page", failed: "Failed files", import: "Imported" };
-
 /** How a pattern's scope/depth/folders-only reading explains itself, in words -- shared by both mechanisms,
  * since Ignore errors uses the exact same pattern syntax Exclude does. */
 export function PatternKind({ pattern }) {
@@ -529,12 +527,6 @@ function RulesTable({ rules, showSource, onEdit, onRemove, emptyText }) {
         ]
       : []),
     ADDED_COLUMN,
-    {
-      id: "by",
-      header: "How",
-      accessor: (r) => r.addedBy || "",
-      cell: (r) => (r.mechanism === "ignore" ? <span className="nx-muted">—</span> : ADDED_BY[r.addedBy] ?? r.addedBy),
-    },
     {
       id: "actions",
       header: "",
