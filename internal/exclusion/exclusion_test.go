@@ -354,6 +354,29 @@ func TestOpenMigratesAnchoringOnce(t *testing.T) {
 	require.Equal(t, s.Rules(), reopened.Rules()) // idempotent: a second open changes nothing further
 }
 
+// TestOpenLeavesAnAnyDepthPatternAddedAfterTheMigration guards the bug the migration's first version had: it
+// re-inspected every pattern's shape on every Open instead of running once, so a pattern someone typed after
+// the house syntax already existed -- spelling "any depth" the new way, with no leading slash, on purpose --
+// looked exactly like the old ambiguous shape migrateAnchoring exists to fix, and got silently anchored on
+// the very next restart.
+func TestOpenLeavesAnAnyDepthPatternAddedAfterTheMigration(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "exclusion-rules.json")
+	require.NoError(t, os.WriteFile(file, []byte(`{
+		"version": 2,
+		"rules": [
+			{"id": "b1", "source": "", "pattern": "DuetExpertCenter/streams/", "addedBy": "manual"}
+		]
+	}`), 0o600))
+
+	s, err := exclusion.Open(file, time.Now)
+	require.NoError(t, err)
+	require.Equal(t, "DuetExpertCenter/streams/", s.Rules()[0].Pattern)
+
+	reopened, err := exclusion.Open(file, time.Now)
+	require.NoError(t, err)
+	require.Equal(t, "DuetExpertCenter/streams/", reopened.Rules()[0].Pattern)
+}
+
 func TestOverlapReportsLiteralReachBothWays(t *testing.T) {
 	others := []exclusion.OverlapCandidate{
 		{ID: "broad", Pattern: "/Lib/"},

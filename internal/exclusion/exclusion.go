@@ -69,9 +69,14 @@ type Store struct {
 	existing bool
 }
 
+// fileVersion is bumped whenever a load-time migration is added below, so each one runs exactly once per
+// file -- never gated on a pattern's current shape, which a rule added after the migration shipped can
+// innocently match too (see migrateAnchoring).
+const fileVersion = 2
+
 // Open reads the rules in the file; a missing file means no rules and Imported reports false.
 func Open(file string, now func() time.Time) (*Store, error) {
-	s := &Store{file: file, now: now, content: fileContent{Version: 1}}
+	s := &Store{file: file, now: now, content: fileContent{Version: fileVersion}}
 
 	b, err := os.ReadFile(file) //nolint:gosec
 	if errors.Is(err, os.ErrNotExist) {
@@ -88,7 +93,10 @@ func Open(file string, now func() time.Time) (*Store, error) {
 
 	s.existing = true
 
-	if s.migrateAnchoring() {
+	if s.content.Version < 2 {
+		s.migrateAnchoring()
+		s.content.Version = fileVersion
+
 		if err := s.save(); err != nil {
 			return nil, errors.Wrap(err, "unable to save the migrated exclusion rules")
 		}
@@ -97,25 +105,24 @@ func Open(file string, now func() time.Time) (*Store, error) {
 	return s, nil
 }
 
-// migrateAnchoring rewrites, once, every pattern that relied on Kopia's own "a slash in the middle is also
-// rooted" rule (see ToKopiaSyntax) into the same meaning spelled out with an explicit leading '/', so the
-// house rule ("only a leading slash anchors") doesn't silently reinterpret what an existing rule already
-// matches. Reports whether anything changed.
-func (s *Store) migrateAnchoring() bool {
-	changed := false
-
+// migrateAnchoring rewrites every pattern that relied on Kopia's own "a slash in the middle is also rooted"
+// rule (see ToKopiaSyntax) into the same meaning spelled out with an explicit leading '/', so the house rule
+// ("only a leading slash anchors") doesn't silently reinterpret what an existing rule already matches. Runs
+// once, gated by fileVersion in Open -- not by re-inspecting each pattern's shape on every load, which would
+// also catch a rule added later that spells "any depth" the house way on purpose (no leading slash), and
+// anchor it by mistake.
+func (s *Store) migrateAnchoring() {
 	for i, r := range s.content.Rules {
 		if ToKopiaSyntax(r.Pattern) != r.Pattern {
 			s.content.Rules[i].Pattern = "/" + r.Pattern
-			changed = true
 		}
 	}
-
-	return changed
 }
 
 func (s *Store) save() error {
-	s.content.Version = 1
+	if s.content.Version == 0 {
+		s.content.Version = fileVersion
+	}
 
 	b, err := json.MarshalIndent(s.content, "", "  ")
 	if err != nil {
