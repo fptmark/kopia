@@ -92,16 +92,49 @@ func (m *Matcher) Reaches(rel string, leafIsDir bool) bool {
 	return false
 }
 
-// hasWildcard reports whether a pattern uses glob syntax, so it can never be an exact, anchored match for
-// one specific object.
-func hasWildcard(pattern string) bool {
-	return strings.ContainsAny(pattern, "*?[")
+// EscapeLiteral backslash-escapes wcmatch's wildcard characters (\, *, ?, [) in s, so a pattern built from a
+// real file or folder name always matches that literal name -- never a wildcard a name like "[Gmail].mbox"
+// or "a*b" would otherwise spell by accident (internal/wcmatch/wcmatch.go: '\' followed by any character is
+// that character, literally). / is left alone: a real path's own separators should still separate.
+func EscapeLiteral(s string) string {
+	if !strings.ContainsAny(s, `\*?[`) {
+		return s
+	}
+
+	var b strings.Builder
+
+	for _, r := range s {
+		switch r {
+		case '\\', '*', '?', '[':
+			b.WriteByte('\\')
+		}
+
+		b.WriteRune(r)
+	}
+
+	return b.String()
+}
+
+// HasWildcard reports whether a pattern uses glob syntax -- an unescaped *, ? or [ -- so it can never be an
+// exact, anchored match for one specific object. An escaped one (see EscapeLiteral) doesn't count: it's
+// already how an exact pattern spells a name that happens to contain that character literally.
+func HasWildcard(pattern string) bool {
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			i++ // skip the escaped character, whatever it is
+		case '*', '?', '[':
+			return true
+		}
+	}
+
+	return false
 }
 
 // exactPattern is the literal, anchored house-syntax pattern naming exactly this one object, the form the
 // GUI's handling control writes when it excludes or ignores a single clicked file or folder.
 func exactPattern(path string, isDir bool) string {
-	p := "/" + strings.Trim(path, "/")
+	p := "/" + EscapeLiteral(strings.Trim(path, "/"))
 	if isDir {
 		p += "/"
 	}
@@ -136,7 +169,7 @@ func (s *Store) Covering(source, path string, isDir bool) (pattern string, ruleI
 		return "", nil, false, false
 	}
 
-	exact = !hasWildcard(n.Pattern) && n.Pattern == exactPattern(rel, isDir)
+	exact = !HasWildcard(n.Pattern) && n.Pattern == exactPattern(rel, isDir)
 
 	return n.Pattern, n.RuleIDs, exact, true
 }

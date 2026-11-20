@@ -140,12 +140,12 @@ func (r Rule) Covers(source, path string, now time.Time, isDir bool) (exact, ok 
 		return false, false
 	}
 
-	literal := "/" + rel
+	literal := "/" + exclusion.EscapeLiteral(rel)
 	if isDir {
 		literal += "/"
 	}
 
-	exact = !strings.ContainsAny(r.Pattern, "*?[") && r.Pattern == literal
+	exact = !exclusion.HasWildcard(r.Pattern) && r.Pattern == literal
 
 	return exact, true
 }

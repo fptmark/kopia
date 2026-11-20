@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kopia/kopia/internal/exclusion"
 	"github.com/kopia/kopia/internal/ignoreerr"
 )
 
@@ -92,6 +93,14 @@ func TestRuleCoversIsKindAgnosticAndReportsExactness(t *testing.T) {
 	// nothing covers an unrelated path
 	_, ok = folder.Covers(srcPath, "Library/Other", now, true)
 	require.False(t, ok)
+
+	// a real name with gitignore-special characters ([Gmail].mbox, a real macOS Mail folder) stays an exact
+	// match once its own pattern escapes them -- the literal brackets don't get read as wildcard syntax
+	bracketed := "Library/Mail/[Gmail].mbox/Quote.pdf"
+	rule := ignoreerr.Rule{Pattern: "/" + exclusion.EscapeLiteral(bracketed)}
+	exact, ok = rule.Covers(srcPath, bracketed, now, false)
+	require.True(t, ok)
+	require.True(t, exact)
 
 	// an expired rule covers nothing
 	past := now.Add(-time.Hour)

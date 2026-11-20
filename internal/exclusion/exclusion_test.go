@@ -215,6 +215,45 @@ func TestToKopiaSyntax(t *testing.T) {
 	)
 }
 
+func TestEscapeLiteralAndHasWildcard(t *testing.T) {
+	// a real name with gitignore-special characters: escaping it must make it match only that literal name,
+	// not whatever the unescaped characters would mean as wildcards ([Gmail] as a one-of-G-m-a-i-l class).
+	// ']' needs no escaping of its own: it's only special as the close of an unescaped '[' sequence, and
+	// escaping '[' already keeps the tokenizer from ever starting one.
+	name := "[Gmail].mbox"
+	escaped := exclusion.EscapeLiteral(name)
+	require.Equal(t, `\[Gmail].mbox`, escaped)
+	require.False(t, exclusion.HasWildcard(escaped), "an escaped character isn't a wildcard")
+
+	m, err := exclusion.NewMatcher("/" + escaped)
+	require.NoError(t, err)
+	require.True(t, m.Match(name, true), "the escaped pattern matches the literal name")
+	require.False(t, m.Match("Xmail.mbox", true), "and nothing else, unlike the unescaped [Gmail] class would")
+
+	// a real, unescaped wildcard pattern is still reported as one
+	require.True(t, exclusion.HasWildcard("*.tmp"))
+	require.True(t, exclusion.HasWildcard(`a\[b]*c`), "the real, unescaped * still counts")
+	require.False(t, exclusion.HasWildcard(`a\[b\]c`))
+
+	// a path with no special characters passes through unchanged
+	require.Equal(t, "Library/Caches", exclusion.EscapeLiteral("Library/Caches"))
+}
+
+func TestStoreCoveringHandlesANameWithWildcardCharacters(t *testing.T) {
+	s, _ := open(t)
+
+	path := "Library/Mail/[Gmail].mbox/Quote.pdf"
+	pattern := "/" + exclusion.EscapeLiteral(path)
+
+	_, _, err := s.Add(exclusion.Rule{Source: "/Users/me", Pattern: pattern})
+	require.NoError(t, err)
+
+	got, _, exact, ok := s.Covering("/Users/me", "/Users/me/"+path, false)
+	require.True(t, ok)
+	require.True(t, exact, "an escaped literal pattern is still an exact match for its one object")
+	require.Equal(t, pattern, got)
+}
+
 // TestToKopiaSyntaxClosesTheRealGap confirms, end to end through NewMatcher, the exact case the live
 // exclusion-rules.json data motivated this shim for: a Library/Caches/-shaped pattern now reaches a nested
 // per-app sandbox container's own Library/Caches, which raw wcmatch's own mid-slash-roots-it rule would
