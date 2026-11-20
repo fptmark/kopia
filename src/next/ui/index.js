@@ -10,6 +10,7 @@ export { TabNav } from "./TabNav";
 export { SearchBox } from "./SearchBox";
 export { DataTable } from "./DataTable";
 export { FailedFilesDialog, FailedBadge, TaskErrorDialog } from "./FailedFiles";
+export { HandlingBadge, HandlingDialog } from "./Handling";
 export { LogView } from "./LogView";
 export { Breadcrumbs } from "./Breadcrumbs";
 export { FromLink } from "./FromLink";

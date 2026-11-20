@@ -76,6 +76,30 @@ export function browseTrail(state, oid, { current = false } = {}) {
   return trail;
 }
 
+/**
+ * The relative path (no leading slash) of the folder currently open, from the same breadcrumb chain
+ * browseTrail reads: state.prevState walked back to its root. The chain's first entry is the snapshot's own
+ * date label (set by snapshotBrowse), not a path segment, so it's skipped; every entry after it is a
+ * folder's own name, from when its link was clicked (see the "name" column's cell in SnapshotDirectory).
+ */
+export function currentFolderPath(state) {
+  const chain = [];
+  for (let s = state; s; s = s.prevState) {
+    chain.unshift(s);
+  }
+  return chain
+    .slice(1)
+    .map((s) => s.label)
+    .join("/");
+}
+
+/** The relative path of an entry inside the folder currently open -- what the handling control and the
+ * rules-status lookup need, since neither knows about Kopia's own object ids. */
+export function entryPath(state, name) {
+  const dir = currentFolderPath(state);
+  return dir ? dir + "/" + name : name;
+}
+
 /** The size shown for a directory entry: a file's own, or a folder's total. */
 export function entrySize(item) {
   return item.size || item.summ?.size || 0;

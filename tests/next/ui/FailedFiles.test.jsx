@@ -78,15 +78,22 @@ describe("FailedFilesDialog excluded paths", () => {
 describe("ignoreChoices", () => {
   it("offers the kind of error under a folder first, then any error", () => {
     expect(ignoreChoices({ path: "Library/a", kind: "permission", file: false }).map((c) => c.rule)).toEqual([
-      { path: "Library/a", scope: "folder", kind: "permission" },
-      { path: "Library/a", scope: "folder" },
+      { pattern: "/Library/a/", kind: "permission" },
+      { pattern: "/Library/a/" },
     ]);
   });
 
   it("offers a file by itself first", () => {
     expect(ignoreChoices({ path: "a/b", kind: "permission", file: true }).map((c) => c.rule)).toEqual([
-      { path: "a/b", scope: "file" },
-      { path: "a/b", scope: "folder" },
+      { pattern: "/a/b" },
+      { pattern: "/a/b/" },
+    ]);
+  });
+
+  it("falls back to the whole source when there's no path", () => {
+    expect(ignoreChoices({ kind: "missing", file: false }).map((c) => c.rule)).toEqual([
+      { pattern: "*", kind: "missing" },
+      { pattern: "*" },
     ]);
   });
 });

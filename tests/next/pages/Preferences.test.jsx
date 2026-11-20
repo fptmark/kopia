@@ -146,8 +146,7 @@ describe("Preferences page", () => {
           {
             id: "r1",
             source: "/Users/me",
-            path: "Library/Accounts",
-            scope: "folder",
+            pattern: "/Library/Accounts/",
             kind: "permission",
             hides: 12,
             created: "2026-10-22T10:00:00Z",
@@ -157,9 +156,9 @@ describe("Preferences page", () => {
       },
     });
     renderPrefs("?tab=ignored");
-    await waitFor(() => expect(screen.getByText("Library/Accounts")).toBeInTheDocument());
-    expect(screen.getByText("permission denied")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Remove the rule for Library/Accounts"));
+    await waitFor(() => expect(screen.getByText("/Library/Accounts/")).toBeInTheDocument());
+    expect(screen.getByText("/Library/Accounts/").closest("tr")).toHaveTextContent("permission denied");
+    fireEvent.click(screen.getByLabelText("Remove the rule for /Library/Accounts/"));
     await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/ignored-errors/r1"));
   });
 

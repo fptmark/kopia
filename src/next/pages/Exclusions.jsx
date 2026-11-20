@@ -33,7 +33,9 @@ import {
 
 const ADDED_BY = { manual: "Typed here", compare: "Compare page", failed: "Failed files", import: "Imported" };
 
-function PatternKind({ pattern }) {
+/** How a pattern's scope/depth/folders-only reading explains itself, in words -- reused by the Ignored
+ * errors page's own Add form and table, now that both use the same pattern syntax. */
+export function PatternKind({ pattern }) {
   const d = describePattern(pattern);
   return (
     <span title={`Matches ${d.what}${d.anchored ? " starting at the root of the snapshot source" : " at any depth"}`}>

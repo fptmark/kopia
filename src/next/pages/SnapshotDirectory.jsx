@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { copyText } from "../format";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
@@ -7,6 +7,7 @@ import { errorMessage } from "../api";
 import {
   browseTrail,
   entryLink,
+  entryPath,
   entrySize,
   loadDirectory,
   loadMount,
@@ -16,6 +17,7 @@ import {
   useSnapshotDiff,
 } from "../browse";
 import { useLoad } from "../hooks";
+import { loadRulesStatus } from "../rules";
 import {
   CountText,
   DataTable,
@@ -23,12 +25,40 @@ import {
   FailedBadge,
   FailedFilesDialog,
   FromLink,
+  HandlingBadge,
   Loaded,
   Notice,
   Page,
   SizeText,
   Toolbar,
 } from "../ui";
+
+/** status for every entry of the open folder, keyed by its path; reloaded once the folder's entries change. */
+function useDirRulesStatus(sourcePath, state, entries) {
+  const [status, setStatus] = useState({});
+  const [reloadAt, setReloadAt] = useState(0);
+
+  useEffect(() => {
+    if (!sourcePath || !entries.length) {
+      setStatus({});
+      return undefined;
+    }
+
+    let canceled = false;
+    const items = entries.map((x) => ({ path: entryPath(state, x.name), isDir: x.type === "d" }));
+    loadRulesStatus(sourcePath, items).then((byPath) => {
+      if (!canceled) {
+        setStatus(byPath);
+      }
+    });
+
+    return () => {
+      canceled = true;
+    };
+  }, [sourcePath, state, entries, reloadAt]);
+
+  return { status, reload: () => setReloadAt((n) => n + 1) };
+}
 
 /** What snapshot is being browsed: when, how big, and what changed since the one before it. */
 function SnapshotFacts({ snapshot, taskId }) {
@@ -76,6 +106,10 @@ export function SnapshotDirectory() {
   const [failures, setFailures] = useState(null);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState({});
+  // a stable [] (not a fresh literal every render) while loading, so the status effect below doesn't fire
+  // on every render
+  const entries = useMemo(() => dir.data?.entries ?? [], [dir.data]);
+  const rulesStatus = useDirRulesStatus(source?.path, location.state, entries);
 
   const change = (promise, failure) => {
     setBusy(true);
@@ -141,6 +175,26 @@ export function SnapshotDirectory() {
       accessor: (x) => x.summ?.dirs ?? -1,
       cell: (x) => (x.summ ? <CountText n={x.summ.dirs} /> : ""),
     },
+    ...(source?.path
+      ? [
+          {
+            id: "handling",
+            header: "Handling",
+            cell: (x) => {
+              const path = entryPath(location.state, x.name);
+              return (
+                <HandlingBadge
+                  source={source.path}
+                  path={path}
+                  isDir={x.type === "d"}
+                  status={rulesStatus.status[path]}
+                  onChange={rulesStatus.reload}
+                />
+              );
+            },
+          },
+        ]
+      : []),
   ];
 
   const ticked = (dir.data?.entries ?? []).filter((x) => selected[x.obj + x.name]);

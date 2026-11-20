@@ -13,7 +13,8 @@ export const EXPIRY_CHOICES = [
   { days: 90, label: "90 days" },
 ];
 
-/** Hides errors from failure counts and notifications; rule is {source, path, scope: file|folder, kind?, expiresDays?}. */
+/** Hides errors from failure counts and notifications; rule is {source, pattern, kind?, expiresDays?}, pattern
+ * in the same gitignore-style syntax Exclude uses (see describePattern in next/exclusions.js). */
 export function addIgnoredError(rule) {
   return axios.post("/api/v1/ignored-errors", rule).then((r) => r.data);
 }

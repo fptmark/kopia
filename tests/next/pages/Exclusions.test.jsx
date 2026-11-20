@@ -107,7 +107,7 @@ describe("Exclusions page", () => {
     renderPage();
     await waitFor(() => expect(screen.getByLabelText("Pattern")).toBeInTheDocument());
 
-    fireEvent.change(screen.getByLabelText("Pattern"), { target: { value: "Library/Foo/" } });
+    fireEvent.change(screen.getByLabelText("Pattern"), { target: { value: "/Library/Foo/" } });
     expect(screen.getByTestId("pattern-hint")).toHaveTextContent("path style");
   });
 

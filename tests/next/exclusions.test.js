@@ -17,8 +17,10 @@ describe("describePattern", () => {
     expect(describePattern("node_modules/")).toMatchObject({ anchored: false, foldersOnly: true, scope: "Any depth" });
     expect(describePattern("*.tmp")).toMatchObject({ anchored: false, foldersOnly: false, wildcard: true });
     expect(describePattern("/Library/Caches")).toMatchObject({ anchored: true, scope: "From the source root" });
-    expect(describePattern("Projects/**/build/")).toMatchObject({ anchored: true, foldersOnly: true, wildcard: true });
-    expect(describePattern("Library/Caches/")).toMatchObject({ anchored: true });
+    // no leading slash: the house rule is "any depth" even with a slash in the middle (the server's
+    // exclusion.ToKopiaSyntax shim is what makes Kopia itself honor this, not just the GUI's own reading).
+    expect(describePattern("Projects/**/build/")).toMatchObject({ anchored: false, foldersOnly: true, wildcard: true });
+    expect(describePattern("Library/Caches/")).toMatchObject({ anchored: false });
     expect(describePattern(".DS_Store")).toMatchObject({
       anchored: false,
       foldersOnly: false,
@@ -28,7 +30,8 @@ describe("describePattern", () => {
 
   it("calls a pattern with a path in it path style", () => {
     expect(isPathStyle("node_modules/")).toBe(false);
-    expect(isPathStyle("Library/Caches/")).toBe(true);
+    expect(isPathStyle("Library/Caches/")).toBe(false);
+    expect(isPathStyle("/Library/Caches/")).toBe(true);
     expect(isPathStyle("/x")).toBe(true);
   });
 });

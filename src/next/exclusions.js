@@ -2,16 +2,17 @@
 import { api } from "./api";
 
 /**
- * What a pattern matches, from Kopia's gitignore-style rules:
- * - no slash (apart from a trailing one): any folder or file with that name, at any depth
- * - a leading slash, or a slash inside: from the root of the snapshot source
+ * What a pattern matches, from the house rule (internal/exclusion.ToKopiaSyntax on the server, which
+ * rewrites a pattern into real gitignore syntax before Kopia ever sees it):
+ * - a leading slash: from the root of the snapshot source
+ * - anything else, slash in the middle included: any folder or file with that name, at any depth
  * - a trailing slash: folders only
  */
 export function describePattern(pattern) {
   const p = String(pattern).trim();
   const foldersOnly = p.endsWith("/");
   const body = foldersOnly ? p.slice(0, -1) : p;
-  const anchored = body.startsWith("/") || body.includes("/");
+  const anchored = body.startsWith("/");
   const wildcard = /[*?[]/.test(body);
 
   return {

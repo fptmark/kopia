@@ -13,6 +13,16 @@ import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice } from "./Feedback";
 
+/** The anchored, house-syntax pattern for one exact path under a source (folder adds a trailing slash),
+ * or "*" (everywhere) when there's no path at all -- the whole-source case. Same construction
+ * ExcludeDialog below uses, so the two mechanisms write the same kind of pattern for the same object. */
+function anchoredPattern(path, folder) {
+  if (!path) {
+    return "*";
+  }
+  return "/" + path.replace(/^\/+/, "") + (folder ? "/" : "");
+}
+
 /**
  * The choices for ignoring an error at a place: target is {path, kind, file}. A file offers itself first;
  * a folder offers the kind of error it has, then every error under it.
@@ -21,8 +31,8 @@ export function ignoreChoices(target) {
   const where = target.path ? "this folder" : "this source";
   if (target.file) {
     return [
-      { id: "file", label: "Only this file", rule: { path: target.path, scope: "file" } },
-      { id: "any", label: "Any error on it", rule: { path: target.path, scope: "folder" } },
+      { id: "file", label: "Only this file", rule: { pattern: anchoredPattern(target.path, false) } },
+      { id: "any", label: "Any error on it", rule: { pattern: anchoredPattern(target.path, true) } },
     ];
   }
 
@@ -31,10 +41,10 @@ export function ignoreChoices(target) {
     choices.push({
       id: "kind",
       label: `${KIND_LABELS[target.kind] || target.kind} in ${where}`,
-      rule: { path: target.path, scope: "folder", kind: target.kind },
+      rule: { pattern: anchoredPattern(target.path, true), kind: target.kind },
     });
   }
-  choices.push({ id: "any", label: `Any error in ${where}`, rule: { path: target.path, scope: "folder" } });
+  choices.push({ id: "any", label: `Any error in ${where}`, rule: { pattern: anchoredPattern(target.path, true) } });
   return choices;
 }
 

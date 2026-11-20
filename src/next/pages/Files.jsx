@@ -17,7 +17,61 @@ import {
   startSearch,
 } from "../search";
 import { useLoad } from "../hooks";
-import { CountText, DataTable, EmptyState, Field, FromLink, Notice, Page, Panel, PathText, SizeText } from "../ui";
+import { loadRulesStatus } from "../rules";
+import {
+  CountText,
+  DataTable,
+  EmptyState,
+  Field,
+  FromLink,
+  HandlingBadge,
+  Notice,
+  Page,
+  Panel,
+  PathText,
+  SizeText,
+} from "../ui";
+
+/** status for every result, batched one call per source since the status endpoint takes one at a time;
+ * keyed by "source|path" since the same absolute path could in principle recur under a different source. */
+function useRulesStatus(results) {
+  const [status, setStatus] = useState({});
+  const [reloadAt, setReloadAt] = useState(0);
+
+  useEffect(() => {
+    const bySource = new Map();
+    for (const r of results) {
+      if (!bySource.has(r.source)) {
+        bySource.set(r.source, []);
+      }
+      bySource.get(r.source).push({ path: r.path, isDir: r.isDir });
+    }
+
+    let canceled = false;
+    Promise.all(
+      [...bySource.entries()].map(([source, items]) =>
+        loadRulesStatus(source, items).then((byPath) => ({ source, byPath })),
+      ),
+    ).then((groups) => {
+      if (canceled) {
+        return;
+      }
+      const merged = {};
+      for (const { source, byPath } of groups) {
+        for (const [path, st] of Object.entries(byPath)) {
+          merged[source + "|" + path] = st;
+        }
+      }
+      setStatus(merged);
+    });
+
+    return () => {
+      canceled = true;
+    };
+  }, [results, reloadAt]);
+
+  return { status, reload: () => setReloadAt((n) => n + 1) };
+}
 
 const SEARCH_ID_KEY = "nextSearchId";
 const SEARCH_FORM_KEY = "nextSearchForm";
@@ -155,6 +209,7 @@ export function Files() {
   };
 
   const results = useMemo(() => status?.results || [], [status]);
+  const rulesStatus = useRulesStatus(results);
   const manySources = new Set(results.map((r) => r.source)).size > 1;
   const p = status?.progress;
   const dateLimits = avail?.count ? { min: dateInputValue(avail.first), max: dateInputValue(avail.last) } : {};
@@ -195,6 +250,13 @@ export function Files() {
         const l = resultLinks(r);
         return (
           <span className="nx-inline">
+            <HandlingBadge
+              source={r.source}
+              path={r.path}
+              isDir={r.isDir}
+              status={rulesStatus.status[r.source + "|" + r.path]}
+              onChange={rulesStatus.reload}
+            />
             {l.viewIsPage ? (
               <Button
                 as={FromLink}

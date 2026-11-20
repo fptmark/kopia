@@ -57,7 +57,7 @@ describe("SnapshotDirectory", () => {
           ? Promise.reject({ response: { status: 404 } })
           : Promise.resolve({ data: { entries } }),
       );
-    axios.post.mockReset();
+    axios.post.mockReset().mockResolvedValue({ data: {} });
     axios.delete.mockReset();
   });
 
@@ -208,6 +208,33 @@ describe("SnapshotDirectory", () => {
     axios.get.mockImplementation((url) => Promise.resolve({ data: url.startsWith("/api/v1/mounts/") ? {} : {} }));
     renderBrowse();
     await waitFor(() => expect(screen.getByText("This folder is empty.")).toBeInTheDocument());
+  });
+
+  it("shows each entry's handling status, looked up by its path under the source", async () => {
+    axios.post.mockResolvedValue({
+      data: {
+        statuses: [
+          { path: "b.txt", excluded: false, ignored: false },
+          { path: "Docs", excluded: true, excludePattern: "/Docs/", excludeExact: true },
+          { path: "Bad", excluded: false, ignored: false },
+        ],
+      },
+    });
+    renderBrowse({ snapshot: { id: "s2", source: { path: "/Users/me" }, startTime: "2026-10-26T14:00:00Z" } });
+    await waitFor(() => expect(screen.getByText("Docs/")).toBeInTheDocument());
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/rules/status", {
+        source: "/Users/me",
+        paths: [
+          { path: "b.txt", isDir: false },
+          { path: "Docs", isDir: true },
+          { path: "Bad", isDir: true },
+        ],
+      }),
+    );
+    await waitFor(() => expect(screen.getByText("Excluded")).toBeInTheDocument());
+    expect(screen.getAllByTestId("handling-badge")).toHaveLength(3); // b.txt, Docs and Bad each get one
   });
 });
 
