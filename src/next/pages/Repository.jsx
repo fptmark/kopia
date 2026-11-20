@@ -1,10 +1,8 @@
 import React, { use, useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Dropdown from "react-bootstrap/Dropdown";
 import Form from "react-bootstrap/Form";
 import InputGroup from "react-bootstrap/InputGroup";
 import Spinner from "react-bootstrap/Spinner";
-import { createPortal } from "react-dom";
 import { SetupRepository } from "../../components/SetupRepository";
 import { AppContext } from "../../contexts/AppContext";
 import { api, errorMessage } from "../api";
@@ -112,77 +110,62 @@ function CliCopyButton({ command }) {
   );
 }
 
-/**
- * The repository's status badge: ok/error/checking/unknown from the same health check the old Backup
- * Health panel showed, now surfaced here instead -- click it for the failing checks and a way to run a
- * full check now, instead of a separate always-open panel.
- *
- * Portaled to <body> like FailuresPicker's menu in preferences/Notifications.jsx: this badge sits inside
- * .nx-table-wrap, which clips overflow (it's a rounded card around a table), so an in-place popover would
- * get cut off at the row's edge. See that component's own comment for the full reasoning.
- */
-function HealthBadge() {
-  const state = useLoad(loadHealth, [], { refreshMs: 5000 });
-  const [message, setMessage] = useState("");
-
-  const status = state.data ?? {};
+/** ok/error/checking/unknown from the same health check the old Backup Health panel showed, plus the label
+ * to go with it -- shared by the compact badge in the Status column and the detail below it once expanded,
+ * so both always agree and only one poll (the caller's useLoad(loadHealth, ...)) backs them. */
+function healthBadgeKind(status) {
   const s = status.state;
   const kind = status.deepRunning ? "running" : s === "ok" ? "ok" : s === "failing" ? "error" : "neutral";
   const label = status.deepRunning ? "checking…" : s === "ok" ? "ok" : s === "failing" ? "error" : "unknown";
+
+  return { kind, label };
+}
+
+/** The health check's own detail: what's failing (if anything) and a way to run a full check now. Shown in
+ * the Status column's own position in the expanded row below, instead of the floating popover this used to
+ * be -- which, portaled to <body> for a Bootstrap Dropdown, had no reliable way to stay aligned under the
+ * badge that opened it. */
+function HealthDetail({ health }) {
+  const [message, setMessage] = useState("");
+
+  const status = health.data ?? {};
+  const s = status.state;
   const failing = failingChecks(status);
 
   const run = () =>
     runHealthCheck()
       .then(() => {
         setMessage("Check started.");
-        state.refresh();
+        health.refresh();
       })
       .catch((e) => setMessage("Failed: " + errorMessage(e)));
 
   return (
-    <Dropdown as="span" autoClose="outside">
-      <Dropdown.Toggle
-        as="span"
-        bsPrefix="nx-badge-toggle"
-        className={"nx-badge " + kind}
-        style={{ cursor: "pointer" }}
-        data-testid="repo-health-badge"
-      >
-        {label}
-      </Dropdown.Toggle>
-      {createPortal(
-        <Dropdown.Menu className="nx-popover" data-testid="repo-health-popover">
-          <div className="nx-popover-title">
-            {s === "failing" ? "Problems found" : s === "ok" ? "Healthy" : "Not checked yet"}
-          </div>
-          {(s === "ok" || s === "failing") && status.since && (
-            <div className="nx-muted" style={{ marginBottom: "0.4rem" }}>
-              since {formatDateTime(status.since)}
-            </div>
-          )}
-          {failing.length > 0 && (
-            <ul style={{ paddingLeft: "1.1rem", margin: "0 0 0.6rem" }}>
-              {failing.map((c) => (
-                <li key={c.name}>
-                  <strong>{c.name}</strong>
-                  <div className="nx-muted">{c.detail}</div>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="nx-row">
-            <Button size="sm" variant="primary" disabled={status.deepRunning} onClick={run}>
-              {status.deepRunning ? "Checking…" : "Run full check now"}
-            </Button>
-            {status.lastDeepRun && (
-              <span className="nx-muted small">full check {formatDateTime(status.lastDeepRun)}</span>
-            )}
-          </div>
-          {message && <div className="nx-muted small">{message}</div>}
-        </Dropdown.Menu>,
-        document.body,
+    <div data-testid="repo-health-detail">
+      <div className="fw-semibold">{s === "failing" ? "Problems found" : s === "ok" ? "Healthy" : "Not checked yet"}</div>
+      {(s === "ok" || s === "failing") && status.since && (
+        <div className="nx-muted" style={{ marginBottom: "0.4rem" }}>
+          since {formatDateTime(status.since)}
+        </div>
       )}
-    </Dropdown>
+      {failing.length > 0 && (
+        <ul style={{ paddingLeft: "1.1rem", margin: "0 0 0.6rem" }}>
+          {failing.map((c) => (
+            <li key={c.name}>
+              <strong>{c.name}</strong>
+              <div className="nx-muted">{c.detail}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="nx-row">
+        <Button size="sm" variant="primary" disabled={status.deepRunning} onClick={run}>
+          {status.deepRunning ? "Checking…" : "Run full check now"}
+        </Button>
+        {status.lastDeepRun && <span className="nx-muted small">full check {formatDateTime(status.lastDeepRun)}</span>}
+      </div>
+      {message && <div className="nx-muted small">{message}</div>}
+    </div>
   );
 }
 
@@ -226,6 +209,8 @@ export function Repository() {
   const pendingDelete = useLoad(loadPendingDelete, [], {
     enabled: !!state.data?.connected && !state.data?.apiServerURL,
   });
+  const health = useLoad(loadHealth, [], { refreshMs: 5000 });
+  const { kind: healthKind, label: healthLabel } = healthBadgeKind(health.data ?? {});
   const [description, setDescription] = useState(null);
   const [message, setMessage] = useState(null);
   const [confirming, setConfirming] = useState(false);
@@ -347,8 +332,10 @@ export function Repository() {
                           {s.apiServerURL || s.username + "@" + s.hostname}
                         </div>
                       </td>
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <HealthBadge />
+                      <td>
+                        <span className={"nx-badge " + healthKind} data-testid="repo-health-badge">
+                          {healthLabel}
+                        </span>
                       </td>
                       <td className="end">
                         <div
@@ -412,61 +399,68 @@ export function Repository() {
                     {expanded && (
                       <tr className="nx-expand-row">
                         <td colSpan={6}>
-                          {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
-                          <Field label="Description" error={!shown ? "A description is required." : undefined}>
-                            {(id) => (
-                              <InputGroup style={{ maxWidth: "36rem" }}>
-                                <Form.Control
-                                  id={id}
-                                  value={shown}
-                                  isInvalid={!shown}
-                                  onChange={(e) => setDescription(e.target.value)}
-                                />
-                                <Button
-                                  variant="primary"
-                                  data-testid="update-description"
-                                  disabled={busy || !shown || shown === s.description}
-                                  onClick={saveDescription}
-                                >
-                                  Update description
-                                </Button>
-                              </InputGroup>
-                            )}
-                          </Field>
-                          <table className="nx-table nx-table-compact" aria-label="repository details">
-                            <thead>
-                              <tr>
-                                <th>Setting</th>
-                                <th>Value</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {repoFacts(s).map(([k, v]) => (
-                                <tr key={k}>
-                                  <td>{k}</td>
-                                  <td>
-                                    <span className={k === "Config file" ? "nx-path" : undefined}>{v}</span>
-                                  </td>
-                                </tr>
-                              ))}
-                              {stats.data && (
-                                <>
+                          <div className="nx-expand-columns">
+                            <div>
+                              {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
+                              <Field label="Description" error={!shown ? "A description is required." : undefined}>
+                                {(id) => (
+                                  <InputGroup style={{ maxWidth: "36rem" }}>
+                                    <Form.Control
+                                      id={id}
+                                      value={shown}
+                                      isInvalid={!shown}
+                                      onChange={(e) => setDescription(e.target.value)}
+                                    />
+                                    <Button
+                                      variant="primary"
+                                      data-testid="update-description"
+                                      disabled={busy || !shown || shown === s.description}
+                                      onClick={saveDescription}
+                                    >
+                                      Update description
+                                    </Button>
+                                  </InputGroup>
+                                )}
+                              </Field>
+                              <table className="nx-table nx-table-compact" aria-label="repository details">
+                                <thead>
                                   <tr>
-                                    <td>Logical size</td>
-                                    <td>
-                                      <SizeText bytes={stats.data.logicalBytes} />
-                                    </td>
+                                    <th>Setting</th>
+                                    <th>Value</th>
                                   </tr>
-                                  <tr>
-                                    <td>Content blobs</td>
-                                    <td>
-                                      <CountText n={stats.data.contentCount} />
-                                    </td>
-                                  </tr>
-                                </>
-                              )}
-                            </tbody>
-                          </table>
+                                </thead>
+                                <tbody>
+                                  {repoFacts(s).map(([k, v]) => (
+                                    <tr key={k}>
+                                      <td>{k}</td>
+                                      <td>
+                                        <span className={k === "Config file" ? "nx-path" : undefined}>{v}</span>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                  {stats.data && (
+                                    <>
+                                      <tr>
+                                        <td>Logical size</td>
+                                        <td>
+                                          <SizeText bytes={stats.data.logicalBytes} />
+                                        </td>
+                                      </tr>
+                                      <tr>
+                                        <td>Content blobs</td>
+                                        <td>
+                                          <CountText n={stats.data.contentCount} />
+                                        </td>
+                                      </tr>
+                                    </>
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                            <div>
+                              <HealthDetail health={health} />
+                            </div>
+                          </div>
                         </td>
                       </tr>
                     )}
