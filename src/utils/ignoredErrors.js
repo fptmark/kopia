@@ -26,3 +26,9 @@ export function listIgnoredErrors() {
 export function removeIgnoredError(id) {
   return axios.delete("/api/v1/ignored-errors/" + encodeURIComponent(id));
 }
+
+/** Rewrites an existing rule's pattern/kind/expiry in place; id keeps its identity. rule is {pattern, kind?,
+ * expiresDays?} -- same shape addIgnoredError takes, minus source (not editable). */
+export function editIgnoredError(id, rule) {
+  return axios.put("/api/v1/ignored-errors/" + encodeURIComponent(id), rule).then((r) => r.data);
+}

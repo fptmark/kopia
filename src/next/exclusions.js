@@ -63,6 +63,11 @@ export function removeExclusion(id) {
   return api.delete("/api/v1/exclusions/" + encodeURIComponent(id)).then((r) => r.data);
 }
 
+/** Rewrites an existing rule's pattern in place; id keeps its identity (no remove-then-add). */
+export function editExclusion(id, pattern) {
+  return api.put("/api/v1/exclusions/" + encodeURIComponent(id), { pattern }).then((r) => r.data);
+}
+
 export function loadNetRules(source) {
   return api.get("/api/v1/exclusions/net", { params: { source } }).then((r) => r.data);
 }

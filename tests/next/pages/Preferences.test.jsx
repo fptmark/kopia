@@ -139,33 +139,6 @@ describe("Preferences page", () => {
     expect(screen.getByLabelText("Theme")).toHaveValue("dark");
   });
 
-  it("lists ignored errors and removes one", async () => {
-    axios.get.mockResolvedValue({
-      data: {
-        rules: [
-          {
-            id: "r1",
-            source: "/Users/me",
-            pattern: "/Library/Accounts/",
-            kind: "permission",
-            hides: 12,
-            created: "2026-10-22T10:00:00Z",
-            expired: false,
-          },
-        ],
-      },
-    });
-    renderPrefs("?tab=ignored");
-    await waitFor(() => expect(screen.getByText("/Library/Accounts/")).toBeInTheDocument());
-    expect(screen.getByText("/Library/Accounts/").closest("tr")).toHaveTextContent("permission denied");
-    fireEvent.click(screen.getByLabelText("Remove the rule for /Library/Accounts/"));
-    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/ignored-errors/r1"));
-  });
-
-  it("says when no errors are ignored", async () => {
-    renderPrefs("?tab=ignored");
-    await waitFor(() => expect(screen.getByText("No errors are ignored.")).toBeInTheDocument());
-  });
 });
 
 describe("Notifications tab", () => {
@@ -400,6 +373,6 @@ describe("About page", () => {
     );
     expect(screen.getByTestId("about-ui-version")).toHaveTextContent("custom-test");
     expect(screen.getByText("Server version")).toBeInTheDocument();
-    expect(screen.getByText(/Exclusions: global and per-source rules/)).toBeInTheDocument();
+    expect(screen.getByText(/Ignores: Exclude and Ignore-errors rules in one page/)).toBeInTheDocument();
   });
 });

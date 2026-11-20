@@ -18,7 +18,7 @@ const pages = [
   "Policy",
   "Tasks",
   "Task",
-  "Exclusions",
+  "Ignores",
   "Preferences",
   "Repository",
   "About",
@@ -54,7 +54,7 @@ describe("NextApp", () => {
 
   it("shows the page of the address", async () => {
     await renderAt("/exclusions");
-    await waitFor(() => expect(screen.getByTestId("page-Exclusions")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("page-Ignores")).toBeInTheDocument());
   });
 
   it("sends the front page to the snapshots", async () => {
@@ -89,7 +89,7 @@ describe("NextApp", () => {
   it("has a tab for each page, with the repository's name", async () => {
     await renderAt("/snapshots");
     await waitFor(() => expect(screen.getByText("Repository in SFTP")).toBeInTheDocument());
-    for (const t of ["Sources", "Files", "Exclusions", "Policies", "Tasks", "Repository", "Preferences", "About"]) {
+    for (const t of ["Sources", "Files", "Ignores", "Policies", "Tasks", "Repository", "Preferences", "About"]) {
       expect(screen.getByRole("link", { name: new RegExp("^" + t) })).toBeInTheDocument();
     }
     expect(screen.getByTestId("tab-snapshots")).toHaveClass("active");
