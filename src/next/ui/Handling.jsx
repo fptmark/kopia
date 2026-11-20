@@ -221,8 +221,8 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
       {blocked && (
         <Notice kind="warning" data-testid="handling-blocked">
           {broadExcluded
-            ? `Excluded by the broader rule ${status.excludePattern}, which also covers other files -- edit it on the Exclusions page instead.`
-            : `Covered by a broader ignore rule, which also covers other objects -- edit it on the Ignored errors page instead.`}
+            ? `Excluded by the broader rule ${status.excludePattern}, which also covers other files -- edit it on the Ignores page instead.`
+            : `Covered by a broader ignore rule, which also covers other objects -- edit it on the Ignores page instead.`}
         </Notice>
       )}
       {!blocked && note && <Notice kind="info">{note}</Notice>}

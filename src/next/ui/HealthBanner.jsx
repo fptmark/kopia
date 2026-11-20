@@ -155,7 +155,7 @@ function actionFor(check, { onRun }) {
         ? { label: "Review files", to: historyUrl(check.sources[0]) }
         : { label: "View sources", to: "/snapshots" };
     case "Exclusion rules match the policies":
-      return { label: "Open Exclusions", to: "/exclusions" };
+      return { label: "Open Ignores", to: "/exclusions" };
     default:
       return { label: "Run full check", run: onRun };
   }
