@@ -5,7 +5,7 @@ import Modal from "react-bootstrap/Modal";
 import { Link } from "react-router";
 import { FromLink } from "./FromLink";
 import { api, errorMessage } from "../api";
-import { addExclusions, coveredPaths } from "../exclusions";
+import { addExclusions, coveredPaths, escapeLiteral } from "../exclusions";
 import { addIgnoredError, EXPIRY_CHOICES, KIND_LABELS } from "../../utils/ignoredErrors";
 import { groupFailures } from "../failures";
 import { shortTaskError, taskErrorHint } from "../../utils/taskutil";
@@ -14,13 +14,15 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice } from "./Feedback";
 
 /** The anchored, house-syntax pattern for one exact path under a source (folder adds a trailing slash),
- * or "*" (everywhere) when there's no path at all -- the whole-source case. Same construction
- * ExcludeDialog below uses, so the two mechanisms write the same kind of pattern for the same object. */
+ * or "*" (everywhere) when there's no path at all -- the whole-source case. Escapes the path's own text so
+ * a real name with gitignore-special characters (a macOS Mail "[Gmail].mbox" folder, "a*b") always matches
+ * literally. Same construction ExcludeDialog below uses, so the two mechanisms write the same kind of
+ * pattern for the same object. */
 function anchoredPattern(path, folder) {
   if (!path) {
     return "*";
   }
-  return "/" + path.replace(/^\/+/, "") + (folder ? "/" : "");
+  return "/" + escapeLiteral(path.replace(/^\/+/, "")) + (folder ? "/" : "");
 }
 
 /**
@@ -119,7 +121,7 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
 function ExcludeDialog({ source, target, onClose, onDone }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const pattern = "/" + target.path.replace(/^\/+/, "");
+  const pattern = "/" + escapeLiteral(target.path.replace(/^\/+/, ""));
 
   const save = () => {
     setBusy(true);

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import Form from "react-bootstrap/Form";
 import { errorMessage } from "../api";
-import { addExclusions, removeExclusion } from "../exclusions";
+import { addExclusions, escapeLiteral, removeExclusion } from "../exclusions";
 import { addIgnoredError, EXPIRY_CHOICES, KIND_LABELS, removeIgnoredError } from "../../utils/ignoredErrors";
 import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -15,10 +15,12 @@ function relativePath(source, path) {
 }
 
 /** The anchored, house-syntax pattern naming exactly this one object (same construction
- * FailedFiles.jsx's dialogs use, so a rule made here reads the same way). */
+ * FailedFiles.jsx's dialogs use, so a rule made here reads the same way), with the object's own name
+ * escaped so a real one with gitignore-special characters (a macOS Mail "[Gmail].mbox" folder) always
+ * matches literally. */
 function exactPattern(source, path, isDir) {
   const rel = relativePath(source, path);
-  return "/" + rel + (isDir ? "/" : "");
+  return "/" + escapeLiteral(rel) + (isDir ? "/" : "");
 }
 
 /** Which side, if either, is currently in effect for display: Excluded wins (the object is never read, so

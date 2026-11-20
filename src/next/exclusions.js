@@ -1,6 +1,27 @@
 // The exclusion rules API, and what a pattern means in words.
 import { api } from "./api";
 
+/** Backslash-escapes wcmatch's wildcard characters (\, *, ?, [) in a real file or folder name, so a pattern
+ * built from it always matches that literal name -- never a wildcard a name like "[Gmail].mbox" or "a*b"
+ * would otherwise spell by accident. Mirrors internal/exclusion.EscapeLiteral on the server; / is left alone
+ * since a real path's own separators should still separate. */
+export function escapeLiteral(s) {
+  return String(s).replace(/[\\*?[]/g, "\\$&");
+}
+
+/** Whether a pattern uses glob syntax -- an unescaped *, ? or [ -- as opposed to one that merely contains an
+ * escaped (literal) one. Mirrors internal/exclusion.HasWildcard. */
+export function hasWildcard(pattern) {
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] === "\\") {
+      i++; // skip the escaped character, whatever it is
+    } else if ("*?[".includes(pattern[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * What a pattern matches, from the house rule (internal/exclusion.ToKopiaSyntax on the server, which
  * rewrites a pattern into real gitignore syntax before Kopia ever sees it):
@@ -13,7 +34,7 @@ export function describePattern(pattern) {
   const foldersOnly = p.endsWith("/");
   const body = foldersOnly ? p.slice(0, -1) : p;
   const anchored = body.startsWith("/");
-  const wildcard = /[*?[]/.test(body);
+  const wildcard = hasWildcard(body);
 
   return {
     anchored,

@@ -3,6 +3,8 @@ import axios from "axios";
 import {
   addExclusions,
   describePattern,
+  escapeLiteral,
+  hasWildcard,
   isPathStyle,
   loadNetRules,
   previewExclusions,
@@ -26,6 +28,21 @@ describe("describePattern", () => {
       foldersOnly: false,
       what: "files and folders",
     });
+  });
+
+  it("escapes a real name's own wildcard characters, so a pattern built from it stays literal", () => {
+    // a real macOS Mail folder: the brackets aren't escaping to spell, they're the actual name
+    expect(escapeLiteral("[Gmail].mbox")).toBe("\\[Gmail].mbox");
+    expect(escapeLiteral("a*b?c")).toBe("a\\*b\\?c");
+    expect(escapeLiteral("Library/Caches")).toBe("Library/Caches"); // no special characters: unchanged
+    expect(escapeLiteral("back\\slash")).toBe("back\\\\slash");
+  });
+
+  it("tells an escaped wildcard character from a real one", () => {
+    expect(hasWildcard("*.tmp")).toBe(true);
+    expect(hasWildcard(escapeLiteral("[Gmail].mbox"))).toBe(false);
+    expect(hasWildcard("a\\[b]*c")).toBe(true); // the real, unescaped * still counts
+    expect(describePattern("/" + escapeLiteral("[Gmail].mbox"))).toMatchObject({ wildcard: false });
   });
 
   it("calls a pattern with a path in it path style", () => {

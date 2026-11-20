@@ -96,4 +96,11 @@ describe("ignoreChoices", () => {
       { pattern: "*" },
     ]);
   });
+
+  it("escapes a real name's own gitignore-special characters", () => {
+    expect(ignoreChoices({ path: "Mail/[Gmail].mbox", kind: "permission", file: true }).map((c) => c.rule)).toEqual([
+      { pattern: "/Mail/\\[Gmail].mbox" },
+      { pattern: "/Mail/\\[Gmail].mbox/" },
+    ]);
+  });
 });

@@ -71,6 +71,23 @@ describe("HandlingDialog", () => {
     await waitFor(() => expect(onChange).toHaveBeenCalled());
   });
 
+  it("escapes a real name's own gitignore-special characters in the pre-filled pattern", async () => {
+    const bracketed = { path: "/Users/me/Library/Mail/[Gmail].mbox/Quote.pdf", excluded: false, ignored: false };
+    render(<HandlingBadge source="/Users/me" path={bracketed.path} status={bracketed} />);
+    fireEvent.click(screen.getByText("Handling"));
+    fireEvent.click(screen.getByLabelText("Exclude from backup"));
+
+    expect(screen.getByLabelText("Pattern")).toHaveValue("/Library/Mail/\\[Gmail].mbox/Quote.pdf");
+
+    fireEvent.click(screen.getByTestId("confirm"));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/exclusions", {
+        rules: [{ source: "/Users/me", pattern: "/Library/Mail/\\[Gmail].mbox/Quote.pdf" }],
+        addedBy: "manual",
+      }),
+    );
+  });
+
   it("switching to Ignore removes an exact Exclude rule underneath", async () => {
     render(<HandlingBadge source="/Users/me" path={exclExact.path} status={exclExact} />);
     fireEvent.click(screen.getByText("Excluded"));
