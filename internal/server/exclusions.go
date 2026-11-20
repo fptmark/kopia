@@ -339,10 +339,10 @@ func (s *Server) exclusionCheck(ctx context.Context, id string, rep repo.Reposit
 		return passed(checkExclusions, fmt.Sprintf("%d rules, all in force", len(s.exclusions.Rules()))), true
 	}
 
-	// the rules have never been applied: the difference is expected and is shown on the Exclusions page
+	// the rules have never been applied: the difference is expected and is shown on the Ignores page
 	if !s.exclusions.Reconciled() {
-		return passed(checkExclusions, "not applied to the policies yet: "+exclusionDriftSummary(drift)+" (Exclusions page, Fix)"), true
+		return passed(checkExclusions, "not applied to the policies yet: "+exclusionDriftSummary(drift)+" (Ignores page, Fix)"), true
 	}
 
-	return failed(checkExclusions, exclusionDriftSummary(drift)+" (Exclusions page, Fix)"), true
+	return failed(checkExclusions, exclusionDriftSummary(drift)+" (Ignores page, Fix)"), true
 }
