@@ -142,6 +142,72 @@ func exactPattern(path string, isDir bool) string {
 	return p
 }
 
+// OverlapCandidate is one existing pattern to compare a candidate pattern against. Overlap reasons about
+// pattern text only -- it has no notion of which mechanism (Exclude vs Ignore errors) either side belongs
+// to; the caller classifies what a reach means for its own pair of mechanisms.
+type OverlapCandidate struct {
+	ID      string
+	Pattern string
+}
+
+// literalObject reports the relative path and directory-ness a pattern names, when it names exactly one
+// object rather than a family of them: no wildcard characters (HasWildcard), and not empty once trimmed of
+// its anchor and folders-only slashes (so "*" and "/" alone are not objects). A literal pattern can still be
+// unanchored ("Lib/Apps", matching that name at any depth, same as every other house pattern) -- ok says
+// only that it is wildcard-free, not that it is anchored.
+func literalObject(p string) (rel string, isDir bool, ok bool) {
+	if HasWildcard(p) {
+		return "", false, false
+	}
+
+	isDir = strings.HasSuffix(p, "/")
+	rel = strings.Trim(p, "/")
+
+	return rel, isDir, rel != ""
+}
+
+// reaches reports whether covering, compiled as a matcher, reaches the one object literalPattern names. It
+// is false whenever literalPattern does not name a single literal object (see literalObject) or covering is
+// not a valid pattern -- callers always have validated patterns already, so this is a defensive false, not a
+// reported error.
+func reaches(covering, literalPattern string) bool {
+	rel, isDir, ok := literalObject(literalPattern)
+	if !ok {
+		return false
+	}
+
+	m, err := NewMatcher(covering)
+	if err != nil {
+		return false
+	}
+
+	return m.Reaches(rel, isDir)
+}
+
+// Overlap reports, among others, which already reach pattern as the one literal object it names (hiddenBy
+// -- pattern can never match anything one of these doesn't already), and which others pattern itself would
+// reach as the one literal object they each name (hides -- if pattern were in force, those rules would
+// never see anything only they covered). A pattern with wildcards names no single object, so it can appear
+// as the covering side of a comparison but never as the covered side; an exact duplicate of pattern is
+// skipped, since each store already dedups that itself on Add.
+func Overlap(pattern string, others []OverlapCandidate) (hiddenBy, hides []OverlapCandidate) {
+	for _, o := range others {
+		if o.Pattern == pattern {
+			continue
+		}
+
+		if reaches(o.Pattern, pattern) {
+			hiddenBy = append(hiddenBy, o)
+		}
+
+		if reaches(pattern, o.Pattern) {
+			hides = append(hides, o)
+		}
+	}
+
+	return hiddenBy, hides
+}
+
 // Covering reports the first net rule of source that matches path (an absolute path under source, walking
 // down its segments the way Kopia excludes a folder and everything under it), the pattern(s) behind it, and
 // whether that pattern is an exact, anchored match for this one object rather than a broader rule that also

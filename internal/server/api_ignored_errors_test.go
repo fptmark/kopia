@@ -69,6 +69,37 @@ func TestIgnoredErrorsAddListRemove(t *testing.T) {
 	require.Len(t, out.(ignoredErrorsResponse).Rules, 1)
 }
 
+func TestIgnoredErrorsEditRewritesTheRuleInPlace(t *testing.T) {
+	s, _ := ignoringServer(t)
+	ctx := context.Background()
+
+	require.Nil(t, addRule(t, s, `{"source":"/data","pattern":"/Library/Accounts/","kind":"permission","expiresDays":30}`))
+	require.Nil(t, addRule(t, s, `{"source":"/data","pattern":"/Other/"}`))
+
+	out, _ := handleIgnoredErrorsList(ctx, rcFor(s, http.MethodGet, "/", "", nil))
+	rules := out.(ignoredErrorsResponse).Rules
+	id := rules[0].ID
+
+	edited, aerr := handleIgnoredErrorsEdit(ctx, rcFor(s, http.MethodPut, "/", `{"source":"/data","pattern":"/Library/Docs/","kind":"missing"}`, map[string]string{"id": id}))
+	require.Nil(t, aerr)
+	r := edited.(ignoreerr.Rule)
+	require.Equal(t, id, r.ID)
+	require.Equal(t, "/Library/Docs/", r.Pattern)
+	require.Equal(t, "missing", r.Kind)
+	require.Nil(t, r.Expires, "expiresDays omitted (0) clears the old expiry")
+
+	out, _ = handleIgnoredErrorsList(ctx, rcFor(s, http.MethodGet, "/", "", nil))
+	require.Len(t, out.(ignoredErrorsResponse).Rules, 2, "the edit changed the rule in place, not remove-then-add")
+
+	for _, bad := range []string{`{"pattern":"!bad"}`, `{"pattern":"/a","kind":"x"}`, `{"pattern":"/a","expiresDays":-1}`, `nope`} {
+		_, aerr := handleIgnoredErrorsEdit(ctx, rcFor(s, http.MethodPut, "/", bad, map[string]string{"id": id}))
+		require.NotNil(t, aerr, bad)
+	}
+
+	_, aerr = handleIgnoredErrorsEdit(ctx, rcFor(s, http.MethodPut, "/", `{"pattern":"/x"}`, map[string]string{"id": "nope"}))
+	require.NotNil(t, aerr)
+}
+
 func TestIgnoredErrorsNeedAPreferencesFile(t *testing.T) {
 	s, _, _ := newHistoryServer(t)
 	s.setupIgnoredErrors(context.Background())

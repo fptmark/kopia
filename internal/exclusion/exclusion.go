@@ -277,6 +277,52 @@ func (s *Store) Add(r Rule) (Rule, bool, error) {
 	return r, true, nil
 }
 
+// Edit rewrites an existing rule's pattern in place (ID, Source, AddedAt and AddedBy are untouched) and
+// returns the updated rule; ok is false when no rule has id. Source is not editable here -- re-homing a
+// rule to a different source is a remove-then-add, not a correction. Edit refuses a pattern that would
+// collide with a different rule already at the same (Source, Pattern), the same dedup Add already enforces
+// on a fresh rule.
+func (s *Store) Edit(id, pattern string) (Rule, bool, error) {
+	p, err := ValidatePattern(pattern)
+	if err != nil {
+		return Rule{}, false, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+
+	for i, r := range s.content.Rules {
+		if r.ID == id {
+			idx = i
+		}
+	}
+
+	if idx == -1 {
+		return Rule{}, false, nil
+	}
+
+	source := s.content.Rules[idx].Source
+
+	for i, r := range s.content.Rules {
+		if i != idx && r.Source == source && r.Pattern == p {
+			return Rule{}, false, errors.Errorf("%q is already a rule for this source", p)
+		}
+	}
+
+	old := s.content.Rules[idx].Pattern
+	s.content.Rules[idx].Pattern = p
+
+	if err := s.save(); err != nil {
+		s.content.Rules[idx].Pattern = old
+
+		return Rule{}, false, err
+	}
+
+	return s.content.Rules[idx], true, nil
+}
+
 // Remove takes a rule away, keeping a record of it, and returns it.
 func (s *Store) Remove(id string) (Rule, bool, error) {
 	s.mu.Lock()

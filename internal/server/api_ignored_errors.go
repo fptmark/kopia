@@ -108,6 +108,33 @@ func handleIgnoredErrorsAdd(_ context.Context, rc requestContext) (any, *apiErro
 	return added, nil
 }
 
+func handleIgnoredErrorsEdit(_ context.Context, rc requestContext) (any, *apiError) {
+	store, apiErr := ignoredStore(rc)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+
+	var req ignoredErrorRequest
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
+	}
+
+	if req.ExpiresDays < 0 || req.ExpiresDays > maxIgnoreDays {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "invalid expiry")
+	}
+
+	rule, ok, err := store.Edit(rc.muxVar("id"), req.Pattern, req.Kind, req.ExpiresDays)
+	if err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
+	}
+
+	if !ok {
+		return nil, notFoundError("rule not found")
+	}
+
+	return rule, nil
+}
+
 func handleIgnoredErrorsRemove(_ context.Context, rc requestContext) (any, *apiError) {
 	store, apiErr := ignoredStore(rc)
 	if apiErr != nil {

@@ -169,6 +169,52 @@ func TestStore(t *testing.T) {
 	require.False(t, removed)
 }
 
+func TestStoreEditRewritesTheRuleInPlace(t *testing.T) {
+	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
+	file := filepath.Join(t.TempDir(), "ignored-errors.json")
+
+	s, err := ignoreerr.Open(file, func() time.Time { return now })
+	require.NoError(t, err)
+
+	r, err := s.Add(ignoreerr.Rule{Source: srcPath, Pattern: "/Library/a/", Kind: "permission"})
+	require.NoError(t, err)
+
+	other, err := s.Add(ignoreerr.Rule{Source: srcPath, Pattern: "/Library/b/", Kind: "missing"})
+	require.NoError(t, err)
+
+	edited, ok, err := s.Edit(r.ID, "/Library/c/", "busy", 30)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "/Library/c/", edited.Pattern)
+	require.Equal(t, "busy", edited.Kind)
+	require.NotNil(t, edited.Expires)
+	require.Equal(t, now.Add(30*24*time.Hour), *edited.Expires)
+	require.Equal(t, r.ID, edited.ID)
+	require.Equal(t, r.Created, edited.Created)
+
+	// clearing the expiry (0 days) makes it permanent again
+	edited, ok, err = s.Edit(r.ID, "/Library/c/", "busy", 0)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Nil(t, edited.Expires)
+
+	// a pattern+kind that collides with a different rule for the same source is refused
+	_, ok, err = s.Edit(r.ID, "/Library/b/", "missing", 0)
+	require.Error(t, err)
+	require.False(t, ok)
+
+	byID := map[string]ignoreerr.Rule{}
+	for _, rr := range s.Rules() {
+		byID[rr.ID] = rr
+	}
+	require.Equal(t, "/Library/c/", byID[r.ID].Pattern)
+	require.Equal(t, "/Library/b/", byID[other.ID].Pattern)
+
+	_, ok, err = s.Edit("missing", "/whatever", "", 0)
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
 func TestOpenMigratesPathAndScopeOnce(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "ignored-errors.json")
 	require.NoError(t, os.WriteFile(file, []byte(`{

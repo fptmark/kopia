@@ -354,6 +354,79 @@ func TestOpenMigratesAnchoringOnce(t *testing.T) {
 	require.Equal(t, s.Rules(), reopened.Rules()) // idempotent: a second open changes nothing further
 }
 
+func TestOverlapReportsLiteralReachBothWays(t *testing.T) {
+	others := []exclusion.OverlapCandidate{
+		{ID: "broad", Pattern: "/Lib/"},
+		{ID: "unrelated", Pattern: "/Other/Thing"},
+	}
+
+	// /Lib already reaches /Lib/Apps -- adding /Lib/Apps would do nothing new
+	hiddenBy, hides := exclusion.Overlap("/Lib/Apps", others)
+	require.Len(t, hiddenBy, 1)
+	require.Equal(t, "broad", hiddenBy[0].ID)
+	require.Empty(t, hides)
+
+	// a wildcard candidate can still be the covering side: "node_modules/" reaches the literal rule below
+	hiddenBy, hides = exclusion.Overlap("node_modules/", []exclusion.OverlapCandidate{
+		{ID: "literal", Pattern: "/Projects/a/node_modules/"},
+	})
+	require.Empty(t, hiddenBy)
+	require.Len(t, hides, 1)
+	require.Equal(t, "literal", hides[0].ID)
+}
+
+func TestOverlapSkipsWildcardOnTheCoveredSide(t *testing.T) {
+	// neither direction can be tested when the covered side has a wildcard -- it names no one object
+	hiddenBy, hides := exclusion.Overlap("*.tmp", []exclusion.OverlapCandidate{{ID: "x", Pattern: "/Lib/"}})
+	require.Empty(t, hiddenBy)
+	require.Empty(t, hides)
+
+	hiddenBy, hides = exclusion.Overlap("/Lib/", []exclusion.OverlapCandidate{{ID: "x", Pattern: "*.tmp"}})
+	require.Empty(t, hiddenBy)
+	require.Empty(t, hides)
+}
+
+func TestOverlapSkipsAnExactDuplicate(t *testing.T) {
+	hiddenBy, hides := exclusion.Overlap("/Lib/Apps", []exclusion.OverlapCandidate{{ID: "same", Pattern: "/Lib/Apps"}})
+	require.Empty(t, hiddenBy)
+	require.Empty(t, hides)
+}
+
+func TestStoreEditRewritesThePatternInPlace(t *testing.T) {
+	s, _ := open(t)
+
+	r, _, err := s.Add(exclusion.Rule{Source: "/Users/me", Pattern: "/old"})
+	require.NoError(t, err)
+
+	other, _, err := s.Add(exclusion.Rule{Source: "/Users/me", Pattern: "/other"})
+	require.NoError(t, err)
+
+	edited, ok, err := s.Edit(r.ID, "/new")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "/new", edited.Pattern)
+	require.Equal(t, r.ID, edited.ID)
+	require.Equal(t, r.AddedAt, edited.AddedAt)
+	require.Equal(t, r.AddedBy, edited.AddedBy)
+
+	// a pattern that collides with a different rule for the same source is refused, and nothing changes
+	_, ok, err = s.Edit(r.ID, "/other")
+	require.Error(t, err)
+	require.False(t, ok)
+
+	byID := map[string]string{}
+	for _, rr := range s.Rules() {
+		byID[rr.ID] = rr.Pattern
+	}
+	require.Equal(t, "/new", byID[r.ID])
+	require.Equal(t, "/other", byID[other.ID])
+
+	// editing an unknown id reports not-found, not an error
+	_, ok, err = s.Edit("missing", "/whatever")
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
 func TestReconciledIsRemembered(t *testing.T) {
 	s, file := open(t)
 	require.False(t, s.Reconciled())

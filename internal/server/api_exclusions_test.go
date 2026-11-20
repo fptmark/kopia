@@ -239,6 +239,54 @@ func TestExclusionsAddAndRemoveAreAppliedAtOnce(t *testing.T) {
 	require.Error(t, cli.Delete(ctx, "exclusions/nope", nil, nil, &removed))
 }
 
+func TestExclusionsEditRewritesThePatternAndReapplies(t *testing.T) {
+	ctx, cli, env := exclusionsEnv(t)
+
+	var added addResp
+	require.NoError(t, cli.Post(ctx, "exclusions", map[string]any{
+		"rules": []map[string]string{{"source": "/apps", "pattern": "/Library/build/"}},
+	}, &added))
+	require.Len(t, added.Added, 1)
+	id := added.Added[0].ID
+
+	var edited struct {
+		Rule struct {
+			ID      string `json:"id"`
+			Pattern string `json:"pattern"`
+		} `json:"rule"`
+		Changes []struct {
+			Target string   `json:"target"`
+			After  []string `json:"after"`
+		} `json:"changes"`
+	}
+
+	require.NoError(t, cli.Put(ctx, "exclusions/"+id, map[string]string{"pattern": "/Projects/a/build/"}, &edited))
+	require.Equal(t, id, edited.Rule.ID)
+	require.Equal(t, "/Projects/a/build/", edited.Rule.Pattern)
+	require.NotEmpty(t, edited.Changes)
+
+	eff := effective(ctx, t, env, "/apps")
+	require.Contains(t, eff, "/Projects/a/build/")
+	require.NotContains(t, eff, "/Library/build/")
+
+	var list exclusionsResp
+	require.NoError(t, cli.Get(ctx, "exclusions", nil, &list))
+
+	ids := map[string]bool{}
+	for _, r := range list.Rules {
+		ids[r.ID] = true
+	}
+	require.True(t, ids[id], "the edit changed the rule in place, not remove-then-add")
+
+	require.Error(t, cli.Put(ctx, "exclusions/nope", map[string]string{"pattern": "/x"}, &edited))
+
+	// a pattern colliding with a different rule for the same source is refused
+	require.NoError(t, cli.Post(ctx, "exclusions", map[string]any{
+		"rules": []map[string]string{{"source": "/apps", "pattern": "/Other/"}},
+	}, &added))
+	require.Error(t, cli.Put(ctx, "exclusions/"+id, map[string]string{"pattern": "/Other/"}, &edited))
+}
+
 func TestExclusionsRejectBadPatterns(t *testing.T) {
 	ctx, cli, _ := exclusionsEnv(t)
 

@@ -287,6 +287,59 @@ func (s *Store) Add(r Rule) (Rule, error) {
 	return r, nil
 }
 
+// Edit rewrites an existing rule's Pattern, Kind and Expires in place (ID, Source and Created are
+// untouched) and returns the updated rule; ok is false when no rule has id. Source is not editable here --
+// re-homing a rule is a remove-then-add, not a correction. Edit refuses a pattern+kind that would collide
+// with a different rule already at the same (Source, Pattern, Kind), the same dedup Add already enforces.
+func (s *Store) Edit(id, pattern, kind string, expiresDays int) (Rule, bool, error) {
+	r := Rule{Pattern: pattern, Kind: kind}
+	if err := r.Validate(); err != nil {
+		return Rule{}, false, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+
+	for i, o := range s.rules {
+		if o.ID == id {
+			idx = i
+		}
+	}
+
+	if idx == -1 {
+		return Rule{}, false, nil
+	}
+
+	source := s.rules[idx].Source
+	now := s.now()
+
+	for i, o := range s.rules {
+		if i != idx && o.Source == source && o.Pattern == r.Pattern && o.Kind == r.Kind && !o.Expired(now) {
+			return Rule{}, false, errors.Errorf("a rule for %q already exists for this source and kind", r.Pattern)
+		}
+	}
+
+	old := s.rules[idx]
+	s.rules[idx].Pattern = r.Pattern
+	s.rules[idx].Kind = r.Kind
+	s.rules[idx].Expires = nil
+
+	if expiresDays > 0 {
+		t := now.Add(time.Duration(expiresDays) * 24 * time.Hour)
+		s.rules[idx].Expires = &t
+	}
+
+	if err := s.save(); err != nil {
+		s.rules[idx] = old
+
+		return Rule{}, false, err
+	}
+
+	return s.rules[idx], true, nil
+}
+
 // Remove deletes a rule and reports whether there was one.
 func (s *Store) Remove(id string) (bool, error) {
 	s.mu.Lock()

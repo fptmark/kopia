@@ -248,6 +248,55 @@ func handleExclusionsRemove(ctx context.Context, rc requestContext) (any, *apiEr
 	return out, nil
 }
 
+type exclusionEditRequest struct {
+	Pattern string `json:"pattern"`
+}
+
+type exclusionEditResponse struct {
+	Rule      exclusion.Rule    `json:"rule"`
+	Changes   []exclusionChange `json:"changes"`
+	ApplyFail string            `json:"applyError,omitempty"`
+}
+
+// handleExclusionsEdit rewrites a rule's pattern in place and re-applies the sources it affects, the same
+// way adding or removing a rule does -- the rule keeps its id, so the GUI's table row doesn't jump.
+func handleExclusionsEdit(ctx context.Context, rc requestContext) (any, *apiError) {
+	srv, apiErr := exclusionServer(rc)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+
+	var req exclusionEditRequest
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
+	}
+
+	rule, ok, err := srv.exclusions.Edit(rc.muxVar("id"), req.Pattern)
+	if err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
+	}
+
+	if !ok {
+		return nil, notFoundError("rule not found")
+	}
+
+	out := &exclusionEditResponse{Rule: rule, Changes: []exclusionChange{}}
+
+	srcs, global, err := srv.sourcesAffectedBy(ctx, rc.repoID, rc.rep, []exclusion.Rule{rule})
+	if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	changes, err := srv.applyExclusions(ctx, rc.rep, srcs, global)
+	out.Changes = changes
+
+	if err != nil {
+		out.ApplyFail = err.Error()
+	}
+
+	return out, nil
+}
+
 type exclusionNetResponse struct {
 	Source    string              `json:"source"`
 	Rules     []exclusion.NetRule `json:"rules"`
