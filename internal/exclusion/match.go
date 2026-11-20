@@ -14,14 +14,45 @@ type Matcher struct {
 	m wcmatch.WildcardMatcher
 }
 
-// NewMatcher compiles a pattern.
+// ToKopiaSyntax rewrites a house-syntax pattern into the real gitignore syntax Kopia's own wcmatch engine
+// uses, before it is matched or written into a Kopia policy. The house rule is simpler than Kopia's own: a
+// leading '/' anchors a pattern to the source root, anything else matches at any depth -- full stop,
+// regardless of an internal slash, which wcmatch would otherwise silently root on its own ("an unrooted
+// pattern that contains a slash in the middle should be considered rooted", internal/wcmatch/wcmatch.go).
+// Only that one case is rewritten (an explicit **/ prefix forces Kopia to honor "any depth"); every other
+// pattern passes through unchanged, since Kopia's own rule already agrees with the house one for it. Call
+// this exactly once on a house-syntax pattern -- it is not safe to call again on its own output.
+func ToKopiaSyntax(pattern string) string {
+	body := strings.TrimSuffix(pattern, "/")
+	if strings.HasPrefix(body, "/") || !strings.Contains(body, "/") {
+		return pattern
+	}
+
+	return "**/" + pattern
+}
+
+// ToKopiaSyntaxAll applies ToKopiaSyntax to every pattern, for the one other place a house-syntax list needs
+// translating: comparing against, or writing into, a Kopia policy's own ignore list (see the server
+// package's applyExclusions/exclusionDriftReport).
+func ToKopiaSyntaxAll(patterns []string) []string {
+	out := make([]string, len(patterns))
+	for i, p := range patterns {
+		out[i] = ToKopiaSyntax(p)
+	}
+
+	return out
+}
+
+// NewMatcher compiles a house-syntax pattern, translating it to real Kopia syntax first (see ToKopiaSyntax)
+// so every caller -- GUI-facing match checks here, and the policy write path in the server package -- agrees
+// on what a pattern matches.
 func NewMatcher(pattern string) (*Matcher, error) {
 	p, err := ValidatePattern(pattern)
 	if err != nil {
 		return nil, err
 	}
 
-	m, err := wcmatch.NewWildcardMatcher(p, wcmatch.IgnoreCase(false), wcmatch.BaseDir(""))
+	m, err := wcmatch.NewWildcardMatcher(ToKopiaSyntax(p), wcmatch.IgnoreCase(false), wcmatch.BaseDir(""))
 	if err != nil {
 		return nil, errors.Wrap(err, "the pattern is not valid")
 	}
@@ -33,4 +64,147 @@ func NewMatcher(pattern string) (*Matcher, error) {
 // paths that start with a slash ("/Projects/a/build"), so that is what is matched here too.
 func (m *Matcher) Match(path string, isDir bool) bool {
 	return m.m.Match("/"+strings.TrimPrefix(path, "/"), isDir)
+}
+
+// Reaches reports whether the matcher excludes rel (relative to a source, no leading slash) or an ancestor
+// of it -- the same way Kopia stops descending once a folder matches, so a pattern matching an ancestor
+// folder is understood to reach every path under it too. leafIsDir says whether rel's own last segment is a
+// directory.
+func (m *Matcher) Reaches(rel string, leafIsDir bool) bool {
+	parts := strings.Split(rel, "/")
+
+	for i := range parts {
+		p := strings.Join(parts[:i+1], "/")
+
+		if i < len(parts)-1 {
+			if m.Match(p, true) {
+				return true
+			}
+
+			continue
+		}
+
+		if m.Match(p, leafIsDir) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// hasWildcard reports whether a pattern uses glob syntax, so it can never be an exact, anchored match for
+// one specific object.
+func hasWildcard(pattern string) bool {
+	return strings.ContainsAny(pattern, "*?[")
+}
+
+// exactPattern is the literal, anchored house-syntax pattern naming exactly this one object, the form the
+// GUI's handling control writes when it excludes or ignores a single clicked file or folder.
+func exactPattern(path string, isDir bool) string {
+	p := "/" + strings.Trim(path, "/")
+	if isDir {
+		p += "/"
+	}
+
+	return p
+}
+
+// Covering reports the first net rule of source that matches path (an absolute path under source, walking
+// down its segments the way Kopia excludes a folder and everything under it), the pattern(s) behind it, and
+// whether that pattern is an exact, anchored match for this one object rather than a broader rule that also
+// covers others. isDir says whether path itself is a directory; ok is false when path isn't under source or
+// nothing covers it.
+func (s *Store) Covering(source, path string, isDir bool) (pattern string, ruleIDs []string, exact bool, ok bool) {
+	rel, ok := RelativeToSource(source, path)
+	if !ok {
+		return "", nil, false, false
+	}
+
+	matchers := s.netMatchers(source)
+	parts := strings.Split(rel, "/")
+
+	n, found := firstCoveringNetRule(parts, isDir, func(seg string, dir bool) (NetRule, bool) {
+		for _, c := range matchers {
+			if c.m.Match(seg, dir) {
+				return c.n, true
+			}
+		}
+
+		return NetRule{}, false
+	})
+	if !found {
+		return "", nil, false, false
+	}
+
+	exact = !hasWildcard(n.Pattern) && n.Pattern == exactPattern(rel, isDir)
+
+	return n.Pattern, n.RuleIDs, exact, true
+}
+
+// CoveringEither is Covering for a path whose directory-ness isn't known (an already-recorded failure
+// carries no such flag) -- it tries both and reports the first match either way.
+func (s *Store) CoveringEither(source, path string) (pattern string, ruleIDs []string, exact bool, ok bool) {
+	if p, ids, ex, ok := s.Covering(source, path, false); ok {
+		return p, ids, ex, true
+	}
+
+	return s.Covering(source, path, true)
+}
+
+// RelativeToSource reports path's position relative to source (no leading or trailing slash), when path is
+// source itself or under it -- the one place that strips the source prefix off an absolute path, shared by
+// Store.Covering here and by the server package's combined status endpoint for internal/ignoreerr, whose own
+// Rule.Covers takes a path already relative to source.
+func RelativeToSource(source, path string) (string, bool) {
+	source = strings.TrimSuffix(source, "/")
+	if path == source {
+		return "", true
+	}
+
+	prefix := source + "/"
+	if !strings.HasPrefix(path, prefix) {
+		return "", false
+	}
+
+	return strings.TrimSuffix(strings.TrimPrefix(path, prefix), "/"), true
+}
+
+type compiledNetRule struct {
+	n NetRule
+	m *Matcher
+}
+
+func (s *Store) netMatchers(source string) []compiledNetRule {
+	var out []compiledNetRule
+
+	for _, n := range s.Net(source) {
+		if m, err := NewMatcher(n.Pattern); err == nil {
+			out = append(out, compiledNetRule{n, m})
+		}
+	}
+
+	return out
+}
+
+// firstCoveringNetRule walks down the path from the source folder and returns the first match. A folder
+// that is left out takes everything below it; leafIsDir says whether the path's own last segment is a
+// directory.
+func firstCoveringNetRule(parts []string, leafIsDir bool, match func(rel string, isDir bool) (NetRule, bool)) (NetRule, bool) {
+	for i := range parts {
+		rel := strings.Join(parts[:i+1], "/")
+
+		if i < len(parts)-1 {
+			if n, ok := match(rel, true); ok {
+				return n, true
+			}
+
+			continue
+		}
+
+		if n, ok := match(rel, leafIsDir); ok {
+			return n, true
+		}
+	}
+
+	return NetRule{}, false
 }

@@ -50,13 +50,13 @@ type RemovedRule struct {
 func (r Rule) Global() bool { return r.Source == "" }
 
 type fileContent struct {
-	Version    int           `json:"version"`
-	ImportedAt *time.Time    `json:"importedAt,omitempty"`
+	Version    int        `json:"version"`
+	ImportedAt *time.Time `json:"importedAt,omitempty"`
 	// ReconciledAt is when the rules were last written into the policies. Until then the policies are
 	// expected to differ from the rules (nothing has been applied), which is not a problem to alert about.
-	ReconciledAt *time.Time `json:"reconciledAt,omitempty"`
-	Rules      []Rule        `json:"rules"`
-	Removed    []RemovedRule `json:"removed,omitempty"`
+	ReconciledAt *time.Time    `json:"reconciledAt,omitempty"`
+	Rules        []Rule        `json:"rules"`
+	Removed      []RemovedRule `json:"removed,omitempty"`
 }
 
 // Store keeps the rules in a file.
@@ -88,7 +88,30 @@ func Open(file string, now func() time.Time) (*Store, error) {
 
 	s.existing = true
 
+	if s.migrateAnchoring() {
+		if err := s.save(); err != nil {
+			return nil, errors.Wrap(err, "unable to save the migrated exclusion rules")
+		}
+	}
+
 	return s, nil
+}
+
+// migrateAnchoring rewrites, once, every pattern that relied on Kopia's own "a slash in the middle is also
+// rooted" rule (see ToKopiaSyntax) into the same meaning spelled out with an explicit leading '/', so the
+// house rule ("only a leading slash anchors") doesn't silently reinterpret what an existing rule already
+// matches. Reports whether anything changed.
+func (s *Store) migrateAnchoring() bool {
+	changed := false
+
+	for i, r := range s.content.Rules {
+		if ToKopiaSyntax(r.Pattern) != r.Pattern {
+			s.content.Rules[i].Pattern = "/" + r.Pattern
+			changed = true
+		}
+	}
+
+	return changed
 }
 
 func (s *Store) save() error {

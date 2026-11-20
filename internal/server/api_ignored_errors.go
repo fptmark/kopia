@@ -24,10 +24,9 @@ type ignoredErrorsResponse struct {
 }
 
 type ignoredErrorRequest struct {
-	Source string `json:"source"`
-	Path   string `json:"path"`
-	Scope  string `json:"scope"`
-	Kind   string `json:"kind"`
+	Source  string `json:"source"`
+	Pattern string `json:"pattern"`
+	Kind    string `json:"kind"`
 	// ExpiresDays is how long the rule lasts; 0 is for ever.
 	ExpiresDays int `json:"expiresDays"`
 }
@@ -94,7 +93,7 @@ func handleIgnoredErrorsAdd(_ context.Context, rc requestContext) (any, *apiErro
 		return nil, requestError(serverapi.ErrorMalformedRequest, "invalid expiry")
 	}
 
-	r := ignoreerr.Rule{Source: req.Source, Path: req.Path, Scope: req.Scope, Kind: req.Kind}
+	r := ignoreerr.Rule{Source: req.Source, Pattern: req.Pattern, Kind: req.Kind}
 
 	if req.ExpiresDays > 0 {
 		t := clock.Now().Add(time.Duration(req.ExpiresDays) * 24 * time.Hour)

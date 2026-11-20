@@ -20,7 +20,7 @@ func TestMarkIgnoredFailuresTakesCoveredFailuresOutOfTheCount(t *testing.T) {
 	rules, err := ignoreerr.Open(filepath.Join(t.TempDir(), "ignored-errors.json"), time.Now)
 	require.NoError(t, err)
 
-	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Path: "Library/Duet", Scope: "folder"})
+	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Library/Duet/"})
 	require.NoError(t, err)
 
 	const denied = "open x: operation not permitted"
@@ -58,7 +58,7 @@ func TestWithIgnoredFailuresReturnsTheSameSummaryWhenNothingIsCovered(t *testing
 	rules, err := ignoreerr.Open(filepath.Join(t.TempDir(), "ignored-errors.json"), time.Now)
 	require.NoError(t, err)
 
-	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Path: "Library/Duet", Scope: "folder"})
+	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Library/Duet/"})
 	require.NoError(t, err)
 
 	sum := &fs.DirectorySummary{
@@ -107,7 +107,7 @@ func TestReportSeesNoFailuresWhenEveryOneIsIgnored(t *testing.T) {
 	rules, err := ignoreerr.Open(filepath.Join(t.TempDir(), "ignored-errors.json"), time.Now)
 	require.NoError(t, err)
 
-	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Path: "Library/Duet", Scope: "folder"})
+	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Library/Duet/"})
 	require.NoError(t, err)
 
 	mwe := &notifydata.ManifestWithError{Manifest: snapshot.Manifest{RootEntry: &snapshot.DirEntry{DirSummary: &fs.DirectorySummary{
@@ -132,7 +132,7 @@ func TestDirectoryListingCountsOnlyTheFailuresNoRuleCovers(t *testing.T) {
 	rules, err := ignoreerr.Open(filepath.Join(t.TempDir(), "ignored-errors.json"), time.Now)
 	require.NoError(t, err)
 
-	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Path: "Library/Duet", Scope: "folder"})
+	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Library/Duet/"})
 	require.NoError(t, err)
 
 	listing := []byte(`{"stream":"kopia:directory","entries":[` +

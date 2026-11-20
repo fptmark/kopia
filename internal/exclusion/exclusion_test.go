@@ -149,7 +149,7 @@ func TestSetHelpers(t *testing.T) {
 	require.Equal(t, []string{"a", "b"}, exclusion.Unique([]string{"b", "a", "b"}))
 }
 
-func TestMatcherFollowsKopiasRules(t *testing.T) {
+func TestMatcherFollowsHouseRules(t *testing.T) {
 	type c struct {
 		path  string
 		isDir bool
@@ -163,12 +163,15 @@ func TestMatcherFollowsKopiasRules(t *testing.T) {
 			{"node_modules", false, false}, // a file with that name
 			{"Projects/node_modules.txt", false, false},
 		},
+		// no leading slash: the house rule is "any depth", even though the pattern already has an
+		// internal slash (and its own **) -- Other/Projects/a/build matches too, unlike raw gitignore's
+		// own "a slash in the middle also roots it" rule, which ToKopiaSyntax exists to route around.
 		"Projects/**/build/": {
 			{"Projects/a/build", true, true},
 			{"Projects/a/b/build", true, true},
 			{"Projects/build", true, true},
 			{"Library/build", true, false},
-			{"Other/Projects/a/build", true, false},
+			{"Other/Projects/a/build", true, true},
 			{"Projects/a/rebuild", true, false},
 			{"Projects/a/build", false, false},
 		},
@@ -192,6 +195,124 @@ func TestMatcherFollowsKopiasRules(t *testing.T) {
 
 	_, err := exclusion.NewMatcher("")
 	require.Error(t, err)
+}
+
+func TestToKopiaSyntax(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"/Library/Caches/":   "/Library/Caches/",   // leading slash: already anchored, unchanged
+		"node_modules/":      "node_modules/",      // no slash at all: already any-depth, unchanged
+		"*.tmp":              "*.tmp",              // no slash at all: unchanged
+		"Library/Caches/":    "**/Library/Caches/", // internal slash, no leading one: house says any-depth
+		"Projects/a/build":   "**/Projects/a/build",
+		"Projects/**/build/": "**/Projects/**/build/", // the pattern's own ** doesn't change the rule
+	} {
+		require.Equal(t, want, exclusion.ToKopiaSyntax(pattern), pattern)
+	}
+
+	require.Equal(t,
+		[]string{"/Library/Caches/", "**/Library/FileProvider/"},
+		exclusion.ToKopiaSyntaxAll([]string{"/Library/Caches/", "Library/FileProvider/"}),
+	)
+}
+
+// TestToKopiaSyntaxClosesTheRealGap confirms, end to end through NewMatcher, the exact case the live
+// exclusion-rules.json data motivated this shim for: a Library/Caches/-shaped pattern now reaches a nested
+// per-app sandbox container's own Library/Caches, which raw wcmatch's own mid-slash-roots-it rule would
+// otherwise silently miss.
+func TestToKopiaSyntaxClosesTheRealGap(t *testing.T) {
+	m, err := exclusion.NewMatcher("Library/Caches/")
+	require.NoError(t, err)
+
+	require.True(t, m.Match("Library/Caches", true))
+	require.True(t, m.Match("Library/Containers/com.example.app/Data/Library/Caches", true))
+}
+
+func TestStoreCoveringReportsExactVsBroad(t *testing.T) {
+	s, _ := open(t)
+
+	for _, r := range []exclusion.Rule{
+		{Pattern: "node_modules/"},                               // global, broad (any depth)
+		{Source: "/Users/me", Pattern: "/Config/settings.cache"}, // source, exact literal file
+		{Source: "/Users/me", Pattern: "/Library/Caches/"},       // source, exact literal folder
+	} {
+		_, _, err := s.Add(r)
+		require.NoError(t, err)
+	}
+
+	// an object with no covering rule at all
+	_, _, _, ok := s.Covering("/Users/me", "/Users/me/Documents/a.txt", false)
+	require.False(t, ok)
+
+	// a broad global pattern reaches a descendant, but isn't that object's own rule
+	pattern, ids, exact, ok := s.Covering("/Users/me", "/Users/me/Projects/x/node_modules", true)
+	require.True(t, ok)
+	require.Equal(t, "node_modules/", pattern)
+	require.Len(t, ids, 1)
+	require.False(t, exact)
+
+	// the literal file rule is an exact match for that one object, and nothing else
+	pattern, _, exact, ok = s.Covering("/Users/me", "/Users/me/Config/settings.cache", false)
+	require.True(t, ok)
+	require.Equal(t, "/Config/settings.cache", pattern)
+	require.True(t, exact)
+
+	_, _, _, ok = s.Covering("/Users/me", "/Users/me/Config/other.cache", false)
+	require.False(t, ok)
+
+	// the folder rule is exact for the folder itself, but not for a child inside it (even though, in
+	// practice, Kopia would never walk into an already-excluded folder to find that child at all)
+	_, _, exact, ok = s.Covering("/Users/me", "/Users/me/Library/Caches", true)
+	require.True(t, ok)
+	require.True(t, exact)
+
+	_, _, exact, ok = s.Covering("/Users/me", "/Users/me/Library/Caches/nested/thing", false)
+	require.True(t, ok)
+	require.False(t, exact)
+
+	// a path outside the source entirely is never covered
+	_, _, _, ok = s.Covering("/Users/me", "/Users/other/Library/Caches", true)
+	require.False(t, ok)
+
+	// CoveringEither finds the folder's file-scope coverage without knowing it's a directory
+	pattern, _, _, ok = s.CoveringEither("/Users/me", "/Users/me/Library/Caches")
+	require.True(t, ok)
+	require.Equal(t, "/Library/Caches/", pattern)
+}
+
+func TestOpenMigratesAnchoringOnce(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "exclusion-rules.json")
+	require.NoError(t, os.WriteFile(file, []byte(`{
+		"version": 1,
+		"rules": [
+			{"id": "a1", "source": "", "pattern": "Library/Caches/", "addedBy": "import"},
+			{"id": "a2", "source": "", "pattern": "node_modules/", "addedBy": "import"},
+			{"id": "a3", "source": "", "pattern": "/Already/Anchored/", "addedBy": "import"}
+		]
+	}`), 0o600))
+
+	s, err := exclusion.Open(file, time.Now)
+	require.NoError(t, err)
+
+	byID := map[string]string{}
+	for _, r := range s.Rules() {
+		byID[r.ID] = r.Pattern
+	}
+
+	require.Equal(t, "/Library/Caches/", byID["a1"]) // was ambiguous, got an explicit leading slash
+	require.Equal(t, "node_modules/", byID["a2"])    // already any-depth, untouched
+	require.Equal(t, "/Already/Anchored/", byID["a3"])
+
+	// the migrated pattern still matches only the rooted folder, not a nested one of the same name -- the
+	// same real-world behavior "Library/Caches/" had before this shim existed (wcmatch's own mid-slash rule
+	// already treated it as rooted; the migration just spells that out with an explicit leading slash)
+	m, err := exclusion.NewMatcher(byID["a1"])
+	require.NoError(t, err)
+	require.True(t, m.Match("Library/Caches", true))
+	require.False(t, m.Match("Containers/x/Library/Caches", true))
+
+	reopened, err := exclusion.Open(file, time.Now)
+	require.NoError(t, err)
+	require.Equal(t, s.Rules(), reopened.Rules()) // idempotent: a second open changes nothing further
 }
 
 func TestReconciledIsRemembered(t *testing.T) {

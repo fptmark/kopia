@@ -1,6 +1,8 @@
 // Package ignoreerr keeps the rules for errors that are not worth reporting: a file that can never be read
 // is not a failed backup. A rule hides an error from failure counts and notifications only; the error stays
-// in the snapshot record, and nothing about what gets backed up changes.
+// in the snapshot record, and nothing about what gets backed up changes. Rules use the same gitignore-style
+// pattern syntax as internal/exclusion -- see Rule.Pattern -- so the two mechanisms read and write the same
+// kind of text, with a matching error Kind as the one addition Exclude has no equivalent for.
 package ignoreerr
 
 import (
@@ -9,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"path"
 	"strings"
 	"sync"
 	"time"
@@ -17,12 +18,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/internal/atomicfile"
-)
-
-// What an ignore rule covers.
-const (
-	ScopeFile   = "file"   // exactly this path
-	ScopeFolder = "folder" // this folder and everything under it
+	"github.com/kopia/kopia/internal/exclusion"
 )
 
 // Kinds of error, so that a rule can cover one cause only.
@@ -53,12 +49,12 @@ func KindOf(msg string) string {
 }
 
 // Rule hides matching errors. Source is the folder of the snapshot source (empty matches any source) and
-// Path is relative to it. An empty Kind matches every kind of error.
+// Pattern is a gitignore-style pattern relative to it, in the same house syntax internal/exclusion uses
+// (exclusion.ToKopiaSyntax, exclusion.ValidatePattern). An empty Kind matches every kind of error.
 type Rule struct {
 	ID      string     `json:"id"`
 	Source  string     `json:"source"`
-	Path    string     `json:"path"`
-	Scope   string     `json:"scope"`
+	Pattern string     `json:"pattern"`
 	Kind    string     `json:"kind,omitempty"`
 	Created time.Time  `json:"created"`
 	Expires *time.Time `json:"expires,omitempty"`
@@ -69,30 +65,15 @@ func (r Rule) Expired(now time.Time) bool {
 	return r.Expires != nil && !now.Before(*r.Expires)
 }
 
-// relative normalizes a path inside a source: no leading or trailing slash.
-func relative(p string) string {
-	p = strings.Trim(path.Clean("/"+strings.TrimSpace(p)), "/")
-
-	return p
-}
-
 // Validate checks the rule and fills in its normal form.
 func (r *Rule) Validate() error {
-	r.Path = relative(r.Path)
-	r.Source = strings.TrimRight(strings.TrimSpace(r.Source), "/")
-
-	switch r.Scope {
-	case ScopeFile:
-		if r.Path == "" {
-			return errors.New("a file rule needs a path")
-		}
-	case ScopeFolder:
-		if r.Path == "" && r.Kind == "" {
-			return errors.New("a rule for a whole source needs an error kind")
-		}
-	default:
-		return errors.Errorf("unknown scope %q", r.Scope)
+	p, err := exclusion.ValidatePattern(r.Pattern)
+	if err != nil {
+		return err
 	}
+
+	r.Pattern = p
+	r.Source = strings.TrimRight(strings.TrimSpace(r.Source), "/")
 
 	if r.Kind != "" {
 		ok := false
@@ -109,7 +90,9 @@ func (r *Rule) Validate() error {
 	return nil
 }
 
-// Matches reports whether the rule hides an error of the given source folder, path and message.
+// Matches reports whether the rule hides an error of the given source folder, path and message. Kind still
+// gates this one, since it only means anything once a real error with that kind has happened; a failure
+// carries no directory flag, so both are tried at the path's own last segment.
 func (r Rule) Matches(source, p, msg string, now time.Time) bool {
 	if r.Expired(now) {
 		return false
@@ -123,16 +106,48 @@ func (r Rule) Matches(source, p, msg string, now time.Time) bool {
 		return false
 	}
 
-	p, rp := relative(p), relative(r.Path)
-
-	switch r.Scope {
-	case ScopeFile:
-		return p == rp
-	case ScopeFolder:
-		return rp == "" || p == rp || strings.HasPrefix(p, rp+"/")
+	m, err := exclusion.NewMatcher(r.Pattern)
+	if err != nil {
+		return false
 	}
 
-	return false
+	rel := strings.Trim(p, "/")
+
+	return m.Reaches(rel, false) || m.Reaches(rel, true)
+}
+
+// Covers reports whether the rule's pattern reaches path at all, regardless of Kind, for a status lookup
+// that has no observed error to test Kind against (a rule that only ever hides one Kind of error still
+// "covers" the object it names -- it just won't hide anything until that kind of error actually happens).
+// exact is true when the pattern is an anchored literal equal to path itself, false when it's a broader
+// pattern that also covers other objects.
+func (r Rule) Covers(source, path string, now time.Time, isDir bool) (exact, ok bool) {
+	if r.Expired(now) {
+		return false, false
+	}
+
+	if r.Source != "" && strings.TrimRight(source, "/") != r.Source {
+		return false, false
+	}
+
+	m, err := exclusion.NewMatcher(r.Pattern)
+	if err != nil {
+		return false, false
+	}
+
+	rel := strings.Trim(path, "/")
+	if !m.Reaches(rel, isDir) {
+		return false, false
+	}
+
+	literal := "/" + rel
+	if isDir {
+		literal += "/"
+	}
+
+	exact = !strings.ContainsAny(r.Pattern, "*?[") && r.Pattern == literal
+
+	return exact, true
 }
 
 // Failure is one error of a snapshot.
@@ -154,6 +169,16 @@ type fileContent struct {
 	Rules []Rule `json:"rules"`
 }
 
+// legacyRule reads a rule in its pre-Pattern shape (file/folder Scope and a relative Path), so Open can
+// convert it once. A rule saved under the current shape always has a non-empty Pattern; one that doesn't is
+// from before this change.
+type legacyRule struct {
+	Rule
+
+	Path  string `json:"path"`
+	Scope string `json:"scope"`
+}
+
 // Open reads the rules in the file; a missing file means no rules.
 func Open(file string, now func() time.Time) (*Store, error) {
 	s := &Store{file: file, now: now}
@@ -167,12 +192,42 @@ func Open(file string, now func() time.Time) (*Store, error) {
 		return nil, errors.Wrap(err, "unable to read ignored errors")
 	}
 
-	var c fileContent
+	var c struct {
+		Rules []legacyRule `json:"rules"`
+	}
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, errors.Wrap(err, "unable to parse ignored errors")
 	}
 
-	s.rules = c.Rules
+	migrated := false
+	s.rules = make([]Rule, len(c.Rules))
+
+	for i, lr := range c.Rules {
+		r := lr.Rule
+
+		if r.Pattern == "" {
+			switch lr.Scope {
+			case "folder":
+				if lr.Path == "" {
+					r.Pattern = "*" // the whole source, by kind -- matches everything, every depth
+				} else {
+					r.Pattern = "/" + lr.Path + "/"
+				}
+			default: // "file", or an unrecognized scope: treat as a single file, the safe default
+				r.Pattern = "/" + lr.Path
+			}
+
+			migrated = true
+		}
+
+		s.rules[i] = r
+	}
+
+	if migrated {
+		if err := s.save(); err != nil {
+			return nil, errors.Wrap(err, "unable to save the migrated ignored errors")
+		}
+	}
 
 	return s, nil
 }
@@ -208,7 +263,7 @@ func (s *Store) Add(r Rule) (Rule, error) {
 	defer s.mu.Unlock()
 
 	for _, o := range s.rules {
-		if o.Source == r.Source && o.Path == r.Path && o.Scope == r.Scope && o.Kind == r.Kind && !o.Expired(s.now()) {
+		if o.Source == r.Source && o.Pattern == r.Pattern && o.Kind == r.Kind && !o.Expired(s.now()) {
 			return o, nil
 		}
 	}
@@ -298,4 +353,27 @@ func (s *Store) CountIgnored(source string, fs []Failure) int {
 	_, n := s.Covered(source, fs)
 
 	return n
+}
+
+// Covering reports every active rule covering path (by Covers), for a status lookup on an object that
+// hasn't necessarily failed. exact is true when at least one of them is an exact, anchored match for this
+// one object, so a per-object control knows it can cleanly remove that rule rather than only a broader one.
+func (s *Store) Covering(source, path string, isDir bool) (ruleIDs []string, exact bool, ok bool) {
+	if s == nil {
+		return nil, false, false
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	now := s.now()
+
+	for _, r := range s.rules {
+		if ex, ok := r.Covers(source, path, now, isDir); ok {
+			ruleIDs = append(ruleIDs, r.ID)
+			exact = exact || ex
+		}
+	}
+
+	return ruleIDs, exact, len(ruleIDs) > 0
 }

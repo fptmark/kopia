@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -277,7 +276,9 @@ func handleExclusionsNet(ctx context.Context, rc requestContext) (any, *apiError
 		return nil, internalServerError(err)
 	}
 
-	net := srv.exclusions.NetPatterns(src)
+	// net arrives in house syntax; eff is read straight from the policy, in real Kopia syntax -- translate
+	// before comparing (see exclusion.ToKopiaSyntax).
+	net := exclusion.ToKopiaSyntaxAll(srv.exclusions.NetPatterns(src))
 
 	return &exclusionNetResponse{
 		Source:    src,
@@ -549,65 +550,13 @@ func handleExclusionsCovered(ctx context.Context, rc requestContext) (any, *apiE
 		return nil, internalServerError(err)
 	}
 
-	type compiled struct {
-		pattern string
-		m       *exclusion.Matcher
-	}
-
-	var matchers []compiled
-
-	for _, p := range srv.exclusions.NetPatterns(src) {
-		if m, err := exclusion.NewMatcher(p); err == nil {
-			matchers = append(matchers, compiled{p, m})
-		}
-	}
-
-	prefix := strings.TrimSuffix(src, "/") + "/"
 	out := &exclusionCoveredResponse{Covered: []exclusionCoveredEntry{}}
 
 	for _, path := range req.Paths {
-		if !strings.HasPrefix(path, prefix) {
-			continue
-		}
-
-		parts := strings.Split(strings.Trim(strings.TrimPrefix(path, prefix), "/"), "/")
-
-		if pattern, ok := firstCovering(parts, func(rel string, isDir bool) (string, bool) {
-			for _, c := range matchers {
-				if c.m.Match(rel, isDir) {
-					return c.pattern, true
-				}
-			}
-
-			return "", false
-		}); ok {
+		if pattern, _, _, ok := srv.exclusions.CoveringEither(src, path); ok {
 			out.Covered = append(out.Covered, exclusionCoveredEntry{Path: path, Pattern: pattern})
 		}
 	}
 
 	return out, nil
-}
-
-// firstCovering walks down the path from the source folder and returns the first match. A folder that is
-// left out takes everything below it; the failed entry itself may be a file or a folder.
-func firstCovering(parts []string, match func(rel string, isDir bool) (string, bool)) (string, bool) {
-	for i := range parts {
-		rel := strings.Join(parts[:i+1], "/")
-
-		if i < len(parts)-1 {
-			if p, ok := match(rel, true); ok {
-				return p, true
-			}
-
-			continue
-		}
-
-		for _, isDir := range []bool{false, true} {
-			if p, ok := match(rel, isDir); ok {
-				return p, true
-			}
-		}
-	}
-
-	return "", false
 }

@@ -199,7 +199,9 @@ func TestExclusionsAddAndRemoveAreAppliedAtOnce(t *testing.T) {
 	require.Len(t, added.Changes, 1)
 	require.Equal(t, "/apps", added.Changes[0].Target)
 
-	require.ElementsMatch(t, []string{".Trash/", "node_modules/", "Projects/**/build/"}, effective(ctx, t, env, "/apps"))
+	// no leading slash: the house rule means "any depth", so the policy gets the real-syntax, **/-prefixed
+	// form (exclusion.ToKopiaSyntax) -- not the house-syntax string as typed.
+	require.ElementsMatch(t, []string{".Trash/", "node_modules/", "**/Projects/**/build/"}, effective(ctx, t, env, "/apps"))
 	require.ElementsMatch(t, []string{"/milo.db-wal", ".Trash/", "node_modules/"}, effective(ctx, t, env, "/home"))
 
 	// the same rule again is not added twice

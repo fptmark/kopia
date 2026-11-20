@@ -42,10 +42,10 @@ func TestIgnoredErrorsAddListRemove(t *testing.T) {
 	s, _ := ignoringServer(t)
 	ctx := context.Background()
 
-	require.Nil(t, addRule(t, s, `{"source":"/data","path":"Library/Accounts","scope":"folder","kind":"permission","expiresDays":30}`))
-	require.Nil(t, addRule(t, s, `{"source":"/data","path":"nothing/here","scope":"file"}`))
+	require.Nil(t, addRule(t, s, `{"source":"/data","pattern":"/Library/Accounts/","kind":"permission","expiresDays":30}`))
+	require.Nil(t, addRule(t, s, `{"source":"/data","pattern":"/nothing/here"}`))
 
-	for _, bad := range []string{`{"scope":"file"}`, `{"scope":"folder"}`, `{"path":"a","scope":"x"}`, `{"path":"a","scope":"file","expiresDays":-1}`, `nope`} {
+	for _, bad := range []string{`{}`, `{"pattern":"!bad"}`, `{"pattern":"/a","kind":"x"}`, `{"pattern":"/a","expiresDays":-1}`, `nope`} {
 		require.NotNil(t, addRule(t, s, bad), bad)
 	}
 
@@ -104,7 +104,7 @@ func TestIgnoredErrorsAreHiddenFromTasks(t *testing.T) {
 	require.False(t, before.Errors[0].Ignored)
 	require.Equal(t, 3, listed().FailedFiles)
 
-	require.Nil(t, addRule(t, s, `{"source":"/data","path":"Library/Accounts/f1","scope":"file"}`))
+	require.Nil(t, addRule(t, s, `{"source":"/data","pattern":"/Library/Accounts/f1"}`))
 
 	after := errsOf()
 	require.Len(t, after.Errors, 3, "ignored errors are still recorded")
@@ -120,7 +120,7 @@ func TestIgnoredErrorsAreHiddenFromTasks(t *testing.T) {
 	require.Equal(t, 2, listed().FailedFiles)
 	require.Equal(t, 1, listed().IgnoredFiles)
 
-	require.Nil(t, addRule(t, s, `{"path":"Library","scope":"folder"}`))
+	require.Nil(t, addRule(t, s, `{"pattern":"/Library/"}`))
 	require.Zero(t, listed().FailedFiles)
 	require.Equal(t, 3, listed().IgnoredFiles)
 }
@@ -135,7 +135,7 @@ func TestIgnoredErrorsDoNotCountForTheVerifier(t *testing.T) {
 	require.Equal(t, 30, failedFiles(m, s.ignored))
 	require.False(t, checkFailedFiles(map[snapshot.SourceInfo][]*snapshot.Manifest{src: {m}}, s.ignored).OK)
 
-	require.Nil(t, addRule(t, s, `{"source":"/data","path":"Library/Accounts","scope":"folder","kind":"permission"}`))
+	require.Nil(t, addRule(t, s, `{"source":"/data","pattern":"/Library/Accounts/","kind":"permission"}`))
 	require.Zero(t, failedFiles(m, s.ignored))
 	require.True(t, checkFailedFiles(map[snapshot.SourceInfo][]*snapshot.Manifest{src: {m}}, s.ignored).OK)
 }

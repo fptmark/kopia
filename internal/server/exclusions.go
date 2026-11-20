@@ -192,21 +192,25 @@ func (s *Server) applyExclusions(ctx context.Context, rep repo.Repository, sourc
 	store := s.exclusions
 	changes := []exclusionChange{}
 
+	// want arrives in house syntax; have and the policy itself are real Kopia syntax (what fs/ignorefs.go
+	// actually parses), so translate before comparing or writing -- see exclusion.ToKopiaSyntax.
 	write := func(si snapshot.SourceInfo, want []string) error {
 		have, err := definedIgnore(ctx, rep, si)
 		if err != nil {
 			return err
 		}
 
-		if exclusion.SameSet(have, want) {
+		kopiaWant := exclusion.ToKopiaSyntaxAll(want)
+
+		if exclusion.SameSet(have, kopiaWant) {
 			return nil
 		}
 
-		if err := setDefinedIgnore(ctx, rep, si, want); err != nil {
+		if err := setDefinedIgnore(ctx, rep, si, kopiaWant); err != nil {
 			return err
 		}
 
-		changes = append(changes, exclusionChange{Target: exclusionTarget(si), Before: exclusion.Unique(have), After: exclusion.Unique(want)})
+		changes = append(changes, exclusionChange{Target: exclusionTarget(si), Before: exclusion.Unique(have), After: exclusion.Unique(kopiaWant)})
 
 		return nil
 	}
@@ -236,7 +240,7 @@ func (s *Server) applyExclusions(ctx context.Context, rep repo.Repository, sourc
 				return changes, err
 			}
 
-			if !exclusion.SameSet(eff, net) {
+			if !exclusion.SameSet(eff, exclusion.ToKopiaSyntaxAll(net)) {
 				if err := write(si, net); err != nil {
 					return changes, err
 				}
@@ -266,7 +270,10 @@ func (s *Server) exclusionDriftReport(ctx context.Context, id string, rep repo.R
 	store := s.exclusions
 	out := []exclusionDrift{}
 
-	check := func(si snapshot.SourceInfo, expected, actual []string) {
+	// expected arrives in house syntax from the store; actual is read straight from the policy, in real
+	// Kopia syntax -- translate expected before comparing (see exclusion.ToKopiaSyntax).
+	check := func(si snapshot.SourceInfo, houseExpected, actual []string) {
+		expected := exclusion.ToKopiaSyntaxAll(houseExpected)
 		if exclusion.SameSet(expected, actual) {
 			return
 		}
