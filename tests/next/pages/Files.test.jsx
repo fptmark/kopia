@@ -109,6 +109,33 @@ describe("Files page", () => {
     ]);
   });
 
+  it("looks up handling status by the bare source path, not the user@host:path string", async () => {
+    sessionStorage.setItem("nextSearchId", "s1");
+    axios.get.mockImplementation((url) =>
+      Promise.resolve({
+        data:
+          url === "/api/v1/search-range"
+            ? avail
+            : { running: false, progress, results: [result({ source: "u@h:/a" })] },
+      }),
+    );
+    axios.post.mockImplementation((url) =>
+      url === "/api/v1/rules/status"
+        ? Promise.resolve({ data: { statuses: [{ path: "Documents/report.xls", excluded: true }] } })
+        : Promise.resolve({ data: { id: "s1" } }),
+    );
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("result-path")).toBeInTheDocument());
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/rules/status", {
+        source: "/a",
+        paths: [{ path: "Documents/report.xls", isDir: false }],
+      }),
+    );
+    await waitFor(() => expect(screen.getByText("Excluded")).toBeInTheDocument());
+  });
+
   it("says when nothing matched, and clears the results", async () => {
     sessionStorage.setItem("nextSearchId", "s1");
     axios.get.mockImplementation((url) =>

@@ -18,6 +18,7 @@ import {
 } from "../search";
 import { useLoad } from "../hooks";
 import { loadRulesStatus } from "../rules";
+import { sourcePathFromString } from "../snapshots";
 import {
   CountText,
   DataTable,
@@ -39,12 +40,15 @@ function useRulesStatus(results) {
   const [reloadAt, setReloadAt] = useState(0);
 
   useEffect(() => {
+    // r.source is written as "user@host:/path" (how search results report it); the rules-status endpoint,
+    // like Exclude/Ignore everywhere else, takes the bare path.
     const bySource = new Map();
     for (const r of results) {
-      if (!bySource.has(r.source)) {
-        bySource.set(r.source, []);
+      const source = sourcePathFromString(r.source);
+      if (!bySource.has(source)) {
+        bySource.set(source, []);
       }
-      bySource.get(r.source).push({ path: r.path, isDir: r.isDir });
+      bySource.get(source).push({ path: r.path, isDir: r.isDir });
     }
 
     let canceled = false;
@@ -248,13 +252,14 @@ export function Files() {
       align: "end",
       cell: (r) => {
         const l = resultLinks(r);
+        const source = sourcePathFromString(r.source);
         return (
           <span className="nx-inline">
             <HandlingBadge
-              source={r.source}
+              source={source}
               path={r.path}
               isDir={r.isDir}
-              status={rulesStatus.status[r.source + "|" + r.path]}
+              status={rulesStatus.status[source + "|" + r.path]}
               onChange={rulesStatus.reload}
             />
             {l.viewIsPage ? (
