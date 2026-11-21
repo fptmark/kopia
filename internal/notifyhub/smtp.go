@@ -20,31 +20,6 @@ type SMTPSettings struct {
 	From     string `json:"from,omitempty"`
 }
 
-// validateSMTP rejects SMTP settings that could not be used to send the email destinations in ds.
-func validateSMTP(smtp SMTPSettings, ds []Destination) error {
-	needed := false
-
-	for _, d := range ds {
-		if d.Type == TypeEmail {
-			needed = true
-		}
-	}
-
-	if !needed {
-		return nil
-	}
-
-	if smtp.Server == "" {
-		return errors.New("an email destination needs an SMTP server (Preferences > Notifications > Email server)")
-	}
-
-	if !strings.Contains(smtp.From, "@") {
-		return errors.New("the SMTP server needs a From address")
-	}
-
-	return nil
-}
-
 // smtpEmailProvider sends "email" destinations over SMTP (RFC 5321/5322) -- plain Go net/smtp, no OS-specific
 // dependency, so it works the same on macOS, Windows and Linux. It defers to notification/sender/email, which
 // already threads every message to the same recipient into one ongoing mail-client conversation.

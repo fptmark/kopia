@@ -158,9 +158,11 @@ func TestAnEmailDestinationIsSavedWithItsSMTPSettings(t *testing.T) {
 	_, apiErr = handleNotificationDestinationsPut(context.Background(), rcFor(s, http.MethodPut, "/", bad, nil))
 	require.NotNil(t, apiErr, "an email destination needs a real address")
 
+	// saving a destination with no SMTP configured at all is allowed -- it only fails where it is used
+	// (Test, a real send), not here, so editing one destination is never blocked by another's missing setup.
 	noSMTP := `{"destinations":[{"id":"e","type":"email","name":"Email","target":"me@gmail.com","failures":[],"success":{"freq":"off"}}]}`
 	_, apiErr = handleNotificationDestinationsPut(context.Background(), rcFor(s, http.MethodPut, "/", noSMTP, nil))
-	require.NotNil(t, apiErr, "an email destination needs an SMTP server configured")
+	require.Nil(t, apiErr)
 }
 
 func TestRepeatPeriodDefaultsToTwelveHoursAndIsKeptWhenNotSent(t *testing.T) {

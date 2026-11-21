@@ -159,14 +159,14 @@ type Settings struct {
 	Destinations  []Destination `json:"destinations"`
 }
 
-// ValidateSettings rejects settings that could not be used.
+// ValidateSettings rejects settings that could not be used. It does not require SMTP to be configured just
+// because an email destination exists: that would block saving an unrelated change (another destination's
+// own edit) on account of shared infrastructure nothing is asking to use yet. An email destination with no
+// SMTP server configured fails instead where it is used -- Test and real sends -- with a clear message
+// (smtpEmailProvider.Send).
 func ValidateSettings(s Settings) error {
 	if s.RepeatSeconds < MinRepeatSeconds || s.RepeatSeconds > MaxRepeatSeconds {
 		return errors.New("the repeat period must be between 1 minute and 30 days")
-	}
-
-	if err := validateSMTP(s.SMTP, s.Destinations); err != nil {
-		return err
 	}
 
 	return Validate(s.Destinations)
