@@ -76,6 +76,26 @@ describe("Snapshots page", () => {
     expect(screen.queryByText("/Other")).not.toBeInTheDocument();
   });
 
+  it("flags a source that was checked more recently than its last real snapshot as unchanged, not overdue", async () => {
+    axios.get.mockResolvedValue({
+      data: sources({
+        sources: [
+          {
+            source: src("/var/log"),
+            status: "IDLE",
+            lastSnapshot: { startTime: new Date(Date.now() - 48 * 3600e3).toISOString(), stats: { totalSize: 1e6 } },
+            lastRun: new Date(Date.now() - 3600e3).toISOString(),
+            schedule: { intervalSeconds: 3600 },
+          },
+        ],
+      }),
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/var/log")).toBeInTheDocument());
+    expect(screen.getByText("checked, unchanged")).toBeInTheDocument();
+    expect(screen.queryByText("overdue")).not.toBeInTheDocument();
+  });
+
   it("shows other owners when asked, and remembers the choice", async () => {
     axios.get.mockResolvedValue({ data: sources({ multiUser: true }) });
     const setAll = vi.fn();

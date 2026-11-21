@@ -7,6 +7,7 @@ import { SnapshotFrequency } from "../../components/SnapshotFrequency";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
+import { formatLongDateTime } from "../format";
 import { useLoad } from "../hooks";
 import {
   cancelSnapshot,
@@ -227,11 +228,24 @@ export function Snapshots() {
               cell: (r) => {
                 const t = r.lastSnapshot?.startTime;
                 const paused = r.status === "PAUSED";
+                // IgnoreIdenticalSnapshots can finish a run without saving a manifest: lastSnapshot then still
+                // shows the last time anything actually changed (correct), but alone looks like backups
+                // stopped. lastRun moves on every successful attempt, saved or not, so a later lastRun than
+                // lastSnapshot means it was checked more recently and found nothing to back up.
+                const checkedSinceUnchanged = !!(t && r.lastRun && new Date(r.lastRun) > new Date(t));
                 return (
                   <span className="nx-inline">
                     {t ? <DateTimeText value={t} ago /> : <span className="nx-muted">none yet</span>}
                     {paused && <StatusBadge kind="warning">paused</StatusBadge>}
                     {!paused && r.overdue && <StatusBadge kind="error">overdue</StatusBadge>}
+                    {!paused && !r.overdue && checkedSinceUnchanged && (
+                      <StatusBadge
+                        kind="ok"
+                        title={`Checked ${formatLongDateTime(r.lastRun)} -- nothing had changed since`}
+                      >
+                        checked, unchanged
+                      </StatusBadge>
+                    )}
                   </span>
                 );
               },
