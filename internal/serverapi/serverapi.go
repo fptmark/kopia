@@ -99,6 +99,12 @@ type SourceStatus struct {
 	// Overdue is set when the newest snapshot is older than the source's schedule allows (the limit the backup
 	// health check uses); paused sources are never overdue.
 	Overdue bool `json:"overdue,omitempty"`
+	// LastRun is when a snapshot attempt last finished successfully, whether or not it saved a new manifest --
+	// RetentionPolicy.IgnoreIdenticalSnapshots can finish a run with nothing to save. It is after LastSnapshot's
+	// own StartTime exactly when the most recent attempt found nothing changed and skipped saving: LastSnapshot
+	// then still shows the last time anything actually changed, which is correct, but on its own looks like the
+	// source stopped being backed up when it was in fact checked and found unchanged more recently.
+	LastRun *time.Time `json:"lastRun,omitempty"`
 }
 
 // PolicyListEntry describes single policy.
