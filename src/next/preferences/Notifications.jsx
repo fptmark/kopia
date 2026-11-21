@@ -19,8 +19,10 @@ import {
   MIN_REPEAT_SECONDS,
   newDestination,
   saveDestinations,
+  SMTP_TEST_DESTINATION_ID,
   SUCCESS,
   testDestination,
+  testSMTP,
   TYPES,
 } from "../notifications";
 import { ConfirmDialog, DataTable, DateTimeText, Field, FormSection, Loaded, NumberField, Panel, StatusBadge } from "../ui";
@@ -79,7 +81,8 @@ function WhenCell({ d, onChange }) {
 
 function RecentMessages({ dests }) {
   const log = useLoad(loadNotificationLog, [], { refreshMs: 30000 });
-  const nameOf = (id) => dests.find((d) => d.id === id)?.name || id;
+  const nameOf = (id) =>
+    dests.find((d) => d.id === id)?.name || (id === SMTP_TEST_DESTINATION_ID ? "Email server" : id);
 
   return (
     <Panel title="Recent messages" flush data-testid="recent-messages">
@@ -180,6 +183,23 @@ export function Notifications() {
     );
   };
 
+  const testSmtpServer = () => {
+    setStatus({ kind: "", text: "Sending a test message to the server's From address..." });
+    return testSMTP().then(
+      () => setStatus({ kind: "ok", text: "Test message sent." }),
+      (e) => setStatus({ kind: "error", text: "SMTP test failed: " + errorMessage(e) }),
+    );
+  };
+
+  // Shown in both panels below -- one save model (every field here applies the moment you leave it, same as
+  // the Destinations table above it), so the confirmation needs to be visible wherever you're actually
+  // looking, not just next to "Add destination".
+  const statusLine = status.text && (
+    <span className={"small " + (status.kind === "error" ? "text-danger" : "nx-muted")} role="status">
+      {status.text}
+    </span>
+  );
+
   return (
     <Loaded state={state}>
       {() =>
@@ -191,11 +211,7 @@ export function Notifications() {
               data-testid="notification-destinations"
               actions={
                 <>
-                  {status.text && (
-                    <span className={"small " + (status.kind === "error" ? "text-danger" : "nx-muted")} role="status">
-                      {status.text}
-                    </span>
-                  )}
+                  {statusLine}
                   <Dropdown align="end">
                     <Dropdown.Toggle variant="primary" size="sm">
                       Add destination
@@ -301,7 +317,25 @@ export function Notifications() {
               />
             </Panel>
 
-            <Panel title="Email server" flush data-testid="smtp-settings">
+            <Panel
+              title="Email server"
+              flush
+              data-testid="smtp-settings"
+              actions={
+                <>
+                  {statusLine}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={testSmtpServer}
+                    disabled={!smtp.server}
+                    aria-label="Test the email server"
+                  >
+                    Test
+                  </Button>
+                </>
+              }
+            >
               <FormSection>
                 <div className="row">
                   <div className="col-md-6 col-lg-3">

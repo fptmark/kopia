@@ -203,7 +203,8 @@ describe("Notifications tab", () => {
     fireEvent.change(screen.getByLabelText("Success messages for iPhone"), { target: { value: "now" } });
     await waitFor(() => expect(axios.put).toHaveBeenCalledTimes(1));
     expect(axios.put.mock.calls[0][1].destinations[0].success.freq).toBe("now");
-    await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+    // shown in both the Destinations and Email server panel headers, so it's visible wherever you're looking
+    await waitFor(() => expect(screen.getAllByText("Saved.")).toHaveLength(2));
 
     fireEvent.change(screen.getByLabelText("Send to for iPhone"), { target: { value: "+15550199" } });
     expect(axios.put).toHaveBeenCalledTimes(1);
@@ -235,7 +236,7 @@ describe("Notifications tab", () => {
 
     fireEvent.click(screen.getByLabelText("Test iPhone"));
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/notifications/destinations/d1/test", {}));
-    await waitFor(() => expect(screen.getByText("Test message sent to iPhone.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("Test message sent to iPhone.")).toHaveLength(2));
 
     axios.put.mockClear();
     fireEvent.click(screen.getByLabelText("Delete iPhone"));
@@ -252,9 +253,9 @@ describe("Notifications tab", () => {
     renderPrefs("?tab=notifications");
     await waitFor(() => expect(screen.getByLabelText("Success messages for iPhone")).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText("Success messages for iPhone"), { target: { value: "now" } });
-    await waitFor(() => expect(screen.getByText("Not saved: disk full")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("Not saved: disk full")).toHaveLength(2));
     fireEvent.click(screen.getByLabelText("Test iPhone"));
-    await waitFor(() => expect(screen.getByText("Test to iPhone failed: no Messages")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("Test to iPhone failed: no Messages")).toHaveLength(2));
   });
 
   it("saves a From override for an email destination on blur", async () => {
@@ -286,6 +287,20 @@ describe("Notifications tab", () => {
       password: "",
       from: "backups@example.com",
     });
+  });
+
+  it("tests the email server on its own, independent of any destination", async () => {
+    serve([]);
+    renderPrefs("?tab=notifications");
+    await waitFor(() => expect(screen.getByLabelText("Test the email server")).toBeDisabled());
+
+    fireEvent.change(screen.getByLabelText("SMTP server"), { target: { value: "smtp.example.com" } });
+    fireEvent.blur(screen.getByLabelText("SMTP server"));
+    await waitFor(() => expect(screen.getByLabelText("Test the email server")).toBeEnabled());
+
+    fireEvent.click(screen.getByLabelText("Test the email server"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/notifications/smtp-test", {}));
+    await waitFor(() => expect(screen.getAllByText("Test message sent.")).toHaveLength(2));
   });
 
   it("says when there are no destinations", async () => {

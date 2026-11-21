@@ -74,5 +74,9 @@ export const loadDestinations = () =>
   }));
 export const saveDestinations = (repeatSeconds, destinations, smtp) => api.put(URL, { repeatSeconds, destinations, smtp });
 export const testDestination = (id) => api.post(`${URL}/${encodeURIComponent(id)}/test`, {});
+export const testSMTP = () => api.post("/api/v1/notifications/smtp-test", {});
 export const loadNotificationLog = () =>
   api.get("/api/v1/notifications/log?limit=15").then((r) => (Array.isArray(r.data) ? r.data : []));
+
+// the synthetic destination id SendSMTPTest logs its attempts under (notifyhub.SMTPTestDestinationID)
+export const SMTP_TEST_DESTINATION_ID = "smtp-test";
