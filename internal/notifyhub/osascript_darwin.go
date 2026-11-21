@@ -13,9 +13,10 @@ import (
 
 const osascriptTimeout = 60 * time.Second
 
-// SystemProviders sends macOS notifications and iMessages through osascript.
+// SystemProviders sends macOS notifications and iMessages through osascript. These are the only two
+// destination types with no portable equivalent; everything else (email) is in BuiltinProviders.
 func SystemProviders() map[string]Provider {
-	return map[string]Provider{TypeMac: macProvider{}, TypeIMessage: iMessageProvider{}, TypeEmail: emailProvider{}}
+	return map[string]Provider{TypeMac: macProvider{}, TypeIMessage: iMessageProvider{}}
 }
 
 type macProvider struct{}
@@ -42,30 +43,8 @@ func (iMessageProvider) Send(ctx context.Context, d Destination, title, body str
 	}, strings.TrimSpace(d.Target), title+": "+body)
 }
 
-type emailProvider struct{}
-
-func (emailProvider) Send(ctx context.Context, d Destination, title, body string) error {
-	return runOSAScript(ctx, mailSendScript, title, body, strings.TrimSpace(d.Target), strings.TrimSpace(d.From))
-}
-
-// MailAccounts lists the enabled accounts in the Mail app (which starts it if it is not running).
-func MailAccounts(ctx context.Context) ([]MailAccount, error) {
-	out, err := runOSAScriptOutput(ctx, mailAccountsScript)
-	if err != nil {
-		return nil, err
-	}
-
-	return parseMailAccounts(out), nil
-}
-
 // runOSAScript runs the script lines with args passed as argv (never spliced into the script text).
 func runOSAScript(ctx context.Context, script []string, args ...string) error {
-	_, err := runOSAScriptOutput(ctx, script, args...)
-
-	return err
-}
-
-func runOSAScriptOutput(ctx context.Context, script []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, osascriptTimeout)
 	defer cancel()
 
@@ -78,8 +57,8 @@ func runOSAScriptOutput(ctx context.Context, script []string, args ...string) (s
 
 	out, err := exec.CommandContext(ctx, "osascript", cmdArgs...).CombinedOutput() //nolint:gosec
 	if err != nil {
-		return "", errors.Errorf("osascript failed: %v: %s", err, strings.TrimSpace(string(out)))
+		return errors.Errorf("osascript failed: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 
-	return string(out), nil
+	return nil
 }

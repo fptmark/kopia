@@ -16,7 +16,7 @@ import (
 const (
 	TypeIMessage = "imessage"
 	TypeMac      = "mac"
-	TypeEmail    = "email" // sent through the Mail app on this Mac
+	TypeEmail    = "email" // sent over SMTP, configured in Settings.SMTP
 )
 
 // IMessageDestinationID is the id of the destination created from the iMessage recipient preference.
@@ -51,7 +51,7 @@ type Destination struct {
 	Type   string `json:"type"`
 	Name   string `json:"name"`
 	Target string `json:"target,omitempty"`
-	// From is the Mail account an email is sent from; empty uses Mail's default account.
+	// From overrides Settings.SMTP.From for this destination only; empty uses the configured SMTP From address.
 	From     string    `json:"from,omitempty"`
 	Failures []EventID `json:"failures"`
 	Success  Success   `json:"success"`
@@ -147,13 +147,15 @@ const (
 
 type file struct {
 	RepeatSeconds int           `json:"repeatSeconds,omitempty"`
+	SMTP          SMTPSettings  `json:"smtp,omitempty"`
 	Destinations  []Destination `json:"destinations"`
 }
 
-// Settings is the whole destinations file: the destinations, and how many seconds a repeated failure is held
-// back between messages to the same destination.
+// Settings is the whole destinations file: the destinations, the SMTP server email destinations send
+// through, and how many seconds a repeated failure is held back between messages to the same destination.
 type Settings struct {
 	RepeatSeconds int           `json:"repeatSeconds"`
+	SMTP          SMTPSettings  `json:"smtp"`
 	Destinations  []Destination `json:"destinations"`
 }
 
@@ -161,6 +163,10 @@ type Settings struct {
 func ValidateSettings(s Settings) error {
 	if s.RepeatSeconds < MinRepeatSeconds || s.RepeatSeconds > MaxRepeatSeconds {
 		return errors.New("the repeat period must be between 1 minute and 30 days")
+	}
+
+	if err := validateSMTP(s.SMTP, s.Destinations); err != nil {
+		return err
 	}
 
 	return Validate(s.Destinations)
@@ -222,6 +228,7 @@ func load(path string) (set Settings, upgraded bool, err error) {
 	var raw struct {
 		RepeatSeconds int                 `json:"repeatSeconds"`
 		RepeatHours   int                 `json:"repeatHours"` // the format before the period had units
+		SMTP          SMTPSettings        `json:"smtp"`
 		Destinations  []legacyDestination `json:"destinations"`
 	}
 
@@ -235,6 +242,8 @@ func load(path string) (set Settings, upgraded bool, err error) {
 	case raw.RepeatHours > 0:
 		set.RepeatSeconds = raw.RepeatHours * 3600
 	}
+
+	set.SMTP = raw.SMTP
 
 	var ds []Destination
 
@@ -302,7 +311,7 @@ func SaveSettings(path string, s Settings) error {
 		out = append(out, d)
 	}
 
-	b, err := json.MarshalIndent(file{RepeatSeconds: s.RepeatSeconds, Destinations: out}, "", "  ")
+	b, err := json.MarshalIndent(file{RepeatSeconds: s.RepeatSeconds, SMTP: s.SMTP, Destinations: out}, "", "  ")
 	if err != nil {
 		return errors.Wrap(err, "unable to encode notification destinations")
 	}

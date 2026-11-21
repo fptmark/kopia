@@ -55,9 +55,20 @@ func (s *Server) setupNotifications(ctx context.Context) {
 		userLog(ctx).Errorf("unable to upgrade notification destinations: %v", err)
 	}
 
+	// SystemProviders is the OS-specific driver layer (macOS notifications, iMessage -- no portable
+	// equivalent); BuiltinProviders (SMTP email) works the same on every platform and is always available.
+	providers := notifyhub.SystemProviders()
+	if providers == nil {
+		providers = map[string]notifyhub.Provider{}
+	}
+
+	for typ, p := range notifyhub.BuiltinProviders(file) {
+		providers[typ] = p
+	}
+
 	h := &notifyhub.Hub{
 		Path:      file,
-		Providers: notifyhub.SystemProviders(),
+		Providers: providers,
 		Logf:      func(format string, args ...any) { userLog(ctx).Warnf(format, args...) },
 		Digest:    s.buildSummary,
 	}

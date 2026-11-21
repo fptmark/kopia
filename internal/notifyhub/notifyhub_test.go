@@ -562,7 +562,7 @@ func TestFileFromTheFirstVersionIsUpgraded(t *testing.T) {
 	require.Equal(t, ds, again)
 }
 
-func TestEmailDestinationNeedsAnAddressAndKeepsItsAccount(t *testing.T) {
+func TestEmailDestinationNeedsAnAddressAndKeepsItsFromOverride(t *testing.T) {
 	d := notifyhub.NewDestination("e", notifyhub.TypeEmail, "Email", "")
 	require.Error(t, notifyhub.Validate([]notifyhub.Destination{d}))
 

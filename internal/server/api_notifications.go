@@ -6,7 +6,6 @@ import (
 	"os"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/notifyhub"
@@ -18,6 +17,7 @@ import (
 type notificationDestinations struct {
 	// RepeatSeconds is how long a failure that goes on is held back between messages to one destination.
 	RepeatSeconds int                     `json:"repeatSeconds"`
+	SMTP          notifyhub.SMTPSettings  `json:"smtp"`
 	Destinations  []notifyhub.Destination `json:"destinations"`
 }
 
@@ -26,9 +26,6 @@ type notificationPreview struct {
 	// Summary is the periodic summary the destination would get, from the latest real data (nil when none).
 	Summary *notifyhub.Message `json:"summary"`
 }
-
-// mailAccountsTimeout allows for the Mail app to start.
-const mailAccountsTimeout = 30 * time.Second
 
 var notificationFileMutex sync.Mutex //nolint:gochecknoglobals
 
@@ -55,7 +52,7 @@ func handleNotificationDestinationsGet(_ context.Context, rc requestContext) (an
 		set.Destinations = []notifyhub.Destination{}
 	}
 
-	return notificationDestinations{RepeatSeconds: set.RepeatSeconds, Destinations: set.Destinations}, nil
+	return notificationDestinations{RepeatSeconds: set.RepeatSeconds, SMTP: set.SMTP, Destinations: set.Destinations}, nil
 }
 
 func handleNotificationDestinationsPut(_ context.Context, rc requestContext) (any, *apiError) {
@@ -82,7 +79,7 @@ func handleNotificationDestinationsPut(_ context.Context, rc requestContext) (an
 		in.RepeatSeconds = cur.RepeatSeconds
 	}
 
-	set := notifyhub.Settings{RepeatSeconds: in.RepeatSeconds, Destinations: in.Destinations}
+	set := notifyhub.Settings{RepeatSeconds: in.RepeatSeconds, SMTP: in.SMTP, Destinations: in.Destinations}
 	if err := notifyhub.ValidateSettings(set); err != nil {
 		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
 	}
@@ -160,24 +157,4 @@ func handleNotificationLog(_ context.Context, rc requestContext) (any, *apiError
 	}
 
 	return entries, nil
-}
-
-// listMailAccounts is replaced in tests.
-var listMailAccounts = notifyhub.MailAccounts //nolint:gochecknoglobals
-
-type mailAccounts struct {
-	Accounts []notifyhub.MailAccount `json:"accounts"`
-}
-
-// handleMailAccounts lists the accounts in the Mail app, so an email destination can choose which one sends.
-func handleMailAccounts(ctx context.Context, _ requestContext) (any, *apiError) {
-	ctx, cancel := context.WithTimeout(ctx, mailAccountsTimeout)
-	defer cancel()
-
-	accts, err := listMailAccounts(ctx)
-	if err != nil {
-		return nil, internalServerError(err)
-	}
-
-	return mailAccounts{Accounts: accts}, nil
 }

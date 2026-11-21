@@ -2,10 +2,6 @@
 
 package notifyhub
 
-import "context"
-
-// SystemProviders has no senders outside macOS.
+// SystemProviders has no senders outside macOS: mac notifications and iMessage have no portable equivalent.
+// Email (BuiltinProviders) works the same on every platform.
 func SystemProviders() map[string]Provider { return nil }
-
-// MailAccounts has no Mail app outside macOS.
-func MailAccounts(context.Context) ([]MailAccount, error) { return []MailAccount{}, nil }

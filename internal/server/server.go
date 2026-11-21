@@ -286,7 +286,6 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/notifications/destinations/{id}/test", s.handleUIPossiblyNotConnected(handleNotificationDestinationTest), http.MethodPost)
 	registerAPI(m, "/api/v1/notifications/preview", s.handleUIPossiblyNotConnected(handleNotificationPreview), http.MethodGet)
 	registerAPI(m, "/api/v1/notifications/log", s.handleUIPossiblyNotConnected(handleNotificationLog), http.MethodGet)
-	registerAPI(m, "/api/v1/notifications/email-accounts", s.handleUIPossiblyNotConnected(handleMailAccounts), http.MethodGet)
 	registerAPI(m, "/api/v1/search-range", s.handleUI(handleSearchRange), http.MethodGet)
 	registerAPI(m, "/api/v1/search", s.handleUI(handleSearchStart), http.MethodPost)
 	registerAPI(m, "/api/v1/search/{id}", s.handleUI(handleSearchStatus), http.MethodGet)

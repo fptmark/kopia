@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -67,7 +66,7 @@ func TestNotificationDestinationsRoundTripAndValidation(t *testing.T) {
 
 	out, _ = handleNotificationDestinationsGet(ctx, rcFor(s, http.MethodGet, "/", "", nil))
 	b, _ := json.Marshal(out)
-	require.JSONEq(t, body, string(b))
+	require.JSONEq(t, `{"smtp":{},`+body[1:], string(b))
 
 	for _, bad := range []string{
 		`{"destinations":[{"id":"a","type":"fax","name":"x"}]}`,
@@ -144,29 +143,9 @@ func TestNotificationTestAndLogAndPreview(t *testing.T) {
 	require.Empty(t, out.(notificationPreview).Immediate)
 }
 
-func TestMailAccountsAreListedForTheFromChoice(t *testing.T) {
-	old := listMailAccounts
-	defer func() { listMailAccounts = old }()
-
-	listMailAccounts = func(context.Context) ([]notifyhub.MailAccount, error) {
-		return []notifyhub.MailAccount{{Name: "Gmail", Addresses: []string{"me@gmail.com"}}}, nil
-	}
-
-	out, apiErr := handleMailAccounts(context.Background(), requestContext{})
-	require.Nil(t, apiErr)
-	require.Equal(t, mailAccounts{Accounts: []notifyhub.MailAccount{{Name: "Gmail", Addresses: []string{"me@gmail.com"}}}}, out)
-
-	listMailAccounts = func(context.Context) ([]notifyhub.MailAccount, error) {
-		return nil, errors.New("Mail is not allowed to be controlled")
-	}
-
-	_, apiErr = handleMailAccounts(context.Background(), requestContext{})
-	require.NotNil(t, apiErr)
-}
-
-func TestAnEmailDestinationIsSavedWithItsAccount(t *testing.T) {
+func TestAnEmailDestinationIsSavedWithItsSMTPSettings(t *testing.T) {
 	s := notificationServer(t)
-	body := `{"repeatSeconds":43200,"destinations":[{"id":"e","type":"email","name":"Email","target":"me@gmail.com","from":"me@work.example","failures":["failed"],"success":{"freq":"weekly","time":"08:00"}}]}`
+	body := `{"repeatSeconds":43200,"smtp":{"server":"smtp.example.com","port":587,"from":"backups@example.com"},"destinations":[{"id":"e","type":"email","name":"Email","target":"me@gmail.com","from":"me@work.example","failures":["failed"],"success":{"freq":"weekly","time":"08:00"}}]}`
 
 	_, apiErr := handleNotificationDestinationsPut(context.Background(), rcFor(s, http.MethodPut, "/", body, nil))
 	require.Nil(t, apiErr)
@@ -175,9 +154,13 @@ func TestAnEmailDestinationIsSavedWithItsAccount(t *testing.T) {
 	b, _ := json.Marshal(out)
 	require.JSONEq(t, body, string(b))
 
-	bad := `{"destinations":[{"id":"e","type":"email","name":"Email","target":"nobody","failures":[],"success":{"freq":"off"}}]}`
+	bad := `{"smtp":{"server":"smtp.example.com","port":587,"from":"backups@example.com"},"destinations":[{"id":"e","type":"email","name":"Email","target":"nobody","failures":[],"success":{"freq":"off"}}]}`
 	_, apiErr = handleNotificationDestinationsPut(context.Background(), rcFor(s, http.MethodPut, "/", bad, nil))
-	require.NotNil(t, apiErr)
+	require.NotNil(t, apiErr, "an email destination needs a real address")
+
+	noSMTP := `{"destinations":[{"id":"e","type":"email","name":"Email","target":"me@gmail.com","failures":[],"success":{"freq":"off"}}]}`
+	_, apiErr = handleNotificationDestinationsPut(context.Background(), rcFor(s, http.MethodPut, "/", noSMTP, nil))
+	require.NotNil(t, apiErr, "an email destination needs an SMTP server configured")
 }
 
 func TestRepeatPeriodDefaultsToTwelveHoursAndIsKeptWhenNotSent(t *testing.T) {
