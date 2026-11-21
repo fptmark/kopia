@@ -1276,7 +1276,16 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 	}
 
 	s.recordSnapshotResult(ctx, taskID, src, &result.Manifest)
-	s.verifyNewData(ctx, id, rep, &result.Manifest, err)
+
+	// nothing changed, so nothing was saved (result.Manifest.ID is empty) -- a sample/full AfterSnapshotVerify
+	// still has real, existing data worth re-checking, so verify the previous (unchanged) snapshot instead;
+	// verifyNewData itself skips AfterSnapshotVerifyNew in that case, since there is nothing new to check.
+	verifyManifest := &result.Manifest
+	if err == nil && !result.Saved && result.Previous != nil {
+		verifyManifest = result.Previous
+	}
+
+	s.verifyNewData(ctx, id, rep, verifyManifest, result.Saved, err)
 
 	var failedCount, totalFiles int64
 

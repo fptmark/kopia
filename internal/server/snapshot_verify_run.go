@@ -327,12 +327,17 @@ func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.C
 	return nil
 }
 
-// verifyNewData verifies a snapshot just saved, in the mode this source's own policy names, when its policy
-// asks for it (SchedulingPolicy.AfterSnapshotVerify) and the snapshot was saved. Unlike the independent
-// periodic verify schedule (VerifySchedulingPolicy), this runs right after every snapshot of this source,
-// scheduled or manual alike.
-func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, snapshotErr error) {
-	if snapshotErr != nil || m.ID == "" || m.IncompleteReason != "" || m.RootEntry == nil {
+// verifyNewData runs this source's AfterSnapshotVerify policy after a snapshot attempt, in the mode the
+// policy names, when it asks for one. Unlike the independent periodic verify schedule
+// (VerifySchedulingPolicy), this runs right after every snapshot attempt of this source, scheduled or manual
+// alike -- including one that found nothing changed and skipped saving (RetentionPolicy.
+// IgnoreIdenticalSnapshots): the caller passes the existing snapshot to verify instead and saved=false, since
+// there is still real value in re-confirming the existing stored data is intact, for a source that rarely or
+// never changes. The one exception is AfterSnapshotVerifyNew: it verifies only the data a specific run
+// itself wrote, so when saved is false there is nothing new for it to check, and it is skipped -- unlike
+// sample/full, which still read genuinely existing data either way.
+func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, saved bool, snapshotErr error) {
+	if snapshotErr != nil || m == nil || m.ID == "" || m.IncompleteReason != "" || m.RootEntry == nil {
 		return
 	}
 
@@ -355,6 +360,10 @@ func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Reposito
 
 	switch sp.AfterSnapshotVerify {
 	case policy.AfterSnapshotVerifyNew:
+		if !saved {
+			return
+		}
+
 		mode = taskstore.VerifyModeNew
 	case policy.AfterSnapshotVerifyFull:
 		mode = taskstore.VerifyModeFull

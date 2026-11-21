@@ -418,22 +418,22 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 	}
 
 	// no policy set (inherits "", off): nothing happens, whatever the outcome of the snapshot
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
 	idle()
 	require.Empty(t, recorded())
 
 	// on, but the snapshot failed or was not saved: nothing to read back
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyNew, 0)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, errTest)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, errTest)
 
 	unsaved := *m
 	unsaved.ID = ""
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, &unsaved, nil)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, &unsaved, false, nil)
 	idle()
 	require.Empty(t, recorded())
 
 	// on: the data the snapshot added is read back and the result kept
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
 	idle()
 
 	got := recorded()
@@ -444,7 +444,7 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 
 	// on, in sample mode: the share the policy names is read back instead
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifySample, 50)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
 	idle()
 
 	got = recorded() // the added-data result stays beside the sample one
@@ -454,9 +454,59 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 
 	// explicitly off again: no further verification, even though a policy was set before
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyOff, 0)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, nil)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
 	idle()
 	require.Len(t, recorded(), 2, "still just the two from before -- off means off")
+}
+
+// TestSkippedIdenticalSnapshotStillVerifiesSampleOrFullButNotNew covers the case the snapshot was attempted
+// successfully but nothing changed, so nothing was saved (caller passes the existing/previous manifest,
+// which has a real ID, and saved=false): AfterSnapshotVerifyNew has nothing new to check and is skipped, but
+// sample/full still have real, existing data worth re-reading, so they still run.
+func TestSkippedIdenticalSnapshotStillVerifiesSampleOrFullButNotNew(t *testing.T) {
+	ctx, env, m := manyFilesEnv(t)
+	s, h, _ := newHistoryServer(t)
+	installTestRepo(s, env.Repository)
+
+	idle := func() {
+		require.Eventually(t, func() bool { return len(s.snapVerifs.list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+	}
+	recorded := func() []taskstore.Verification {
+		got, err := h.LatestVerifications([]string{string(m.ID)})
+		require.NoError(t, err)
+
+		return got
+	}
+
+	// "new" mode has nothing new to check on a skip -- not run
+	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyNew, 0)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, nil)
+	idle()
+	require.Empty(t, recorded())
+
+	// "full" still re-checks the existing, unchanged snapshot
+	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyFull, 0)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, nil)
+	idle()
+
+	got := recorded()
+	require.Len(t, got, 1)
+	require.Equal(t, taskstore.VerifyModeFull, got[0].Mode)
+
+	// "sample" too (LatestVerifications keeps one full-or-sample result per snapshot, so this replaces it)
+	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifySample, 50)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, nil)
+	idle()
+
+	got = recorded()
+	require.Len(t, got, 1)
+	require.Equal(t, taskstore.VerifyModeSample, got[0].Mode)
+
+	// a genuine failure still suppresses all of this, skip or not
+	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyFull, 0)
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, errTest)
+	idle()
+	require.Len(t, recorded(), 1, "still just the sample from before -- the error suppressed this one")
 }
 
 func TestVerifiedCheckFailsForADayAfterABadReadBack(t *testing.T) {
