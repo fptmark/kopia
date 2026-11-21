@@ -3,10 +3,12 @@ package email
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/smtp"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/notification/sender"
@@ -47,6 +49,21 @@ func (p *emailProvider) Send(_ context.Context, msg *sender.Message) error {
 		headers = append(headers, fmt.Sprintf("%v: %v", k, v))
 	}
 
+	// Every notification to the same From/To pair threads into one ongoing conversation in the
+	// recipient's mail client: a fixed References/In-Reply-To anchor derived from that pair, plus a
+	// fresh Message-Id per send. A template can still opt out by setting its own of these headers.
+	if _, ok := msg.Headers["Message-Id"]; !ok {
+		headers = append(headers, "Message-Id: "+p.newMessageID())
+	}
+
+	_, hasReferences := msg.Headers["References"]
+	_, hasInReplyTo := msg.Headers["In-Reply-To"]
+
+	if !hasReferences && !hasInReplyTo {
+		threadID := p.threadID()
+		headers = append(headers, "References: "+threadID, "In-Reply-To: "+threadID)
+	}
+
 	msgPayload = []byte(strings.Join(headers, "\r\n") + "\r\n\r\n" + msg.Body)
 
 	//nolint:wrapcheck
@@ -56,6 +73,18 @@ func (p *emailProvider) Send(_ context.Context, msg *sender.Message) error {
 		p.opt.From,
 		strings.Split(p.opt.To, ","),
 		msgPayload)
+}
+
+// threadID is a stable Message-Id-shaped anchor shared by every message this provider sends, so mail
+// clients group them into one conversation. It does not need to be, and never is, the Message-Id of an
+// actual sent message -- References/In-Reply-To only need to agree across messages to thread them.
+func (p *emailProvider) threadID() string {
+	sum := sha256.Sum256([]byte(p.opt.From + "\x00" + p.opt.To))
+	return fmt.Sprintf("<kopia-thread-%x@kopia.local>", sum[:8])
+}
+
+func (p *emailProvider) newMessageID() string {
+	return fmt.Sprintf("<kopia-%s@kopia.local>", uuid.NewString())
 }
 
 func (p *emailProvider) Summary() string {

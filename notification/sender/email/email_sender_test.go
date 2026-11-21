@@ -2,6 +2,7 @@ package email_test
 
 import (
 	"context"
+	"regexp"
 	"testing"
 	"time"
 
@@ -12,6 +13,10 @@ import (
 	"github.com/kopia/kopia/notification/sender"
 	"github.com/kopia/kopia/notification/sender/email"
 )
+
+// threadingHeaderPattern matches the auto-added Message-Id/References/In-Reply-To lines so tests that
+// don't care about threading can strip them before comparing the rest of the raw message.
+var threadingHeaderPattern = regexp.MustCompile(`(?m)^(Message-Id|References|In-Reply-To): .*\r\n`)
 
 func TestEmailProvider(t *testing.T) {
 	ctx := testlogging.Context(t)
@@ -74,7 +79,7 @@ func TestEmailProvider(t *testing.T) {
 		"\r\n"+
 		"- a\r\n"+
 		"- b\r\n"+
-		"- c\r\n", msg.MsgRequest())
+		"- c\r\n", threadingHeaderPattern.ReplaceAllString(msg.MsgRequest(), ""))
 }
 
 func TestEmailProvider_Text(t *testing.T) {
@@ -136,7 +141,74 @@ func TestEmailProvider_Text(t *testing.T) {
 		"\r\n"+
 		"- a\r\n"+
 		"- b\r\n"+
-		"- c\r\n", msg.MsgRequest())
+		"- c\r\n", threadingHeaderPattern.ReplaceAllString(msg.MsgRequest(), ""))
+}
+
+// TestEmailProvider_Threading verifies that every message sent to the same From/To pair shares one
+// References/In-Reply-To anchor (so mail clients group them into one conversation), that each message still
+// gets its own unique Message-Id, that a different To gets a different anchor, and that a template can
+// still override the headers itself.
+func TestEmailProvider_Threading(t *testing.T) {
+	ctx := testlogging.Context(t)
+
+	srv := smtpmock.New(smtpmock.ConfigurationAttr{
+		LogServerActivity: true,
+		LogToStdout:       true,
+	})
+
+	require.NoError(t, srv.Start())
+	defer srv.Stop()
+
+	extractHeader := func(raw, name string) string {
+		m := regexp.MustCompile(`(?m)^` + name + `: (.*)\r\n`).FindStringSubmatch(raw)
+		require.Len(t, m, 2, "missing %v header in:\n%v", name, raw)
+
+		return m[1]
+	}
+
+	p, err := sender.GetSender(ctx, "my-profile", "email", &email.Options{
+		SMTPServer: "localhost",
+		SMTPPort:   srv.PortNumber(),
+		From:       "some-user@example.com",
+		To:         "another-user@example.com",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, p.Send(ctx, &sender.Message{Subject: "First"}))
+	require.NoError(t, p.Send(ctx, &sender.Message{Subject: "Second"}))
+
+	p2, err := sender.GetSender(ctx, "my-profile", "email", &email.Options{
+		SMTPServer: "localhost",
+		SMTPPort:   srv.PortNumber(),
+		From:       "some-user@example.com",
+		To:         "a-different-recipient@example.com",
+	})
+	require.NoError(t, err)
+	require.NoError(t, p2.Send(ctx, &sender.Message{Subject: "Third"}))
+
+	require.NoError(t, p.Send(ctx, &sender.Message{
+		Subject: "Fourth",
+		Headers: map[string]string{"References": "<custom@example.com>", "In-Reply-To": "<custom@example.com>"},
+	}))
+
+	require.Eventually(t, func() bool {
+		return len(srv.Messages()) == 4
+	}, 10*time.Second, time.Second)
+	require.Len(t, srv.Messages(), 4)
+
+	first := srv.Messages()[0].MsgRequest()
+	second := srv.Messages()[1].MsgRequest()
+	third := srv.Messages()[2].MsgRequest()
+	fourth := srv.Messages()[3].MsgRequest()
+
+	firstThread := extractHeader(first, "References")
+	require.Equal(t, firstThread, extractHeader(first, "In-Reply-To"))
+	require.Equal(t, firstThread, extractHeader(second, "References"), "same From/To must share one thread")
+	require.NotEqual(t, firstThread, extractHeader(third, "References"), "a different To must get its own thread")
+
+	require.NotEqual(t, extractHeader(first, "Message-Id"), extractHeader(second, "Message-Id"), "each message needs its own Message-Id")
+
+	require.Equal(t, "<custom@example.com>", extractHeader(fourth, "References"), "a template-supplied References must win")
 }
 
 func TestEmailProvider_AUTH(t *testing.T) {
