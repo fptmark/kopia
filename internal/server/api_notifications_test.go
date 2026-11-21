@@ -143,6 +143,24 @@ func TestNotificationTestAndLogAndPreview(t *testing.T) {
 	require.Empty(t, out.(notificationPreview).Immediate)
 }
 
+func TestNotificationSMTPTestChecksTheServerNotADestination(t *testing.T) {
+	s := notificationServer(t)
+	ctx := context.Background()
+	f := &fakeSender{}
+	s.notifyHub.Providers[notifyhub.TypeEmail] = f
+
+	_, apiErr := handleNotificationSMTPTest(ctx, rcFor(s, http.MethodPost, "/", "", nil))
+	require.NotNil(t, apiErr, "no SMTP server configured yet")
+
+	body := `{"smtp":{"server":"smtp.example.com","port":587,"from":"backups@example.com"},"destinations":[]}`
+	_, apiErr = handleNotificationDestinationsPut(ctx, rcFor(s, http.MethodPut, "/", body, nil))
+	require.Nil(t, apiErr)
+
+	_, apiErr = handleNotificationSMTPTest(ctx, rcFor(s, http.MethodPost, "/", "", nil))
+	require.Nil(t, apiErr)
+	require.Equal(t, []string{notifyhub.SMTPTestDestinationID + ":Backup test message"}, f.got)
+}
+
 func TestAnEmailDestinationIsSavedWithItsSMTPSettings(t *testing.T) {
 	s := notificationServer(t)
 	body := `{"repeatSeconds":43200,"smtp":{"server":"smtp.example.com","port":587,"from":"backups@example.com"},"destinations":[{"id":"e","type":"email","name":"Email","target":"me@gmail.com","from":"me@work.example","failures":["failed"],"success":{"freq":"weekly","time":"08:00"}}]}`

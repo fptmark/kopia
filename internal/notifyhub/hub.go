@@ -381,6 +381,39 @@ func (h *Hub) SendTest(ctx context.Context, id string) error {
 	return nil
 }
 
+// SMTPTestDestinationID is the synthetic destination SendSMTPTest logs its attempts under.
+const SMTPTestDestinationID = "smtp-test"
+
+// SendSMTPTest sends a one-off message to the configured SMTP From address, to check the server and
+// credentials on their own -- without needing an email destination already set up to send it to. Recorded in
+// the log like any other test, under the synthetic destination SMTPTestDestinationID.
+func (h *Hub) SendSMTPTest(ctx context.Context) error {
+	set, err := LoadSettings(h.Path)
+	if err != nil {
+		return err
+	}
+
+	if set.SMTP.From == "" {
+		return errors.New("enter a From address first")
+	}
+
+	d := NewDestination(SMTPTestDestinationID, TypeEmail, "Email server", set.SMTP.From)
+	title, body := TestMessage()
+
+	e := Entry{At: h.now(), Destination: d.ID, Event: "test", Mode: "now", Status: "sent", Attempts: 1}
+
+	err = h.sendOnce(ctx, d, title, body)
+	if err != nil {
+		e.Status, e.Error = "failed", err.Error()
+	}
+
+	if h.Record != nil {
+		h.Record(e)
+	}
+
+	return err //nolint:wrapcheck
+}
+
 // RunSummaries sends periodic summaries when they fall due, until ctx ends.
 func (h *Hub) RunSummaries(ctx context.Context) {
 	t := time.NewTicker(time.Minute)

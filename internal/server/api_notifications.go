@@ -104,6 +104,21 @@ func handleNotificationDestinationTest(ctx context.Context, rc requestContext) (
 	return serverapi.Empty{}, nil
 }
 
+// handleNotificationSMTPTest checks the SMTP server and credentials on their own, before any email
+// destination exists to send to.
+func handleNotificationSMTPTest(ctx context.Context, rc requestContext) (any, *apiError) {
+	h, apiErr := notificationHub(rc)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+
+	if err := h.SendSMTPTest(ctx); err != nil {
+		return nil, internalServerError(err)
+	}
+
+	return serverapi.Empty{}, nil
+}
+
 func handleNotificationPreview(ctx context.Context, rc requestContext) (any, *apiError) {
 	h, apiErr := notificationHub(rc)
 	if apiErr != nil {

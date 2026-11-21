@@ -445,6 +445,28 @@ func TestSendTestReportsFailuresAndLogsAsTest(t *testing.T) {
 	require.ErrorContains(t, h.SendTest(context.Background(), "nope"), "no destination")
 }
 
+func TestSendSMTPTestChecksTheServerNotADestination(t *testing.T) {
+	p := &fakeProvider{}
+	h, log := newHub(t, nil, p) // no destinations at all -- this is the point
+	h.Providers[notifyhub.TypeEmail] = p
+
+	require.ErrorContains(t, h.SendSMTPTest(context.Background()), "From address", "nothing configured yet")
+
+	require.NoError(t, notifyhub.SaveSettings(h.Path, notifyhub.Settings{
+		RepeatSeconds: notifyhub.DefaultRepeatSeconds,
+		SMTP:          notifyhub.SMTPSettings{Server: "smtp.example.com", From: "me@example.com"},
+	}))
+
+	require.NoError(t, h.SendSMTPTest(context.Background()))
+	require.Len(t, p.got, 1)
+	require.Equal(t, notifyhub.SMTPTestDestinationID, p.got[0].dest)
+	require.Equal(t, "test", (*log)[0].Event)
+	require.Equal(t, notifyhub.SMTPTestDestinationID, (*log)[0].Destination)
+
+	p.failures = 1
+	require.ErrorContains(t, h.SendSMTPTest(context.Background()), "Messages is not running")
+}
+
 // The privacy rule: whatever a producer knows, a message carries only counts, times and the source folder.
 func TestMessagesNeverCarrySensitiveText(t *testing.T) {
 	secrets := []string{"passport.pdf", "library/mail", "backup@fulcrum.local", "192.168.0.214", "dial tcp", "no route to host", "password"}
