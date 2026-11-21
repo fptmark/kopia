@@ -110,8 +110,8 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
         </Form.Select>
       </Form.Group>
       <div className="nx-help">
-        Ignored errors stay in the snapshot record, but no longer count as failures or cause alerts. Manage them under
-        Preferences, Ignored errors.
+        Ignored errors stay in the snapshot record, but no longer count as failures or cause alerts. Manage them on
+        the Ignores page.
       </div>
       {error && <Notice kind="error">{error}</Notice>}
     </ConfirmDialog>
@@ -306,7 +306,7 @@ export function FailedFilesDialog({ summ, onClose }) {
             <div className="nx-muted small" data-testid="ignored-count">
               {ignoredErrors.length} {ignoredErrors.length === 1 ? "error is" : "errors are"} ignored (they do not count
               as failures or cause alerts).{" "}
-              <Link to="/preferences" onClick={onClose}>
+              <Link to="/exclusions" onClick={onClose}>
                 Manage ignored errors
               </Link>
             </div>
