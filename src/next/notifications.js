@@ -64,14 +64,15 @@ export const isScheduled = (d) => ["daily", "weekly", "monthly"].includes(d.succ
 
 const URL = "/api/v1/notifications/destinations";
 
+export const DEFAULT_SMTP = { server: "", port: 587, username: "", password: "", from: "" };
+
 export const loadDestinations = () =>
   api.get(URL).then((r) => ({
     destinations: r.data?.destinations || [],
     repeatSeconds: r.data?.repeatSeconds || DEFAULT_REPEAT_SECONDS,
+    smtp: { ...DEFAULT_SMTP, ...r.data?.smtp },
   }));
-export const saveDestinations = (repeatSeconds, destinations) => api.put(URL, { repeatSeconds, destinations });
+export const saveDestinations = (repeatSeconds, destinations, smtp) => api.put(URL, { repeatSeconds, destinations, smtp });
 export const testDestination = (id) => api.post(`${URL}/${encodeURIComponent(id)}/test`, {});
 export const loadNotificationLog = () =>
   api.get("/api/v1/notifications/log?limit=15").then((r) => (Array.isArray(r.data) ? r.data : []));
-export const loadMailAccounts = () =>
-  api.get("/api/v1/notifications/email-accounts").then((r) => r.data?.accounts || []);

@@ -14,7 +14,6 @@ import {
   FAILURES,
   isScheduled,
   loadDestinations,
-  loadMailAccounts,
   loadNotificationLog,
   MAX_REPEAT_SECONDS,
   MIN_REPEAT_SECONDS,
@@ -24,7 +23,7 @@ import {
   testDestination,
   TYPES,
 } from "../notifications";
-import { ConfirmDialog, DataTable, DateTimeText, Loaded, Panel, StatusBadge } from "../ui";
+import { ConfirmDialog, DataTable, DateTimeText, Field, FormSection, Loaded, NumberField, Panel, StatusBadge } from "../ui";
 
 /** A drop-down of check boxes: which failures this destination is told about. */
 function FailuresPicker({ d, onChange }) {
@@ -122,11 +121,12 @@ export function Notifications() {
   const state = useLoad(loadDestinations, []);
   const [dests, setDests] = useState(null);
   const [repeat, setRepeat] = useState(null);
+  const [smtp, setSmtp] = useState(null);
   const [status, setStatus] = useState({ kind: "", text: "" });
-  const [mail, setMail] = useState([]);
   const [removing, setRemoving] = useState(null);
   const latestRef = useRef([]);
   const repeatRef = useRef(0);
+  const smtpRef = useRef(null);
   const seqRef = useRef(0);
 
   // the saved list seeds what is edited here; edits are shown at once and saved in the background
@@ -134,23 +134,16 @@ export function Notifications() {
     if (state.data) {
       latestRef.current = state.data.destinations;
       repeatRef.current = state.data.repeatSeconds;
+      smtpRef.current = state.data.smtp;
       setDests(state.data.destinations);
       setRepeat(state.data.repeatSeconds);
+      setSmtp(state.data.smtp);
     }
   }, [state.data]);
 
-  const hasEmail = !!dests?.some((d) => d.type === "email");
-  useEffect(() => {
-    if (hasEmail) {
-      loadMailAccounts()
-        .then(setMail)
-        .catch((e) => setStatus({ kind: "error", text: "Unable to read the accounts in Mail: " + errorMessage(e) }));
-    }
-  }, [hasEmail]);
-
   const persist = useCallback((list) => {
     const n = ++seqRef.current;
-    return saveDestinations(repeatRef.current, list).then(
+    return saveDestinations(repeatRef.current, list, smtpRef.current).then(
       () => n === seqRef.current && setStatus({ kind: "ok", text: "Saved." }),
       (e) => n === seqRef.current && setStatus({ kind: "error", text: "Not saved: " + errorMessage(e) }),
     );
@@ -170,6 +163,15 @@ export function Notifications() {
       save,
     );
 
+  const changeSmtp = (patch, save = false) => {
+    const next = { ...smtpRef.current, ...patch };
+    smtpRef.current = next;
+    setSmtp(next);
+    if (save) {
+      persist(latestRef.current);
+    }
+  };
+
   const test = (d) => {
     setStatus({ kind: "", text: `Sending a test message to ${d.name}...` });
     return testDestination(d.id).then(
@@ -177,8 +179,6 @@ export function Notifications() {
       (e) => setStatus({ kind: "error", text: `Test to ${d.name} failed: ${errorMessage(e)}` }),
     );
   };
-
-  const fromChoices = mail.flatMap((a) => a.addresses.map((address) => ({ address, label: `${a.name} (${address})` })));
 
   return (
     <Loaded state={state}>
@@ -238,20 +238,15 @@ export function Notifications() {
                             onBlur={() => persist(latestRef.current)}
                           />
                         )}
-                        {d.type === "email" && fromChoices.length > 1 && (
-                          <Form.Select
+                        {d.type === "email" && (
+                          <Form.Control
                             size="sm"
                             aria-label={`Send from for ${d.name}`}
+                            placeholder="From: the server's address"
                             value={d.from || ""}
-                            onChange={(e) => replace({ ...d, from: e.target.value })}
-                          >
-                            <option value="">From: Mail&apos;s default account</option>
-                            {fromChoices.map((c) => (
-                              <option key={c.address} value={c.address}>
-                                From: {c.label}
-                              </option>
-                            ))}
-                          </Form.Select>
+                            onChange={(e) => replace({ ...d, from: e.target.value }, false)}
+                            onBlur={() => persist(latestRef.current)}
+                          />
                         )}
                       </>
                     ),
@@ -304,6 +299,83 @@ export function Notifications() {
                   },
                 ]}
               />
+            </Panel>
+
+            <Panel title="Email server" flush data-testid="smtp-settings">
+              <FormSection>
+                <div className="row">
+                  <div className="col-md-6 col-lg-3">
+                    <Field label="SMTP server">
+                      {(id) => (
+                        <Form.Control
+                          id={id}
+                          size="sm"
+                          placeholder="smtp.example.com"
+                          value={smtp.server || ""}
+                          onChange={(e) => changeSmtp({ server: e.target.value })}
+                          onBlur={() => persist(latestRef.current)}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <div className="col-md-6 col-lg-2">
+                    <Field label="Port">
+                      {(id) => (
+                        <NumberField
+                          id={id}
+                          size="sm"
+                          min={1}
+                          max={65535}
+                          value={smtp.port || 587}
+                          onChange={(n) => changeSmtp({ port: n })}
+                          onBlur={() => persist(latestRef.current)}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <div className="col-md-6 col-lg-3">
+                    <Field label="Username" help="Leave blank if the server needs no authentication.">
+                      {(id) => (
+                        <Form.Control
+                          id={id}
+                          size="sm"
+                          value={smtp.username || ""}
+                          onChange={(e) => changeSmtp({ username: e.target.value })}
+                          onBlur={() => persist(latestRef.current)}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <div className="col-md-6 col-lg-2">
+                    <Field label="Password">
+                      {(id) => (
+                        <Form.Control
+                          id={id}
+                          type="password"
+                          size="sm"
+                          value={smtp.password || ""}
+                          onChange={(e) => changeSmtp({ password: e.target.value })}
+                          onBlur={() => persist(latestRef.current)}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <div className="col-md-6 col-lg-2">
+                    <Field label="From address">
+                      {(id) => (
+                        <Form.Control
+                          id={id}
+                          size="sm"
+                          placeholder="backups@example.com"
+                          value={smtp.from || ""}
+                          onChange={(e) => changeSmtp({ from: e.target.value })}
+                          onBlur={() => persist(latestRef.current)}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                </div>
+              </FormSection>
             </Panel>
 
             <div className="nx-row nx-muted small">

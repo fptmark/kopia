@@ -152,10 +152,10 @@ describe("Notifications tab", () => {
     ...over,
   });
 
-  const serve = (destinations = [dest()]) =>
+  const serve = (destinations = [dest()], smtp = {}) =>
     axios.get.mockImplementation((url) => {
       if (url.endsWith("/destinations")) {
-        return Promise.resolve({ data: { repeatSeconds: 43200, destinations } });
+        return Promise.resolve({ data: { repeatSeconds: 43200, smtp, destinations } });
       }
       if (url.includes("/log")) {
         return Promise.resolve({
@@ -172,14 +172,7 @@ describe("Notifications tab", () => {
           ],
         });
       }
-      return Promise.resolve({
-        data: {
-          accounts: [
-            { name: "iCloud", addresses: ["a@x.com"] },
-            { name: "Work", addresses: ["b@x.com"] },
-          ],
-        },
-      });
+      return Promise.resolve({ data: {} });
     });
 
   beforeEach(() => {
@@ -264,11 +257,35 @@ describe("Notifications tab", () => {
     await waitFor(() => expect(screen.getByText("Test to iPhone failed: no Messages")).toBeInTheDocument());
   });
 
-  it("offers the sending account of an email destination when Mail has several", async () => {
+  it("saves a From override for an email destination on blur", async () => {
     serve([dest({ id: "e1", type: "email", name: "Email", target: "me@x.com" })]);
     renderPrefs("?tab=notifications");
     await waitFor(() => expect(screen.getByLabelText("Send from for Email")).toBeInTheDocument());
-    expect(screen.getByText("From: iCloud (a@x.com)")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Send from for Email"), { target: { value: "alerts@work.example" } });
+    expect(axios.put).not.toHaveBeenCalled();
+    fireEvent.blur(screen.getByLabelText("Send from for Email"));
+    await waitFor(() => expect(axios.put).toHaveBeenCalled());
+    expect(axios.put.mock.calls[0][1].destinations[0].from).toBe("alerts@work.example");
+  });
+
+  it("shows and saves the SMTP server settings", async () => {
+    serve([dest()], { server: "smtp.example.com", port: 587, from: "backups@example.com" });
+    renderPrefs("?tab=notifications");
+    await waitFor(() => expect(screen.getByLabelText("SMTP server")).toHaveValue("smtp.example.com"));
+    expect(screen.getByLabelText("Port")).toHaveValue(587);
+    expect(screen.getByLabelText("From address")).toHaveValue("backups@example.com");
+
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "mark" } });
+    fireEvent.blur(screen.getByLabelText("Username"));
+    await waitFor(() => expect(axios.put).toHaveBeenCalled());
+    expect(axios.put.mock.calls[0][1].smtp).toEqual({
+      server: "smtp.example.com",
+      port: 587,
+      username: "mark",
+      password: "",
+      from: "backups@example.com",
+    });
   });
 
   it("says when there are no destinations", async () => {
