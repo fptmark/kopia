@@ -141,7 +141,21 @@ function useOverlapCheck({ source, pattern, mechanism, kind, excludeId, enabled 
     return () => clearTimeout(t);
   }, [source, pattern, mechanism, kind, excludeId, enabled]);
 
-  return overlap;
+  return [overlap, setOverlap];
+}
+
+/** Drops one now-removed rule from a held overlap result, so its note and "Remove it" button disappear the
+ * moment the removal succeeds instead of waiting for the pattern to change again and re-trigger the
+ * debounced recheck above. */
+function withoutOverlapRule(overlap, id) {
+  if (!overlap) {
+    return overlap;
+  }
+  return {
+    ...overlap,
+    makesRedundant: overlap.makesRedundant.filter((r) => r.id !== id),
+    wouldMakeInert: overlap.wouldMakeInert.filter((r) => r.id !== id),
+  };
 }
 
 /** The result of a checkOverlap call, shown under a pattern field. A redundant match blocks saving (the
@@ -215,8 +229,12 @@ function AddRuleForm({ source, sources, onAdded, onRemoveAffected, label }) {
 
   const previewSource = source || against || sources[0]?.path || "";
   const trimmed = pattern.trim();
-  const overlap = useOverlapCheck({ source, pattern: trimmed, mechanism, kind, enabled: !!trimmed });
+  const [overlap, setOverlap] = useOverlapCheck({ source, pattern: trimmed, mechanism, kind, enabled: !!trimmed });
   const blocked = overlap ? overlap.redundant.length > 0 : false;
+  const removeAffected = (r) =>
+    Promise.resolve(onRemoveAffected(r))
+      .then(() => setOverlap((o) => withoutOverlapRule(o, r.id)))
+      .catch(() => {});
 
   const check = () => {
     setBusy(true);
@@ -346,7 +364,7 @@ function AddRuleForm({ source, sources, onAdded, onRemoveAffected, label }) {
           )}
         </div>
       )}
-      <OverlapNotice overlap={overlap} onRemove={onRemoveAffected} />
+      <OverlapNotice overlap={overlap} onRemove={removeAffected} />
       {error && <Notice kind="error">{error}</Notice>}
       {preview && (
         <>
@@ -370,7 +388,7 @@ function EditRuleDialog({ rule, onClose, onSaved, onRemoveAffected }) {
   const [error, setError] = useState("");
 
   const trimmed = pattern.trim();
-  const overlap = useOverlapCheck({
+  const [overlap, setOverlap] = useOverlapCheck({
     source: rule.source,
     pattern: trimmed,
     mechanism: rule.mechanism,
@@ -379,6 +397,10 @@ function EditRuleDialog({ rule, onClose, onSaved, onRemoveAffected }) {
     enabled: !!trimmed,
   });
   const blocked = overlap ? overlap.redundant.length > 0 : false;
+  const removeAffected = (r) =>
+    Promise.resolve(onRemoveAffected(r))
+      .then(() => setOverlap((o) => withoutOverlapRule(o, r.id)))
+      .catch(() => {});
 
   const save = () => {
     if (!trimmed || blocked) {
@@ -451,7 +473,7 @@ function EditRuleDialog({ rule, onClose, onSaved, onRemoveAffected }) {
           </Form.Select>
         </Form.Group>
       )}
-      <OverlapNotice overlap={overlap} onRemove={onRemoveAffected} />
+      <OverlapNotice overlap={overlap} onRemove={removeAffected} />
       {error && <Notice kind="error">{error}</Notice>}
     </ConfirmDialog>
   );
@@ -670,7 +692,10 @@ export function Ignores() {
 
   const removeAffected = (r) => {
     const call = r.mechanism === "exclude" ? removeExclusion(r.id) : removeIgnoredError(r.id);
-    call.then(() => done("success", `Removed ${r.pattern}.`)).catch((e) => done("error", "Not removed: " + errorMessage(e)));
+    return call.then(() => done("success", `Removed ${r.pattern}.`)).catch((e) => {
+      done("error", "Not removed: " + errorMessage(e));
+      throw e;
+    });
   };
 
   const fix = () => {
