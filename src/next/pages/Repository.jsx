@@ -3,6 +3,7 @@ import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import InputGroup from "react-bootstrap/InputGroup";
 import Spinner from "react-bootstrap/Spinner";
+import { useLocation } from "react-router";
 import { SetupRepository } from "../../components/SetupRepository";
 import { AppContext } from "../../contexts/AppContext";
 import { api, errorMessage } from "../api";
@@ -190,6 +191,7 @@ function Initializing({ taskId }) {
 
 export function Repository() {
   const shell = use(NextContext);
+  const location = useLocation();
   const state = useLoad(loadRepoStatus, [], { refreshMs: 3000 });
   // "Snapshot Size" is a synchronous read of the already-loaded content index, cheap enough to just show as
   // of page load -- no button, no poll.
@@ -215,7 +217,9 @@ export function Repository() {
   const [message, setMessage] = useState(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  // a link from the Tasks page (a health check row's error is too long to show there in full) opens the
+  // repository already expanded to its health detail, via ?health=1
+  const [expanded, setExpanded] = useState(() => new URLSearchParams(location.search).get("health") === "1");
 
   const status = state.data;
   const shown = description ?? status?.description ?? "";
