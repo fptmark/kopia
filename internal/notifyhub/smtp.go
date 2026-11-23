@@ -27,6 +27,14 @@ type smtpEmailProvider struct {
 	settingsPath string
 }
 
+// emailSubject is the Subject of every notification email, regardless of what happened. Mail.app (and most
+// other clients) group a conversation primarily by matching Subject text -- the References/In-Reply-To
+// headers notification/sender/email already sets are not enough on their own once the subject changes, so a
+// varying, event-specific subject ("Backup problem", "Backup summary", ...) was splitting what should be one
+// ongoing thread into one thread per event type. The event itself is still named, as the first line of the
+// body instead.
+const emailSubject = "Kopia notifications"
+
 func (p smtpEmailProvider) Send(ctx context.Context, d Destination, title, body string) error {
 	set, err := LoadSettings(p.settingsPath)
 	if err != nil {
@@ -56,7 +64,7 @@ func (p smtpEmailProvider) Send(ctx context.Context, d Destination, title, body 
 		return errors.Wrap(err, "unable to configure the SMTP sender")
 	}
 
-	return errors.Wrap(s.Send(ctx, &sender.Message{Subject: title, Body: body}), "unable to send email")
+	return errors.Wrap(s.Send(ctx, &sender.Message{Subject: emailSubject, Body: title + "\n\n" + body}), "unable to send email")
 }
 
 // BuiltinProviders are senders with no OS-specific dependency, available on every platform. Combine with
