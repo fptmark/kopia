@@ -275,7 +275,10 @@ export function Repository() {
     sizeOnDisk !== undefined && stats.data && pendingBytes !== undefined
       ? sizeOnDisk - stats.data.totalBytes - (stats.data.pendingDeletionBytes ?? 0) - pendingBytes
       : 0;
-  const unaccountedSignificant = unaccounted > Math.max(1e9, sizeOnDisk * 0.01);
+  // 2%, not 1%: a live blob-listing broken down by prefix (2026-11-24) measured index (n/x*) and repodiag log
+  // blob overhead -- real, benign bytes content-stats has no way to see -- at just over 1% of disk size on
+  // this repository, so 1% was already flagging normal overhead as a problem on an ordinary day.
+  const unaccountedSignificant = unaccounted > Math.max(1e9, sizeOnDisk * 0.02);
 
   const rescanTitle = "Rescan storage for the real size on disk (lists every blob -- can take a while)";
   // How stale each size is -- shown as plain text under the number itself, the same way for all three; no
