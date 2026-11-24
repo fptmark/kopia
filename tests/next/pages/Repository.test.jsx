@@ -152,6 +152,42 @@ describe("Repository page", () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("setup wizard")).toBeInTheDocument());
   });
+
+  // content already marked deleted in the index, but not yet reclaimed by a blob rewrite, used to be counted
+  // as "unaccounted" (a scary warning badge) even though content-stats already reports exactly how much of
+  // it there is -- these two tests cover both sides: it must not false-positive on that ordinary lag, and it
+  // must still catch a real, genuinely unexplained remainder.
+  const serveSizes = (contentStats, pendingDeleteBytes) =>
+    axios.get.mockImplementation((url) =>
+      Promise.resolve({
+        data: url === "/api/v1/repo/status"
+          ? connected()
+          : url.startsWith("/api/v1/repo/storage-usage")
+            ? { totalBytes: 110e9, blobCount: 100, computedAt: "2026-11-24T10:00:00Z", running: false }
+            : url === "/api/v1/repo/content-stats"
+              ? { ...contentStats, computedAt: "2026-11-24T12:00:00Z" }
+              : url === "/api/v1/repo/pending-delete"
+                ? { bytes: pendingDeleteBytes, computedAt: "2026-11-23T22:00:00Z" }
+                : url === "/api/v1/verify/status"
+                  ? { state: "ok", checks: [] }
+                  : { logs: [] },
+      }),
+    );
+
+  it("doesn't flag the ordinary lag between deleting a snapshot and maintenance reclaiming its blobs", async () => {
+    // 110GB on disk, fully explained: 100GB live content + 10GB already marked deleted but not yet reclaimed
+    serveSizes({ totalBytes: 100e9, pendingDeletionBytes: 10e9 }, 0);
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("size-on-disk")).toBeInTheDocument());
+    expect(screen.queryByTestId("storage-unaccounted")).not.toBeInTheDocument();
+  });
+
+  it("still flags a real remainder once pending deletion is accounted for", async () => {
+    // 110GB on disk: 100GB live + 2GB pending deletion only explains 102GB, leaving 8GB genuinely unaccounted
+    serveSizes({ totalBytes: 100e9, pendingDeletionBytes: 2e9 }, 0);
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("storage-unaccounted")).toBeInTheDocument());
+  });
 });
 
 describe("repository helpers", () => {

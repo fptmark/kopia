@@ -264,13 +264,16 @@ export function Repository() {
   // separately-stale reads. Nothing to show until a full run has actually reported one.
   const pendingNeverRecorded = !pendingDelete.data?.computedAt || pendingDelete.data.computedAt.startsWith("0001-01-01");
   const pendingBytes = pendingNeverRecorded ? undefined : pendingDelete.data?.bytes;
-  // What's left over once both kopia's live content and its own last-reported pending-delete figure are
-  // subtracted out -- a real, positive remainder means storage holds bytes kopia itself can't yet explain
-  // (e.g. content deleted since that last full run, or genuinely stray/orphaned data). Negative values are
-  // just scan/report timing skew, not a problem, so they're ignored.
+  // What's left over once live content, content already marked deleted in the index but not yet reclaimed by
+  // a blob rewrite (content-stats' own pendingDeletionBytes), and kopia's last-reported, maintenance-verified
+  // pending-delete figure are all subtracted out. A real, positive remainder means storage holds bytes none
+  // of those three explain -- genuinely stray/orphaned data, not just the ordinary lag between deleting a
+  // snapshot and a later maintenance run physically reclaiming its blobs (that lag is exactly what
+  // pendingDeletionBytes already accounts for). Negative values are just scan/report timing skew, not a
+  // problem, so they're ignored.
   const unaccounted =
     sizeOnDisk !== undefined && stats.data && pendingBytes !== undefined
-      ? sizeOnDisk - stats.data.totalBytes - pendingBytes
+      ? sizeOnDisk - stats.data.totalBytes - (stats.data.pendingDeletionBytes ?? 0) - pendingBytes
       : 0;
   const unaccountedSignificant = unaccounted > Math.max(1e9, sizeOnDisk * 0.01);
 
@@ -350,9 +353,10 @@ export function Repository() {
                             <StatusBadge
                               kind="warning"
                               title={
-                                `${formatCount(unaccounted)} bytes on disk aren't explained by live content or ` +
-                                "kopia's own last-reported pending delete figure -- possibly stray/orphaned " +
-                                "data, or just content deleted since that last full maintenance run."
+                                `${formatCount(unaccounted)} bytes on disk aren't explained by live content, ` +
+                                "content already marked deleted but not yet reclaimed, or kopia's own " +
+                                "last-reported pending delete figure -- possibly stray/orphaned data, or a " +
+                                "stale Disk Size scan (rescan for a current figure)."
                               }
                               data-testid="storage-unaccounted"
                             >
