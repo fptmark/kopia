@@ -33,6 +33,9 @@ type sourceManagerServerInterface interface {
 	lastVerificationTime(id string, src snapshot.SourceInfo, mode string) (time.Time, bool)
 	// retryTierSettings resolves the current often/occasional retry-tier preferences. See docs/retry-tiers.md.
 	retryTierSettings() retryTierSettings
+	// deferralReason reports why a scheduled snapshot/verify that is otherwise due right now should
+	// instead be held back -- see power.go. Empty when there is nothing to defer for.
+	deferralReason() string
 }
 
 // requestKind is which of a source's two scheduled background jobs a scheduledRequest is for.
@@ -140,10 +143,13 @@ func (s *sourceManager) Status() *serverapi.SourceStatus {
 	s.sourceMutex.RLock()
 	defer s.sourceMutex.RUnlock()
 
+	nextSnapshotTime, deferredReason := s.findClosestNextSnapshotTimeReadLocked()
+
 	st := &serverapi.SourceStatus{
 		Source:           s.src,
 		Status:           s.state,
-		NextSnapshotTime: s.findClosestNextSnapshotTimeReadLocked(),
+		NextSnapshotTime: nextSnapshotTime,
+		DeferredReason:   deferredReason,
 		SchedulingPolicy: s.pol,
 		LastSnapshot:     s.lastSnapshot,
 	}
@@ -194,7 +200,7 @@ func (s *sourceManager) getNextSnapshotTime() (time.Time, bool) {
 	s.sourceMutex.RLock()
 	defer s.sourceMutex.RUnlock()
 
-	t := s.findClosestNextSnapshotTimeReadLocked()
+	t, _ := s.findClosestNextSnapshotTimeReadLocked()
 	if t == nil {
 		return time.Time{}, false
 	}
@@ -207,7 +213,7 @@ func (s *sourceManager) getNextVerifyTime() (time.Time, bool) {
 	s.sourceMutex.RLock()
 	defer s.sourceMutex.RUnlock()
 
-	t := s.findClosestNextVerifyTimeReadLocked()
+	t, _ := s.findClosestNextVerifyTimeReadLocked()
 	if t == nil {
 		return time.Time{}, false
 	}
@@ -629,51 +635,82 @@ func (s *sourceManager) snapshotPeriodEstimateReadLocked(from time.Time) (time.D
 	return schedulePeriodEstimate(s.pol.IntervalSeconds, hasTimesOfDayOrCron, s.pol.NextSnapshotTime, from)
 }
 
-// findClosestNextSnapshotTimeReadLocked computes this source's next snapshot due time fresh every time it's
-// asked -- see getNextSnapshotTime and docs/retry-tiers.md. Returns nil when nothing should be scheduled
-// right now: paused, an upload already running, or no real schedule.
+// deferRecheckInterval is how soon findClosestNext{Snapshot,Verify}TimeReadLocked ask to be checked again
+// when a due snapshot/verify is held back by Server.deferralReason (a lid-closed power state keepAwake
+// cannot override) rather than actually admitted. Short enough that the very next qualifying wake or
+// plug-in is noticed promptly; long enough that this isn't effectively a busy-loop (currentPowerState's own
+// cache already bounds the real cost regardless, but there's no reason to re-enter this path constantly).
+// Var, not const, so a test can shorten it.
+var deferRecheckInterval = 5 * time.Minute
+
+// deferIfDue checks whether t -- a just-computed, otherwise-real due time -- should instead be pushed out
+// because of the current power/lid state, returning the possibly-adjusted time and, when it was adjusted,
+// why. Shared by both findClosestNext...TimeReadLocked methods so Status() surfaces the exact reason
+// scheduling is itself acting on, not a second, possibly-inconsistent computation of its own. A manual
+// request never goes through this -- scheduleSnapshotNow/scheduleAutomaticVerify's manual path calls
+// schedule() directly, bypassing this due-time computation entirely.
 // +checklocksread:s.sourceMutex
-func (s *sourceManager) findClosestNextSnapshotTimeReadLocked() *time.Time {
-	if s.paused || s.snapshotInProgress {
-		return nil
+func (s *sourceManager) deferIfDue(t, now time.Time) (time.Time, string) {
+	if t.After(now) {
+		return t, ""
 	}
 
-	rt := s.server.retryTierSettings()
+	if reason := s.server.deferralReason(); reason != "" {
+		return now.Add(deferRecheckInterval), reason
+	}
 
-	if t, ok := retryDueTime(s.snapshotRetry, rt, s.lastAttemptedSnapshotTime.ToTime()); ok {
-		return &t
+	return t, ""
+}
+
+// findClosestNextSnapshotTimeReadLocked computes this source's next snapshot due time fresh every time it's
+// asked -- see getNextSnapshotTime and docs/retry-tiers.md. Returns nil when nothing should be scheduled
+// right now: paused, an upload already running, or no real schedule. The second return is non-empty only
+// when a due time was pushed out by deferIfDue, for Status() to surface.
+// +checklocksread:s.sourceMutex
+func (s *sourceManager) findClosestNextSnapshotTimeReadLocked() (*time.Time, string) {
+	if s.paused || s.snapshotInProgress {
+		return nil, ""
 	}
 
 	now := clock.Now()
+	rt := s.server.retryTierSettings()
 
-	var previousSnapshotTime fs.UTCTimestamp
-	if lcs := s.lastCompleteSnapshot; lcs != nil {
-		previousSnapshotTime = lcs.StartTime
+	var t time.Time
+
+	if dueT, ok := retryDueTime(s.snapshotRetry, rt, s.lastAttemptedSnapshotTime.ToTime()); ok {
+		t = dueT
+	} else {
+		var previousSnapshotTime fs.UTCTimestamp
+		if lcs := s.lastCompleteSnapshot; lcs != nil {
+			previousSnapshotTime = lcs.StartTime
+		}
+
+		// consider attempted snapshots even if they did not end up writing snapshot manifests.
+		if s.lastAttemptedSnapshotTime.After(previousSnapshotTime) {
+			previousSnapshotTime = s.lastAttemptedSnapshotTime
+		}
+
+		policyT, ok := s.pol.NextSnapshotTime(previousSnapshotTime.ToTime(), now)
+		if !ok {
+			return nil, ""
+		}
+
+		var lastCompletion time.Time
+
+		hasCompletion := s.lastCompleteSnapshot != nil
+		if hasCompletion {
+			lastCompletion = s.lastCompleteSnapshot.StartTime.ToTime()
+		}
+
+		period, periodOK := s.snapshotPeriodEstimateReadLocked(now)
+		often := !periodOK || rt.isOften(period) // no schedule to estimate from: be conservative, no floor
+
+		t = rt.floor(policyT, lastCompletion, hasCompletion, often)
 	}
 
-	// consider attempted snapshots even if they did not end up writing snapshot manifests.
-	if s.lastAttemptedSnapshotTime.After(previousSnapshotTime) {
-		previousSnapshotTime = s.lastAttemptedSnapshotTime
-	}
+	t, reason := s.deferIfDue(t, now)
 
-	t, ok := s.pol.NextSnapshotTime(previousSnapshotTime.ToTime(), now)
-	if !ok {
-		return nil
-	}
-
-	var lastCompletion time.Time
-
-	hasCompletion := s.lastCompleteSnapshot != nil
-	if hasCompletion {
-		lastCompletion = s.lastCompleteSnapshot.StartTime.ToTime()
-	}
-
-	period, periodOK := s.snapshotPeriodEstimateReadLocked(now)
-	often := !periodOK || rt.isOften(period) // no schedule to estimate from: be conservative, no floor
-
-	t = rt.floor(t, lastCompletion, hasCompletion, often)
-
-	return &t
+	return &t, reason
 }
 
 // verifyPeriodEstimateReadLocked is snapshotPeriodEstimateReadLocked's Verify counterpart.
@@ -685,15 +722,16 @@ func (s *sourceManager) verifyPeriodEstimateReadLocked(from time.Time) (time.Dur
 	return schedulePeriodEstimate(sp.IntervalSeconds, hasTimesOfDayOrCron, s.verifyPol.NextVerifyTime, from)
 }
 
-// findClosestNextVerifyTimeReadLocked is findClosestNextSnapshotTimeReadLocked's Verify counterpart.
+// findClosestNextVerifyTimeReadLocked is findClosestNextSnapshotTimeReadLocked's Verify counterpart,
+// including the same deferIfDue check and second return value.
 // +checklocksread:s.sourceMutex
-func (s *sourceManager) findClosestNextVerifyTimeReadLocked() *time.Time {
+func (s *sourceManager) findClosestNextVerifyTimeReadLocked() (*time.Time, string) {
 	if s.verifyPol.SchedulingPolicy.Manual {
-		return nil
+		return nil, ""
 	}
 
 	if s.paused || s.verifyInProgress {
-		return nil
+		return nil, ""
 	}
 
 	if s.lastCompleteSnapshot == nil {
@@ -702,35 +740,38 @@ func (s *sourceManager) findClosestNextVerifyTimeReadLocked() *time.Time {
 		// forward), and the scheduler would busy-loop re-triggering runScheduledVerify, which just no-ops
 		// right back out, instead of simply not scheduling a verify item at all until there's something to
 		// verify.
-		return nil
-	}
-
-	rt := s.server.retryTierSettings()
-
-	if t, ok := retryDueTime(s.verifyRetry, rt, s.lastAttemptedVerifyTime); ok {
-		return &t
+		return nil, ""
 	}
 
 	now := clock.Now()
+	rt := s.server.retryTierSettings()
 
-	lastCompletion, hasCompletion := s.server.lastVerificationTime(s.id, s.src, s.verifyPol.EffectiveMode())
+	var t time.Time
 
-	previousVerifyTime := lastCompletion
-	if s.lastAttemptedVerifyTime.After(previousVerifyTime) {
-		previousVerifyTime = s.lastAttemptedVerifyTime
+	if dueT, ok := retryDueTime(s.verifyRetry, rt, s.lastAttemptedVerifyTime); ok {
+		t = dueT
+	} else {
+		lastCompletion, hasCompletion := s.server.lastVerificationTime(s.id, s.src, s.verifyPol.EffectiveMode())
+
+		previousVerifyTime := lastCompletion
+		if s.lastAttemptedVerifyTime.After(previousVerifyTime) {
+			previousVerifyTime = s.lastAttemptedVerifyTime
+		}
+
+		policyT, ok := s.verifyPol.NextVerifyTime(previousVerifyTime, now)
+		if !ok {
+			return nil, ""
+		}
+
+		period, periodOK := s.verifyPeriodEstimateReadLocked(now)
+		often := !periodOK || rt.isOften(period)
+
+		t = rt.floor(policyT, lastCompletion, hasCompletion, often)
 	}
 
-	t, ok := s.verifyPol.NextVerifyTime(previousVerifyTime, now)
-	if !ok {
-		return nil
-	}
+	t, reason := s.deferIfDue(t, now)
 
-	period, periodOK := s.verifyPeriodEstimateReadLocked(now)
-	often := !periodOK || rt.isOften(period)
-
-	t = rt.floor(t, lastCompletion, hasCompletion, often)
-
-	return &t
+	return &t, reason
 }
 
 // markVerifyAttempted records that a scheduled verify attempt is starting now, the Verify counterpart of

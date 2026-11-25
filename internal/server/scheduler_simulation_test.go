@@ -79,6 +79,7 @@ func (s *schedSimServer) runQueuedVerifyOnce(context.Context, string, repo.Repos
 }
 
 func (s *schedSimServer) retryTierSettings() retryTierSettings { return s.rt }
+func (s *schedSimServer) deferralReason() string                { return "" }
 
 // newSchedSimSource builds one simulated source with its own per-source policy (so different sources in the
 // same scenario can have different intervals), wired to a schedSimServer the caller can script.

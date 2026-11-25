@@ -33,6 +33,9 @@ type retryTestSMServer struct {
 	rt        retryTierSettings
 	sm        *sourceManager
 
+	// deferReason, when non-empty, makes deferralReason() report it -- see TestFindClosestNextTimeDefers.
+	deferReason string
+
 	// willExhaustCalls records the willExhaustRetriesOnFailure argument runSnapshotTask was given on each
 	// call, in order -- so a test can confirm it previews the retry-tier cycle correctly (false while a
 	// burst retry is still queued, true only on the attempt that would actually exhaust it).
@@ -64,6 +67,7 @@ func (s *retryTestSMServer) runQueuedVerifyOnce(context.Context, string, repo.Re
 }
 
 func (s *retryTestSMServer) retryTierSettings() retryTierSettings { return s.rt }
+func (s *retryTestSMServer) deferralReason() string                { return s.deferReason }
 
 func testRetryTierSettings() retryTierSettings {
 	return retryTierSettingsFromPreferences(serverapi.UIPreferences{

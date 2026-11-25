@@ -105,6 +105,11 @@ type SourceStatus struct {
 	// then still shows the last time anything actually changed, which is correct, but on its own looks like the
 	// source stopped being backed up when it was in fact checked and found unchanged more recently.
 	LastRun *time.Time `json:"lastRun,omitempty"`
+	// DeferredReason is set when a scheduled snapshot that would otherwise be due right now is instead
+	// being held back -- currently only a lid-closed power state keepAwake can't override (see
+	// internal/server/power.go) -- naming why, for display. LastSnapshot/LastRun are untouched: a
+	// deferred attempt never happened, so there is nothing to update them to.
+	DeferredReason string `json:"deferredReason,omitempty"`
 }
 
 // PolicyListEntry describes single policy.

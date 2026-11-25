@@ -76,6 +76,8 @@ func (noopSMServer) retryTierSettings() retryTierSettings {
 	return retryTierSettingsFromPreferences(serverapi.UIPreferences{})
 }
 
+func (noopSMServer) deferralReason() string { return "" }
+
 // setClock pins clock.Now() to t and restores the real clock when the test ends. Requires the
 // "testing" build tag (clock.Now is a plain func otherwise, not an overridable var).
 func setClock(tb testing.TB, t time.Time) {
@@ -311,4 +313,71 @@ type lastVerifiedAtSMServer struct {
 
 func (s lastVerifiedAtSMServer) lastVerificationTime(string, snapshot.SourceInfo, string) (time.Time, bool) {
 	return s.lastVerify, true
+}
+
+// deferringSMServer is lastVerifiedAtSMServer reporting a configurable deferralReason -- see
+// TestFindClosestNextTimeDefers. A pointer receiver so a test can flip reason after construction and have
+// sm.server (which holds this by interface, i.e. by value at assignment time) see the change.
+type deferringSMServer struct {
+	lastVerifiedAtSMServer
+	reason string
+}
+
+func (s *deferringSMServer) deferralReason() string { return s.reason }
+
+// TestFindClosestNextTimeDefers covers the lid-closed power-state gate (Server.deferralReason,
+// internal/server/power.go): a snapshot or verify that's otherwise due right now gets pushed out by
+// deferRecheckInterval instead of admitted, and the reason is surfaced for Status() to show. A due time that
+// hasn't arrived yet is left alone even with a reason available -- there's nothing to defer until it's
+// actually due.
+func TestFindClosestNextTimeDefers(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	si := snapshot.SourceInfo{Host: "host", UserName: "user", Path: "/tmp/src"}
+
+	require.NoError(t, policy.SetPolicy(ctx, env.RepositoryWriter, policy.GlobalPolicySourceInfo, &policy.Policy{
+		SchedulingPolicy:       policy.SchedulingPolicy{IntervalSeconds: 3600},
+		VerifySchedulingPolicy: policy.VerifySchedulingPolicy{SchedulingPolicy: policy.SchedulingPolicy{IntervalSeconds: 3600}},
+	}))
+
+	t0 := time.Date(2026, time.January, 1, 10, 0, 0, 0, time.UTC)
+	setClock(t, t0)
+	saveTestSnapshot(t, env, si, t0)
+
+	const reason = "Lid closed on battery -- deferred until the lid opens or it's plugged in."
+
+	server := &deferringSMServer{lastVerifiedAtSMServer: lastVerifiedAtSMServer{lastVerify: t0}, reason: reason}
+	sm := &sourceManager{src: si, rep: env.RepositoryWriter, server: server}
+	sm.refreshStatus(ctx)
+
+	// not due yet (an hour out): a reason being available doesn't matter, nothing to defer.
+	nextSnapshot, ok := sm.getNextSnapshotTime()
+	require.True(t, ok)
+	require.True(t, t0.Add(time.Hour).Equal(nextSnapshot), "not due yet, so deferralReason must be left alone")
+
+	status := sm.Status()
+	require.Empty(t, status.DeferredReason, "nothing is actually being held back yet")
+
+	// now due: deferIfDue must push it out by deferRecheckInterval and report why.
+	advanceClock(t, t0.Add(time.Hour))
+
+	deferredSnapshot, ok := sm.getNextSnapshotTime()
+	require.True(t, ok)
+	require.True(t, t0.Add(time.Hour).Add(deferRecheckInterval).Equal(deferredSnapshot),
+		"a due snapshot held back by a deferralReason must be pushed out by deferRecheckInterval, not admitted")
+
+	deferredVerify, ok := sm.getNextVerifyTime()
+	require.True(t, ok)
+	require.True(t, t0.Add(time.Hour).Add(deferRecheckInterval).Equal(deferredVerify), "verify defers the same way snapshot does")
+
+	status = sm.Status()
+	require.Equal(t, reason, status.DeferredReason, "Status() must surface the exact reason scheduling itself acted on")
+	require.True(t, t0.Add(time.Hour).Add(deferRecheckInterval).Equal(*status.NextSnapshotTime), "NextSnapshotTime shown to the UI must be the deferred time, not the real due time")
+
+	// once there's nothing left to defer for, the real due time (now already past) takes over again.
+	server.reason = ""
+
+	notDeferred, ok := sm.getNextSnapshotTime()
+	require.True(t, ok)
+	require.True(t, notDeferred.Equal(t0.Add(time.Hour)) || !notDeferred.After(t0.Add(time.Hour)),
+		"once nothing defers it, the real (already-due) time must be used, not a stale deferred one")
 }

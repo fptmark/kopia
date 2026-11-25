@@ -45,6 +45,8 @@ func (s *stubSourceManagerServer) retryTierSettings() retryTierSettings {
 	return s.rt
 }
 
+func (s *stubSourceManagerServer) deferralReason() string { return "" }
+
 func TestFindClosestNextVerifyTime(t *testing.T) {
 	src := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/x"}
 
@@ -54,14 +56,16 @@ func TestFindClosestNextVerifyTime(t *testing.T) {
 			SchedulingPolicy: policy.SchedulingPolicy{Manual: true, IntervalSeconds: 3600},
 		}}
 
-		require.Nil(t, sm.findClosestNextVerifyTimeReadLocked())
+		got, _ := sm.findClosestNextVerifyTimeReadLocked()
+		require.Nil(t, got)
 	})
 
 	t.Run("unconfigured never schedules", func(t *testing.T) {
 		stub := &stubSourceManagerServer{}
 		sm := &sourceManager{server: stub, src: src}
 
-		require.Nil(t, sm.findClosestNextVerifyTimeReadLocked())
+		got, _ := sm.findClosestNextVerifyTimeReadLocked()
+		require.Nil(t, got)
 	})
 
 	t.Run("a configured interval schedules, using the stored last-verify time", func(t *testing.T) {
@@ -70,7 +74,7 @@ func TestFindClosestNextVerifyTime(t *testing.T) {
 			SchedulingPolicy: policy.SchedulingPolicy{IntervalSeconds: 86400},
 		}}
 
-		got := sm.findClosestNextVerifyTimeReadLocked()
+		got, _ := sm.findClosestNextVerifyTimeReadLocked()
 		require.NotNil(t, got)
 		require.False(t, got.After(time.Now()), "interval already elapsed twice over, so it's due now")
 	})
@@ -81,7 +85,7 @@ func TestFindClosestNextVerifyTime(t *testing.T) {
 			SchedulingPolicy: policy.SchedulingPolicy{IntervalSeconds: 86400},
 		}}
 
-		got := sm.findClosestNextVerifyTimeReadLocked()
+		got, _ := sm.findClosestNextVerifyTimeReadLocked()
 		require.NotNil(t, got)
 		require.False(t, got.After(time.Now()), "a zero previous time has already elapsed any interval")
 	})
@@ -92,7 +96,8 @@ func TestFindClosestNextVerifyTime(t *testing.T) {
 			SchedulingPolicy: policy.SchedulingPolicy{IntervalSeconds: 86400},
 		}}
 
-		require.Nil(t, sm.findClosestNextVerifyTimeReadLocked(), "no complete snapshot: nothing to verify, don't busy-loop offering it anyway")
+		got, _ := sm.findClosestNextVerifyTimeReadLocked()
+		require.Nil(t, got, "no complete snapshot: nothing to verify, don't busy-loop offering it anyway")
 	})
 }
 
@@ -111,7 +116,7 @@ func TestFindClosestNextVerifyTimeRetryDueTime(t *testing.T) {
 		verifyRetry:             retryState{often: true, attemptsUsed: 1},
 	}
 
-	got := sm.findClosestNextVerifyTimeReadLocked()
+	got, _ := sm.findClosestNextVerifyTimeReadLocked()
 	require.NotNil(t, got)
 	require.True(t, lastAttempt.Add(time.Minute).Equal(*got), "an active retry cycle uses lastAttempted+delay, not the natural daily schedule")
 }
