@@ -221,16 +221,20 @@ describe("Snapshots page", () => {
       expect(screen.queryByText("⚠")).not.toBeInTheDocument();
     });
 
-    it("warns, with a link to the history, when the latest verification checked an older snapshot", async () => {
+    it("shows an informational (not warning) badge, linking to history, when a newer snapshot has been taken since the last verify", async () => {
       axios.get.mockResolvedValue({ data: withSnapshotId("s2") });
       mockSourceVerifications([
         { source: "me@mac:/Users/me", snapshotId: "s1", mode: "new", finishedAt: new Date().toISOString() },
       ]);
       renderPage();
-      await waitFor(() => expect(screen.getByText("⚠")).toBeInTheDocument());
-      expect(screen.getByText("⚠").closest("a")).toHaveAttribute(
+      await waitFor(() => expect(screen.getByText("★")).toBeInTheDocument());
+      expect(screen.getByText("★").closest("a")).toHaveAttribute(
         "href",
         expect.stringContaining("/snapshots/single-source?"),
+      );
+      expect(screen.getByText("★").closest("a")).toHaveAttribute(
+        "title",
+        expect.stringContaining("a newer snapshot has been taken since"),
       );
     });
   });

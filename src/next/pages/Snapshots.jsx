@@ -268,18 +268,19 @@ export function Snapshots() {
                 if (!v) {
                   return <span className="nx-muted">never</span>;
                 }
-                // the source may have taken a newer snapshot since this ran -- still worth showing (it's
-                // real information), but flagged, since it's not a check of what's backed up right now.
-                const stale = r.lastSnapshot && v.snapshotId !== r.lastSnapshot.id;
+                // the source may have taken a newer snapshot since this ran -- that's expected whenever
+                // verifies run less often than snapshots, not a problem: this verify was against whatever
+                // was the latest snapshot when it ran. Shown as informational (ok), not a warning.
+                const supersededSince = r.lastSnapshot && v.snapshotId !== r.lastSnapshot.id;
                 return (
                   <span className="nx-inline">
                     <DateTimeText value={v.finishedAt} ago title={verifyTip(v)} />
-                    {stale && (
+                    {supersededSince && (
                       <FromLink
                         to={historyUrl(r.source)}
-                        title="Checked an earlier snapshot, not this source's current one -- see which"
+                        title={`Checked the snapshot that was then latest, from ${formatLongDateTime(v.finishedAt)} -- a newer snapshot has been taken since`}
                       >
-                        <StatusBadge kind="warning">{"⚠"}</StatusBadge>
+                        <StatusBadge kind="ok">{"★"}</StatusBadge>
                       </FromLink>
                     )}
                   </span>
