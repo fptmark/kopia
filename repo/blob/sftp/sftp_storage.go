@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,43 @@ var (
 	sshKeepaliveInterval = 30 * time.Second
 	sshKeepaliveTimeout  = 15 * time.Second
 )
+
+// sftpProgressTimeout bounds how long a single Read or Write on the underlying TCP connection may go
+// without making any progress at all, refreshed on every byte transferred in either direction. The
+// keepalive above only proves the connection's own tiny, independent control messages still get replies --
+// a connection degraded enough to lose most data packets (but not all of them) can keep answering those
+// small pings just fine while a large upload or download sits essentially stalled, and nothing times that
+// out on its own: the blocked read or write just waits on the OS's own TCP retransmission timeout, which is
+// commonly many minutes, far longer than anything kopia's own stall-detection settings expect. Wrapping the
+// raw connection (see deadlineConn) so every Read/Write resets a sliding deadline turns that silent,
+// many-minutes stall into the same fast, already-retried "connection closed" error a dead connection gets.
+// Var, not const, so a test can shorten it.
+var sftpProgressTimeout = 60 * time.Second
+
+// deadlineConn wraps a net.Conn so every Read or Write call refreshes a sliding deadline on the
+// underlying connection before delegating to it: as long as some bytes keep moving in either direction,
+// the deadline keeps sliding forward and nothing happens; the moment a Read or Write call makes no
+// progress for sftpProgressTimeout, the connection times that stuck call out on its own.
+type deadlineConn struct {
+	net.Conn
+	timeout time.Duration
+}
+
+func (c deadlineConn) Read(b []byte) (int, error) {
+	if err := c.Conn.SetReadDeadline(time.Now().Add(c.timeout)); err != nil {
+		return 0, errors.Wrap(err, "error setting read deadline")
+	}
+
+	return c.Conn.Read(b) //nolint:wrapcheck
+}
+
+func (c deadlineConn) Write(b []byte) (int, error) {
+	if err := c.Conn.SetWriteDeadline(time.Now().Add(c.timeout)); err != nil {
+		return 0, errors.Wrap(err, "error setting write deadline")
+	}
+
+	return c.Conn.Write(b) //nolint:wrapcheck
+}
 
 // sftpStorage implements blob.Storage on top of sftp.
 type sftpStorage struct {
@@ -113,6 +151,13 @@ func (s *sftpImpl) IsConnectionClosedError(err error) bool {
 
 	if errors.As(err, &operr) {
 		if operr.Op == "dial" {
+			return true
+		}
+
+		// a Read or Write that timed out against deadlineConn's progress deadline (see
+		// sftpProgressTimeout) means this connection has stopped making any progress -- treat it
+		// exactly like a connection that closed outright: close it and retry against a fresh one.
+		if operr.Timeout() {
 			return true
 		}
 	}
@@ -594,12 +639,22 @@ func getSFTPClient(ctx context.Context, opt *Options) (*sftpConnection, error) {
 		return nil, err
 	}
 
-	addr := fmt.Sprintf("%s:%d", opt.Host, opt.Port)
+	addr := net.JoinHostPort(opt.Host, strconv.Itoa(opt.Port))
 
-	conn, err := ssh.Dial("tcp", addr, config)
+	// Same as ssh.Dial, done by hand so the raw connection can be wrapped in deadlineConn first --
+	// ssh.Dial has no way to take an already-open (or already-wrapped) net.Conn.
+	netConn, err := net.DialTimeout("tcp", addr, sshDialTimeout)
 	if err != nil {
+		return nil, errors.Wrapf(err, "unable to dial [%s]", addr)
+	}
+
+	sshConn, newChans, reqs, err := ssh.NewClientConn(deadlineConn{Conn: netConn, timeout: sftpProgressTimeout}, addr, config)
+	if err != nil {
+		netConn.Close() //nolint:errcheck
 		return nil, errors.Wrapf(err, "unable to dial [%s]: %#v", addr, config)
 	}
+
+	conn := ssh.NewClient(sshConn, newChans, reqs)
 
 	c, err := sftp.NewClient(conn,
 		sftp.MaxPacket(packetSize),
