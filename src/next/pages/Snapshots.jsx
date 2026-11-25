@@ -237,6 +237,11 @@ export function Snapshots() {
                   <span className="nx-inline">
                     {t ? <DateTimeText value={t} ago /> : <span className="nx-muted">none yet</span>}
                     {paused && <StatusBadge kind="warning">paused</StatusBadge>}
+                    {!paused && r.deferredReason && (
+                      <StatusBadge kind="warning" title={r.deferredReason}>
+                        deferred
+                      </StatusBadge>
+                    )}
                     {!paused && r.overdue && <StatusBadge kind="error">overdue</StatusBadge>}
                     {!paused && !r.overdue && checkedSinceUnchanged && (
                       <StatusBadge

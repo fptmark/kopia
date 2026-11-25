@@ -76,6 +76,29 @@ describe("Snapshots page", () => {
     expect(screen.queryByText("/Other")).not.toBeInTheDocument();
   });
 
+  it("shows why a due snapshot is being held back, naming the reason on hover", async () => {
+    axios.get.mockResolvedValue({
+      data: sources({
+        sources: [
+          {
+            source: src("/Users/me"),
+            status: "IDLE",
+            deferredReason: "Lid closed on battery -- deferred until the lid opens or it's plugged in.",
+            lastSnapshot: { startTime: new Date(Date.now() - 3600e3).toISOString(), stats: { totalSize: 1e6 } },
+            schedule: { intervalSeconds: 3600 },
+          },
+        ],
+      }),
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+
+    const badge = screen.getByText("deferred");
+    expect(badge).toBeInTheDocument();
+    expect(badge).toHaveAttribute("title", "Lid closed on battery -- deferred until the lid opens or it's plugged in.");
+    expect(screen.queryByText("overdue")).not.toBeInTheDocument();
+  });
+
   it("flags a source that was checked more recently than its last real snapshot as unchanged, not overdue", async () => {
     axios.get.mockResolvedValue({
       data: sources({
