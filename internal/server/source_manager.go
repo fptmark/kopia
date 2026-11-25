@@ -613,13 +613,18 @@ func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Contro
 			return errors.Wrap(err, "unable to save snapshot")
 		}
 
+		// Record the save as soon as it's real (result.Manifest was copied before the save assigned the ID),
+		// before applying retention -- a stall or cancellation during retention cleanup must not make an
+		// already-durably-saved snapshot look unsaved to callers. In particular, verifyNewData (server.go)
+		// uses result.Saved to decide whether this run's new data deserves an AfterSnapshotVerifyNew check;
+		// losing that signal here would silently leave genuinely new, already-committed data unverified,
+		// with nothing to ever retrigger it since the next attempt would correctly find "no changes".
+		result.Manifest.ID = snapshotID
+		result.Saved = true
+
 		if _, err := policy.ApplyRetentionPolicy(ctx, w, s.src, true); err != nil {
 			return errors.Wrap(err, "unable to apply retention policy")
 		}
-
-		// result.Manifest was copied before the save assigned the ID
-		result.Manifest.ID = snapshotID
-		result.Saved = true
 
 		userLog(ctx).Debugf("created snapshot %v", snapshotID)
 

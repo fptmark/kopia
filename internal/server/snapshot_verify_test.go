@@ -422,22 +422,21 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 	idle()
 	require.Empty(t, recorded())
 
-	// on, but the snapshot failed or was not saved: nothing to read back
+	// on, and the snapshot was never saved at all (no manifest ID): nothing to read back, error or not
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyNew, 0)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, errTest)
-
 	unsaved := *m
 	unsaved.ID = ""
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, &unsaved, false, nil)
 	idle()
 	require.Empty(t, recorded())
 
-	// on: the data the snapshot added is read back and the result kept
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
+	// on, and the manifest WAS saved, but the run errored afterward (e.g. a stall applying retention) --
+	// the new data is real and still gets checked; the run's own error doesn't erase that.
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, errTest)
 	idle()
 
 	got := recorded()
-	require.Len(t, got, 1)
+	require.Len(t, got, 1, "saved data is still verified even though the run went on to error")
 	require.Equal(t, taskstore.VerifyModeNew, got[0].Mode)
 	require.True(t, got[0].OK)
 	require.Positive(t, got[0].Files)
@@ -447,7 +446,8 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
 	idle()
 
-	got = recorded() // the added-data result stays beside the sample one
+	got = recorded() // the new-data result from above stays beside the sample one (one slot each, see
+	// LatestVerifications)
 	require.Len(t, got, 2)
 	require.Equal(t, taskstore.VerifyModeSample, got[1].Mode)
 	require.InDelta(t, 50, got[1].Percent, 0.01)

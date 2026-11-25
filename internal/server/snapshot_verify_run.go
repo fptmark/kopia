@@ -336,8 +336,15 @@ func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.C
 // never changes. The one exception is AfterSnapshotVerifyNew: it verifies only the data a specific run
 // itself wrote, so when saved is false there is nothing new for it to check, and it is skipped -- unlike
 // sample/full, which still read genuinely existing data either way.
+//
+// snapshotErr only disqualifies a run when nothing was actually saved (saved=false): a later step of the
+// same run -- applying the retention policy, say -- can still fail or be canceled (e.g. a storage stall)
+// after the manifest itself was already durably saved. That failure is still reported as the run's own
+// error (the task shows CANCELED/FAILED, and it may be retried), but the saved data is real, and if new, it
+// still deserves the same automatic verify a clean run would get. m's own completeness
+// (ID/IncompleteReason/RootEntry) is what actually says whether there is a trustworthy manifest to check.
 func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, saved bool, snapshotErr error) {
-	if snapshotErr != nil || m == nil || m.ID == "" || m.IncompleteReason != "" || m.RootEntry == nil {
+	if (snapshotErr != nil && !saved) || m == nil || m.ID == "" || m.IncompleteReason != "" || m.RootEntry == nil {
 		return
 	}
 
