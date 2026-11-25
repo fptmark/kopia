@@ -459,11 +459,14 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 	require.Len(t, recorded(), 2, "still just the two from before -- off means off")
 }
 
-// TestSkippedIdenticalSnapshotStillVerifiesSampleOrFullButNotNew covers the case the snapshot was attempted
-// successfully but nothing changed, so nothing was saved (caller passes the existing/previous manifest,
-// which has a real ID, and saved=false): AfterSnapshotVerifyNew has nothing new to check and is skipped, but
-// sample/full still have real, existing data worth re-reading, so they still run.
-func TestSkippedIdenticalSnapshotStillVerifiesSampleOrFullButNotNew(t *testing.T) {
+// TestSkippedIdenticalSnapshotStillVerifiesEveryMode covers the case the snapshot was attempted successfully
+// but nothing changed, so nothing was saved (caller passes the existing/previous manifest, which has a real
+// ID, and saved=false): every mode -- "new" included -- still re-checks that existing snapshot rather than
+// skipping. "new" mode's own window is fixed to that snapshot's own StartTime/EndTime, so repeating it stays
+// cheap and bounded no matter how long the source goes without changing, and it's what lets a save whose own
+// verify got interrupted (see verifyNewData's saved/snapshotErr handling) get picked up again by the very
+// next run instead of being lost for good.
+func TestSkippedIdenticalSnapshotStillVerifiesEveryMode(t *testing.T) {
 	ctx, env, m := manyFilesEnv(t)
 	s, h, _ := newHistoryServer(t)
 	installTestRepo(s, env.Repository)
@@ -478,35 +481,38 @@ func TestSkippedIdenticalSnapshotStillVerifiesSampleOrFullButNotNew(t *testing.T
 		return got
 	}
 
-	// "new" mode has nothing new to check on a skip -- not run
+	// "new" mode re-checks the same existing snapshot's own window instead of skipping
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyNew, 0)
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, nil)
 	idle()
-	require.Empty(t, recorded())
+
+	got := recorded()
+	require.Len(t, got, 1)
+	require.Equal(t, taskstore.VerifyModeNew, got[0].Mode)
 
 	// "full" still re-checks the existing, unchanged snapshot
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyFull, 0)
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, nil)
 	idle()
 
-	got := recorded()
-	require.Len(t, got, 1)
-	require.Equal(t, taskstore.VerifyModeFull, got[0].Mode)
+	got = recorded() // the new-mode result from above stays beside the full one (one slot each)
+	require.Len(t, got, 2)
+	require.Equal(t, taskstore.VerifyModeFull, got[1].Mode)
 
-	// "sample" too (LatestVerifications keeps one full-or-sample result per snapshot, so this replaces it)
+	// "sample" too (LatestVerifications keeps one full-or-sample result per snapshot, so this replaces "full")
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifySample, 50)
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, nil)
 	idle()
 
 	got = recorded()
-	require.Len(t, got, 1)
-	require.Equal(t, taskstore.VerifyModeSample, got[0].Mode)
+	require.Len(t, got, 2)
+	require.Equal(t, taskstore.VerifyModeSample, got[1].Mode)
 
 	// a genuine failure still suppresses all of this, skip or not
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyFull, 0)
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, errTest)
 	idle()
-	require.Len(t, recorded(), 1, "still just the sample from before -- the error suppressed this one")
+	require.Len(t, recorded(), 2, "still just the two from before -- the error suppressed this one")
 }
 
 func TestVerifiedCheckFailsForADayAfterABadReadBack(t *testing.T) {

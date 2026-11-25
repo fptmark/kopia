@@ -333,9 +333,12 @@ func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.C
 // alike -- including one that found nothing changed and skipped saving (RetentionPolicy.
 // IgnoreIdenticalSnapshots): the caller passes the existing snapshot to verify instead and saved=false, since
 // there is still real value in re-confirming the existing stored data is intact, for a source that rarely or
-// never changes. The one exception is AfterSnapshotVerifyNew: it verifies only the data a specific run
-// itself wrote, so when saved is false there is nothing new for it to check, and it is skipped -- unlike
-// sample/full, which still read genuinely existing data either way.
+// never changes. AfterSnapshotVerifyNew follows the same rule: when this run found nothing new, it re-checks
+// the most recent snapshot's own window (m.StartTime/EndTime) instead of skipping. That's cheap and bounded
+// -- the window is fixed to whatever that snapshot actually added, not the whole repository, so it doesn't
+// grow just because the source goes a long time without changing -- and it means a save whose own verify
+// never got to run (see the saved/snapshotErr handling below) is picked up again by the very next attempt,
+// with no separate retry bookkeeping needed: it's the same manifest, re-offered, until something confirms it.
 //
 // snapshotErr only disqualifies a run when nothing was actually saved (saved=false): a later step of the
 // same run -- applying the retention policy, say -- can still fail or be canceled (e.g. a storage stall)
@@ -367,10 +370,6 @@ func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Reposito
 
 	switch sp.AfterSnapshotVerify {
 	case policy.AfterSnapshotVerifyNew:
-		if !saved {
-			return
-		}
-
 		mode = taskstore.VerifyModeNew
 	case policy.AfterSnapshotVerifyFull:
 		mode = taskstore.VerifyModeFull
