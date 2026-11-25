@@ -197,3 +197,70 @@ func TestConnection(t *testing.T) {
 
 	require.NoError(t, eg.Wait())
 }
+
+func TestOperationTimeoutDisabledByDefault(t *testing.T) {
+	fc := &fakeConnector{maxConnections: 2, connectionConcurrency: 1}
+	ctx := testlogging.Context(t)
+	r := connection.NewReconnector(fc) // OperationTimeout left at its zero value
+
+	require.NoError(t, r.UsingConnectionNoResult(ctx, "slow-but-fine", func(cli connection.Connection) error {
+		time.Sleep(50 * time.Millisecond)
+		return nil
+	}))
+}
+
+func TestOperationTimeoutLeavesAFastCallbackAndItsConnectionAlone(t *testing.T) {
+	fc := &fakeConnector{maxConnections: 2, connectionConcurrency: 1}
+	ctx := testlogging.Context(t)
+	r := connection.NewReconnector(fc)
+	r.OperationTimeout = 200 * time.Millisecond
+
+	require.NoError(t, r.UsingConnectionNoResult(ctx, "fast", func(cli connection.Connection) error {
+		return nil
+	}))
+
+	require.NoError(t, r.UsingConnectionNoResult(ctx, "fast-again", func(cli connection.Connection) error {
+		require.EqualValues(t, 1, testutil.EnsureType[*fakeConnection](t, cli).id,
+			"a call that finishes well inside the timeout must keep reusing the same connection")
+
+		return nil
+	}))
+}
+
+// TestOperationTimeoutClosesStuckConnectionAndRetries covers the actual gap this mechanism exists for:
+// a connection that can go on answering some lightweight liveness check (the SFTP package's own keepalive
+// ping, in production) long after the real operation it's carrying has stopped making progress. Nothing
+// in this fake connector models that lighter-weight check -- the point here is only that OperationTimeout
+// gives up on the stuck callback itself and moves on to a fresh connection, without waiting for it.
+func TestOperationTimeoutClosesStuckConnectionAndRetries(t *testing.T) {
+	fc := &fakeConnector{maxConnections: 2, connectionConcurrency: 1}
+	ctx := testlogging.Context(t)
+	r := connection.NewReconnector(fc)
+	r.OperationTimeout = 20 * time.Millisecond
+
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) }) // unblocks the first attempt's callback once the test is done with it
+
+	var attempts, firstConnID atomic.Int32
+
+	started := time.Now()
+
+	id, err := connection.UsingConnection(ctx, r, "stuck-then-ok", func(cli connection.Connection) (int32, error) {
+		connID := testutil.EnsureType[*fakeConnection](t, cli).id
+
+		if attempts.Add(1) == 1 {
+			firstConnID.Store(connID)
+			<-stuck // only unblocks at test cleanup -- OperationTimeout must not wait for this to happen
+
+			return 0, nil
+		}
+
+		return connID, nil
+	})
+
+	require.NoError(t, err)
+	require.WithinDuration(t, started, time.Now(), time.Second,
+		"must not wait anywhere near as long as the stuck call itself")
+	require.EqualValues(t, 1, firstConnID.Load(), "first attempt used connection #1")
+	require.EqualValues(t, 2, id, "the stuck call's connection must be force-closed and retried against a fresh connection #2")
+}

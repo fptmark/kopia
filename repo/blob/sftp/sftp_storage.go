@@ -72,6 +72,19 @@ var (
 // Var, not const, so a test can shorten it.
 var sftpProgressTimeout = 60 * time.Second
 
+// sftpOperationTimeout bounds how long a single blob operation (one PutBlobInPath, GetBlobFromPath, ...)
+// may run before Reconnector force-closes the connection and retries it against a fresh one -- see
+// connection.Reconnector.OperationTimeout. sftpProgressTimeout above only catches a connection gone
+// completely silent at the raw socket; a connection degraded enough to lose most data packets can still
+// answer the keepalive's own tiny ping/pong well inside that deadline (a successful reply resets it, same
+// as any other incoming byte would, proving only that the control channel is alive) while the real SFTP
+// request a blob operation is waiting on never gets its reply, leaving the call itself stuck far longer.
+// This measures that call directly: one blob is well under a minute even on a slow-but-working link
+// (pack blobs top out at 20MB), so 90s stays comfortably clear of ordinary slowness while still cutting
+// the stalls this session actually saw (15-18 minutes, even after sftpProgressTimeout shipped) by an order
+// of magnitude. Var, not const, so a test can shorten it.
+var sftpOperationTimeout = 90 * time.Second
+
 // deadlineConn wraps a net.Conn so every Read or Write call refreshes a sliding deadline on the
 // underlying connection before delegating to it: as long as some bytes keep moving in either direction,
 // the deadline keeps sliding forward and nothing happens; the moment a Read or Write call makes no
@@ -687,6 +700,7 @@ func New(ctx context.Context, opts *Options, isCreate bool) (blob.Storage, error
 	}
 
 	impl.rec = connection.NewReconnector(impl)
+	impl.rec.OperationTimeout = sftpOperationTimeout
 
 	// removing cancelation from ctx since ctx is likely to be canceled after
 	// New returns, causing the initial connection to be closed and not reused
