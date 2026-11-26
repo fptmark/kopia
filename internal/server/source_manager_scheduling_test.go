@@ -54,6 +54,35 @@ func TestScheduleIsAtomicAgainstARapidSecondCall(t *testing.T) {
 	require.True(t, sm.verifyInProgress)
 }
 
+// TestScheduleAutomaticReChecksDeferralReasonAtTriggerTime is the regression test for the gap
+// deferIfDue alone didn't close: the scheduler (internal/scheduler) arms its timer for a due time it
+// computed potentially minutes earlier, while the lid was still open, and fires that timer
+// unconditionally with no recheck of its own. Confirmed live: two scheduled snapshots on 2026-11-25
+// started well into a lid-closed-on-battery stretch and stalled, because deferIfDue never got a chance to
+// defer them -- their due times were computed, and the scheduler's timer armed, before the lid closed.
+// scheduleAutomaticSnapshot/scheduleAutomaticVerify (the scheduler's own Trigger callbacks) now recheck
+// deferralReason themselves, right before actually enqueueing, so a lid that closed in that gap still gets
+// caught.
+func TestScheduleAutomaticReChecksDeferralReasonAtTriggerTime(t *testing.T) {
+	server := &deferringSMServer{reason: "Lid closed on battery -- deferred until the lid opens or it's plugged in."}
+	sm := &sourceManager{
+		src:      snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/x"},
+		server:   server,
+		requests: make(chan scheduledRequest, 2),
+	}
+
+	sm.scheduleAutomaticSnapshot()
+	sm.scheduleAutomaticVerify()
+	require.Empty(t, sm.requests, "a deferralReason at trigger time must stop the request from being enqueued at all")
+	require.False(t, sm.snapshotInProgress)
+	require.False(t, sm.verifyInProgress)
+
+	// the lid opening (or the system plugging in) clears the reason, and the very next trigger goes through.
+	server.reason = ""
+	sm.scheduleAutomaticSnapshot()
+	require.Len(t, sm.requests, 1, "once nothing defers it, a normal trigger must queue as usual")
+}
+
 // noopSMServer is the minimal sourceManagerServerInterface a refreshStatus()-only test needs: no
 // verification history, so the verify schedule is just "not due" throughout.
 type noopSMServer struct{}

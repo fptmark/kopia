@@ -446,7 +446,22 @@ func (s *sourceManager) scheduleSnapshotNow() {
 
 // scheduleAutomaticSnapshot is the scheduler's own trigger for this source: a snapshot request eligible
 // for the retry-tier burst on failure (docs/retry-tiers.md).
+//
+// Rechecks deferralReason before actually enqueueing. The scheduler (internal/scheduler) arms a timer for
+// a due time it computed when it last called upcomingItems -- potentially minutes or hours earlier -- and
+// fires that timer unconditionally, with no recheck of its own (scheduler.go's run loop: timer.C just
+// calls Trigger()). deferIfDue, consulted only while computing that due time, could see the lid open then
+// and so not defer at all; if the lid closes afterward but before the timer fires, nothing re-evaluates
+// until this call. Confirmed live: two snapshots on 2026-11-25 started minutes into a lid-closed-on-battery
+// stretch and stalled, because their due times had been computed and the timer armed while the lid was
+// still open. Skipping here instead of enqueueing anyway costs nothing: the scheduler's own loop
+// recomputes on its very next iteration regardless of whether Trigger did anything, and by then the due
+// time is in the past, so deferIfDue correctly pushes it out deferRecheckInterval from now.
 func (s *sourceManager) scheduleAutomaticSnapshot() {
+	if s.server.deferralReason() != "" {
+		return
+	}
+
 	s.schedule(requestSnapshot, true)
 }
 
@@ -454,7 +469,13 @@ func (s *sourceManager) scheduleAutomaticSnapshot() {
 // latest complete snapshot, eligible for the retry-tier burst on failure (docs/retry-tiers.md). A manual
 // verify of a specific snapshot goes through startSnapshotVerify directly instead -- a different request
 // (an arbitrary, user-picked snapshot, not necessarily this source's latest), not a duplicate of this one.
+//
+// Rechecks deferralReason for the same reason scheduleAutomaticSnapshot does -- see its comment.
 func (s *sourceManager) scheduleAutomaticVerify() {
+	if s.server.deferralReason() != "" {
+		return
+	}
+
 	s.schedule(requestVerify, true)
 }
 
