@@ -163,7 +163,7 @@ func SampleImmediate(d Destination, source string) []Message {
 		}
 	}
 
-	if d.Success.Freq == FreqNow {
+	if d.NotifyOnSuccess {
 		t, b := Render(Event{ID: EventDone, Source: source, Files: 662141, Elapsed: 16 * time.Second})
 		out = append(out, Message{Title: t, Body: b})
 	}

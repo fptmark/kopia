@@ -4,7 +4,7 @@ import "time"
 
 // LatestDue returns the most recent moment, at or before now, that a summary with this schedule was due.
 // It is the zero time for a schedule that is not periodic.
-func LatestDue(s Success, now time.Time) time.Time {
+func LatestDue(s Digest, now time.Time) time.Time {
 	if !s.Scheduled() {
 		return time.Time{}
 	}

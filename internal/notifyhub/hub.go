@@ -161,7 +161,7 @@ func (h *Hub) repeat() RepeatStore {
 // hears reports whether a destination wants this event.
 func hears(d Destination, e Event) bool {
 	if e.ID == EventDone {
-		return d.Success.Freq == FreqNow
+		return d.NotifyOnSuccess
 	}
 
 	return d.HearsFailure(e.ID)
@@ -447,7 +447,7 @@ func (h *Hub) CheckSummaries(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
 
 	for _, d := range ds {
-		if !d.Success.Scheduled() {
+		if !d.Digest.Scheduled() {
 			continue
 		}
 
@@ -466,7 +466,7 @@ func (h *Hub) CheckSummaries(ctx context.Context) {
 			continue
 		}
 
-		if !LatestDue(d.Success, now).After(last) {
+		if !LatestDue(d.Digest, now).After(last) {
 			continue
 		}
 
@@ -476,13 +476,13 @@ func (h *Hub) CheckSummaries(ctx context.Context) {
 			continue
 		}
 
-		s, err := h.Digest(ctx, last, now, d.Success.Freq)
+		s, err := h.Digest(ctx, last, now, d.Digest.Freq)
 		if err != nil {
 			h.logf("notifications: unable to build the summary for %v: %v", d.Name, err)
 			continue
 		}
 
-		s.Freq = d.Success.Freq
+		s.Freq = d.Digest.Freq
 		title, body := RenderSummary(s)
 
 		h.wg.Add(1)

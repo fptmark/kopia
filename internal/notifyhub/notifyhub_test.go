@@ -77,10 +77,12 @@ func newHub(t *testing.T, ds []notifyhub.Destination, p *fakeProvider) (*notifyh
 	return h, &log
 }
 
-func dest(id string, failures []notifyhub.EventID, success string) notifyhub.Destination {
+// dest builds a destination with the given failures and digest cadence; NotifyOnSuccess defaults to false
+// and is set directly on the returned value when a test needs it on.
+func dest(id string, failures []notifyhub.EventID, digestFreq string) notifyhub.Destination {
 	d := notifyhub.NewDestination(id, notifyhub.TypeMac, id, "")
 	d.Failures = failures
-	d.Success = notifyhub.Success{Freq: success, Time: "08:00"}
+	d.Digest = notifyhub.Digest{Freq: digestFreq, Time: "08:00"}
 
 	return d
 }
@@ -90,7 +92,7 @@ func TestEmitSendsFailuresOnlyToDestinationsThatSelectedThem(t *testing.T) {
 	h, log := newHub(t, []notifyhub.Destination{
 		dest("all", notifyhub.FailureEvents, notifyhub.FreqOff),
 		dest("only-health", []notifyhub.EventID{notifyhub.EventHealth}, notifyhub.FreqOff),
-		dest("none", nil, notifyhub.FreqNow),
+		dest("none", nil, notifyhub.FreqOff),
 	}, p)
 
 	h.Emit(context.Background(), notifyhub.Event{ID: notifyhub.EventFailed, Source: "/Users/me"})
@@ -122,8 +124,11 @@ func TestEventRepoIDReachesTheRecordedEntry(t *testing.T) {
 
 func TestSuccessIsImmediateOnlyWhenChosen(t *testing.T) {
 	p := &fakeProvider{}
+	now := dest("now", nil, notifyhub.FreqOff)
+	now.NotifyOnSuccess = true
+
 	h, _ := newHub(t, []notifyhub.Destination{
-		dest("now", nil, notifyhub.FreqNow),
+		now,
 		dest("off", notifyhub.FailureEvents, notifyhub.FreqOff),
 		dest("daily", notifyhub.FailureEvents, notifyhub.FreqDaily),
 	}, p)
@@ -132,6 +137,23 @@ func TestSuccessIsImmediateOnlyWhenChosen(t *testing.T) {
 	h.Wait()
 
 	require.Equal(t, []sent{{"now", "Snapshot completed", "/Users/me: 662,141 files, 0 skipped, 16s."}}, p.got)
+}
+
+// TestNotifyOnSuccessAndDigestAreIndependent is the point of splitting what used to be one Success.Freq
+// value into two fields: a destination can have both an immediate ping on every success and a separate
+// periodic digest, which a single mutually-exclusive enum could never express.
+func TestNotifyOnSuccessAndDigestAreIndependent(t *testing.T) {
+	both := dest("both", nil, notifyhub.FreqDaily)
+	both.NotifyOnSuccess = true
+
+	p := &fakeProvider{}
+	h, _ := newHub(t, []notifyhub.Destination{both}, p)
+
+	h.Emit(context.Background(), notifyhub.Event{ID: notifyhub.EventDone, Source: "/Users/me", Files: 1, Elapsed: time.Second})
+	h.Wait()
+	require.Equal(t, []string{"both:Snapshot completed"}, p.titles(), "the immediate ping still fires")
+
+	require.True(t, both.Digest.Scheduled(), "the digest is still scheduled, independent of the immediate ping")
 }
 
 func TestARepeatedFailureIsSentOnceThenRemindedAfterTheRepeatPeriod(t *testing.T) {
@@ -528,14 +550,15 @@ func TestValidate(t *testing.T) {
 	require.Error(t, bad(func(d *notifyhub.Destination) { d.Type = "fax" }))
 	require.Error(t, bad(func(d *notifyhub.Destination) { d.Type = notifyhub.TypeIMessage }))
 	require.Error(t, bad(func(d *notifyhub.Destination) { d.Failures = []notifyhub.EventID{"done"} }))
-	require.Error(t, bad(func(d *notifyhub.Destination) { d.Success.Freq = "hourly" }))
-	require.Error(t, bad(func(d *notifyhub.Destination) { d.Success = notifyhub.Success{Freq: "daily", Time: "8am"} }))
+	require.Error(t, bad(func(d *notifyhub.Destination) { d.Digest.Freq = "hourly" }))
+	require.Error(t, bad(func(d *notifyhub.Destination) { d.Digest.Freq = "now" }), "now is no longer a digest frequency -- it's NotifyOnSuccess")
+	require.Error(t, bad(func(d *notifyhub.Destination) { d.Digest = notifyhub.Digest{Freq: "daily", Time: "8am"} }))
 	require.Error(t, bad(func(d *notifyhub.Destination) {
-		d.Success = notifyhub.Success{Freq: "weekly", Weekday: 7, Time: "08:00"}
+		d.Digest = notifyhub.Digest{Freq: "weekly", Weekday: 7, Time: "08:00"}
 	}))
-	require.Error(t, bad(func(d *notifyhub.Destination) { d.Success = notifyhub.Success{Freq: "monthly", DOM: 29, Time: "08:00"} }))
-	require.NoError(t, bad(func(d *notifyhub.Destination) { d.Success = notifyhub.Success{Freq: "monthly", DOM: 0, Time: "23:55"} }))
-	require.NoError(t, bad(func(d *notifyhub.Destination) { d.Success = notifyhub.Success{Freq: "now"} }), "immediate needs no time")
+	require.Error(t, bad(func(d *notifyhub.Destination) { d.Digest = notifyhub.Digest{Freq: "monthly", DOM: 29, Time: "08:00"} }))
+	require.NoError(t, bad(func(d *notifyhub.Destination) { d.Digest = notifyhub.Digest{Freq: "monthly", DOM: 0, Time: "23:55"} }))
+	require.NoError(t, bad(func(d *notifyhub.Destination) { d.NotifyOnSuccess = true }), "an immediate success ping needs no validation")
 }
 
 func TestDefaultsAndFirstStart(t *testing.T) {
@@ -548,7 +571,7 @@ func TestDefaultsAndFirstStart(t *testing.T) {
 	require.Len(t, ds, 2)
 	require.Equal(t, "+1 555 0100", ds[1].Target)
 	require.Equal(t, notifyhub.FailureEvents, ds[1].Failures)
-	require.Equal(t, notifyhub.FreqOff, ds[1].Success.Freq)
+	require.Equal(t, notifyhub.FreqOff, ds[1].Digest.Freq)
 
 	// an existing file, even one the user emptied, is left alone
 	require.NoError(t, notifyhub.Save(path, nil))
@@ -569,15 +592,53 @@ func TestFileFromTheFirstVersionIsUpgraded(t *testing.T) {
 	ds, err := notifyhub.Load(path)
 	require.NoError(t, err)
 	require.Equal(t, []notifyhub.EventID{"health", "failed", "maint", "watchdog"}, ds[0].Failures)
-	require.Equal(t, notifyhub.FreqOff, ds[0].Success.Freq)
+	require.Equal(t, notifyhub.FreqOff, ds[0].Digest.Freq)
+	require.False(t, ds[0].NotifyOnSuccess)
 	require.Equal(t, []notifyhub.EventID{"health", "failed", "skipped"}, ds[1].Failures)
-	require.Equal(t, notifyhub.Success{Freq: "weekly", Weekday: 2, Time: "07:30"}, ds[1].Success, "a roll-up becomes the success summary")
+	require.Equal(t, notifyhub.Digest{Freq: "weekly", Weekday: 2, Time: "07:30"}, ds[1].Digest, "a roll-up becomes the digest")
+	require.False(t, ds[1].NotifyOnSuccess)
 	require.NoError(t, notifyhub.Validate(ds))
 
 	require.NoError(t, notifyhub.Upgrade(path))
 	b, _ := os.ReadFile(path)
 	require.NotContains(t, string(b), `"events"`)
 	require.Contains(t, string(b), `"failures"`)
+
+	again, err := notifyhub.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, ds, again)
+}
+
+// TestFileFromTheSecondVersionIsUpgraded covers the live shape every deployed destinations file is actually
+// in today: Failures plus one Success.Freq that could mean either "immediately, every snapshot" (now) or a
+// periodic cadence. Loading it must split that one value into NotifyOnSuccess and Digest without changing
+// what either destination actually gets sent.
+func TestFileFromTheSecondVersionIsUpgraded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.json")
+	old := `{"destinations":[
+	  {"id":"mac","type":"mac","name":"This Mac","failures":["health","failed"],"success":{"freq":"now"}},
+	  {"id":"email","type":"email","name":"Email","target":"me@example.com","failures":["failed"],
+	   "success":{"freq":"weekly","weekday":2,"time":"07:30"}},
+	  {"id":"off","type":"mac","name":"Off","failures":[],"success":{"freq":"off"}}]}`
+	require.NoError(t, os.WriteFile(path, []byte(old), 0o600))
+
+	ds, err := notifyhub.Load(path)
+	require.NoError(t, err)
+	require.True(t, ds[0].NotifyOnSuccess, `"now" becomes NotifyOnSuccess`)
+	require.Equal(t, notifyhub.Digest{Freq: notifyhub.FreqOff}, ds[0].Digest)
+
+	require.False(t, ds[1].NotifyOnSuccess)
+	require.Equal(t, notifyhub.Digest{Freq: "weekly", Weekday: 2, Time: "07:30"}, ds[1].Digest)
+
+	require.False(t, ds[2].NotifyOnSuccess)
+	require.Equal(t, notifyhub.FreqOff, ds[2].Digest.Freq)
+	require.NoError(t, notifyhub.Validate(ds))
+
+	require.NoError(t, notifyhub.Upgrade(path))
+	b, _ := os.ReadFile(path)
+	require.NotContains(t, string(b), `"success"`)
+	require.Contains(t, string(b), `"notifyOnSuccess"`)
+	require.Contains(t, string(b), `"digest"`)
 
 	again, err := notifyhub.Load(path)
 	require.NoError(t, err)

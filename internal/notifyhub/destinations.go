@@ -22,30 +22,33 @@ const (
 // IMessageDestinationID is the id of the destination created from the iMessage recipient preference.
 const IMessageDestinationID = "iphone"
 
-// How often a destination hears about successful backups.
+// How often a destination gets a periodic digest (also used by Summary.Freq and Period, summary.go).
 const (
 	FreqOff     = "off"
-	FreqNow     = "now" // one message per completed snapshot
 	FreqDaily   = "daily"
 	FreqWeekly  = "weekly"
 	FreqMonthly = "monthly"
 )
 
-// Success says whether and when a destination hears about successful backups. Daily, weekly and monthly
-// send one summary at Time (24-hour "HH:MM"), on Weekday (0 is Monday) or DOM (1-28, or 0 for the last day).
-type Success struct {
+// Digest says whether and when a destination gets a periodic rollup covering every success and every
+// failure since the last one -- never successes alone, see RenderSummary. Daily, weekly and monthly send one
+// at Time (24-hour "HH:MM"), on Weekday (0 is Monday) or DOM (1-28, or 0 for the last day). It is independent
+// of NotifyOnSuccess and of Failures: a destination can combine any of the three freely, e.g. an immediate
+// ping on every success plus a separate weekly digest, which one Freq value covering both could not express.
+type Digest struct {
 	Freq    string `json:"freq"`
 	Weekday int    `json:"weekday,omitempty"`
 	DOM     int    `json:"dom,omitempty"`
 	Time    string `json:"time,omitempty"`
 }
 
-// Scheduled reports whether the destination gets a periodic summary.
-func (s Success) Scheduled() bool {
+// Scheduled reports whether the destination gets a periodic digest.
+func (s Digest) Scheduled() bool {
 	return s.Freq == FreqDaily || s.Freq == FreqWeekly || s.Freq == FreqMonthly
 }
 
-// Destination is one place notifications go. Failures it hears about are always sent immediately.
+// Destination is one place notifications go. Failures it hears about, and a completed snapshot when
+// NotifyOnSuccess is set, are always sent immediately; Digest is a separate periodic rollup.
 type Destination struct {
 	ID     string `json:"id"`
 	Type   string `json:"type"`
@@ -54,7 +57,9 @@ type Destination struct {
 	// From overrides Settings.SMTP.From for this destination only; empty uses the configured SMTP From address.
 	From     string    `json:"from,omitempty"`
 	Failures []EventID `json:"failures"`
-	Success  Success   `json:"success"`
+	// NotifyOnSuccess sends a message immediately whenever a snapshot completes.
+	NotifyOnSuccess bool   `json:"notifyOnSuccess"`
+	Digest          Digest `json:"digest"`
 }
 
 // HearsFailure reports whether the destination is told about this failure type.
@@ -68,8 +73,8 @@ func (d Destination) HearsFailure(id EventID) bool {
 	return false
 }
 
-// DefaultSuccessTime is the time of day a new periodic summary is sent.
-const DefaultSuccessTime = "08:00"
+// DefaultDigestTime is the time of day a new periodic digest is sent.
+const DefaultDigestTime = "08:00"
 
 func knownFailure(id EventID) bool {
 	for _, f := range FailureEvents {
@@ -110,7 +115,7 @@ func Validate(ds []Destination) error {
 			}
 		}
 
-		if err := validateSuccess(d.ID, d.Success); err != nil {
+		if err := validateDigest(d.ID, d.Digest); err != nil {
 			return err
 		}
 	}
@@ -118,21 +123,21 @@ func Validate(ds []Destination) error {
 	return nil
 }
 
-func validateSuccess(id string, s Success) error {
+func validateDigest(id string, s Digest) error {
 	switch s.Freq {
-	case FreqOff, FreqNow:
+	case FreqOff:
 		return nil
 	case FreqDaily, FreqWeekly, FreqMonthly:
 	default:
-		return errors.Errorf("destination %q: success setting %q is not off, now, daily, weekly or monthly", id, s.Freq)
+		return errors.Errorf("destination %q: digest setting %q is not off, daily, weekly or monthly", id, s.Freq)
 	}
 
 	if _, err := time.Parse("15:04", s.Time); err != nil {
-		return errors.Errorf("destination %q: summary time %q is not HH:MM", id, s.Time)
+		return errors.Errorf("destination %q: digest time %q is not HH:MM", id, s.Time)
 	}
 
 	if s.Weekday < 0 || s.Weekday > 6 || s.DOM < 0 || s.DOM > 28 {
-		return errors.Errorf("destination %q: summary day is out of range", id)
+		return errors.Errorf("destination %q: digest day is out of range", id)
 	}
 
 	return nil
@@ -172,7 +177,10 @@ func ValidateSettings(s Settings) error {
 	return Validate(s.Destinations)
 }
 
-// legacyDestination is the first file format: a mode per event and one summary schedule.
+// legacyDestination reads either of the two earlier file formats: the first (a mode per event and one
+// roll-up schedule) or the second (today's Failures plus one Success.Freq covering both "immediately, every
+// snapshot" and the periodic cadence, which NotifyOnSuccess and Digest now express as two independent
+// fields instead).
 type legacyDestination struct {
 	Destination
 	Events map[EventID]string `json:"events"`
@@ -182,14 +190,21 @@ type legacyDestination struct {
 		DOM     int    `json:"dom"`
 		Time    string `json:"time"`
 	} `json:"rollup"`
+	// OldSuccess is the second format's shape -- present only in a file saved before NotifyOnSuccess/Digest.
+	OldSuccess *struct {
+		Freq    string `json:"freq"`
+		Weekday int    `json:"weekday"`
+		DOM     int    `json:"dom"`
+		Time    string `json:"time"`
+	} `json:"success"`
 }
 
 // upgrade turns a destination from the first file format into the current one: every event that was on
-// (immediately or in a roll-up) becomes a failure type, and a roll-up schedule becomes the success summary.
+// (immediately or in a roll-up) becomes a failure type, and a roll-up schedule becomes the digest.
 func (l legacyDestination) upgrade() Destination {
 	d := l.Destination
 	d.Failures = []EventID{}
-	d.Success = Success{Freq: FreqOff}
+	d.Digest = Digest{Freq: FreqOff}
 
 	rolled := false
 
@@ -205,9 +220,33 @@ func (l legacyDestination) upgrade() Destination {
 
 	switch {
 	case l.Events["done"] == "now":
-		d.Success.Freq = FreqNow
+		d.NotifyOnSuccess = true
 	case (rolled || l.Events["done"] == "roll") && l.Rollup != nil:
-		d.Success = Success{Freq: l.Rollup.Freq, Weekday: l.Rollup.Weekday, DOM: l.Rollup.DOM, Time: l.Rollup.Time}
+		d.Digest = Digest{Freq: l.Rollup.Freq, Weekday: l.Rollup.Weekday, DOM: l.Rollup.DOM, Time: l.Rollup.Time}
+	}
+
+	return d
+}
+
+// upgradeSuccess turns a destination from the second file format into the current one: "now" becomes
+// NotifyOnSuccess, any other frequency becomes Digest.
+func (l legacyDestination) upgradeSuccess() Destination {
+	d := l.Destination
+	if d.Failures == nil {
+		d.Failures = []EventID{}
+	}
+
+	s := l.OldSuccess
+	if s.Freq == "now" {
+		d.NotifyOnSuccess = true
+		d.Digest = Digest{Freq: FreqOff}
+	} else {
+		freq := s.Freq
+		if freq == "" {
+			freq = FreqOff
+		}
+
+		d.Digest = Digest{Freq: freq, Weekday: s.Weekday, DOM: s.DOM, Time: s.Time}
 	}
 
 	return d
@@ -248,23 +287,25 @@ func load(path string) (set Settings, upgraded bool, err error) {
 	var ds []Destination
 
 	for _, l := range raw.Destinations {
-		if l.Events != nil && l.Failures == nil && l.Success.Freq == "" {
+		switch {
+		case l.Events != nil && l.Failures == nil && l.OldSuccess == nil && l.Digest.Freq == "":
 			ds = append(ds, l.upgrade())
 			upgraded = true
+		case l.OldSuccess != nil:
+			ds = append(ds, l.upgradeSuccess())
+			upgraded = true
+		default:
+			d := l.Destination
+			if d.Failures == nil {
+				d.Failures = []EventID{}
+			}
 
-			continue
+			if d.Digest.Freq == "" {
+				d.Digest.Freq = FreqOff
+			}
+
+			ds = append(ds, d)
 		}
-
-		d := l.Destination
-		if d.Failures == nil {
-			d.Failures = []EventID{}
-		}
-
-		if d.Success.Freq == "" {
-			d.Success.Freq = FreqOff
-		}
-
-		ds = append(ds, d)
 	}
 
 	set.Destinations = ds
@@ -330,12 +371,12 @@ func Upgrade(path string) error {
 }
 
 // NewDestination returns a destination with the settings a new one starts with: every failure type, no
-// success messages.
+// immediate success ping, no digest.
 func NewDestination(id, typ, name, target string) Destination {
 	return Destination{
 		ID: id, Type: typ, Name: name, Target: target,
 		Failures: append([]EventID(nil), FailureEvents...),
-		Success:  Success{Freq: FreqOff, Time: DefaultSuccessTime},
+		Digest:   Digest{Freq: FreqOff, Time: DefaultDigestTime},
 	}
 }
 

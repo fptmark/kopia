@@ -141,11 +141,11 @@ func handleNotificationPreview(ctx context.Context, rc requestContext) (any, *ap
 
 			p := notificationPreview{Immediate: notifyhub.SampleImmediate(d, home)}
 
-			if srv, ok := rc.srv.(*Server); ok && d.Success.Scheduled() {
+			if srv, ok := rc.srv.(*Server); ok && d.Digest.Scheduled() {
 				now := clock.Now()
 
-				if sum, serr := srv.buildSummary(ctx, now.Add(-notifyhub.Period(d.Success.Freq)), now, d.Success.Freq); serr == nil {
-					sum.Freq = d.Success.Freq
+				if sum, serr := srv.buildSummary(ctx, now.Add(-notifyhub.Period(d.Digest.Freq)), now, d.Digest.Freq); serr == nil {
+					sum.Freq = d.Digest.Freq
 					title, body := notifyhub.RenderSummary(sum)
 					p.Summary = &notifyhub.Message{Title: title, Body: body}
 				}

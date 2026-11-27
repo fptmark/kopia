@@ -60,7 +60,7 @@ func TestNotificationDestinationsRoundTripAndValidation(t *testing.T) {
 	require.Nil(t, apiErr)
 	require.Len(t, out.(notificationDestinations).Destinations, 1, "the default This Mac destination")
 
-	body := `{"repeatSeconds":21600,"destinations":[{"id":"a","type":"imessage","name":"Me","target":"+1 555 0100","failures":["failed","skipped"],"success":{"freq":"weekly","weekday":2,"time":"07:30"}}]}`
+	body := `{"repeatSeconds":21600,"destinations":[{"id":"a","type":"imessage","name":"Me","target":"+1 555 0100","failures":["failed","skipped"],"notifyOnSuccess":false,"digest":{"freq":"weekly","weekday":2,"time":"07:30"}}]}`
 	_, apiErr = handleNotificationDestinationsPut(ctx, rcFor(s, http.MethodPut, "/", body, nil))
 	require.Nil(t, apiErr)
 
@@ -71,8 +71,8 @@ func TestNotificationDestinationsRoundTripAndValidation(t *testing.T) {
 	for _, bad := range []string{
 		`{"destinations":[{"id":"a","type":"fax","name":"x"}]}`,
 		`{"destinations":[{"id":"a","type":"imessage","name":"x"}]}`,
-		`{"destinations":[{"id":"a","type":"mac","name":"x","failures":[],"success":{"freq":"hourly"}}]}`,
-		`{"destinations":[{"id":"a","type":"mac","name":"x","failures":["done"],"success":{"freq":"off"}}]}`,
+		`{"destinations":[{"id":"a","type":"mac","name":"x","failures":[],"digest":{"freq":"hourly"}}]}`,
+		`{"destinations":[{"id":"a","type":"mac","name":"x","failures":["done"],"digest":{"freq":"off"}}]}`,
 		`{"repeatSeconds":2592001,"destinations":[]}`,
 		`{"repeatSeconds":-1,"destinations":[]}`,
 		`{"repeatSeconds":30,"destinations":[]}`,
@@ -132,7 +132,7 @@ func TestNotificationTestAndLogAndPreview(t *testing.T) {
 	require.NotNil(t, apiErr)
 
 	// a destination with a daily summary previews it from real data
-	body := `{"destinations":[{"id":"d","type":"mac","name":"d","failures":[],"success":{"freq":"daily","time":"08:00"}}]}`
+	body := `{"destinations":[{"id":"d","type":"mac","name":"d","failures":[],"digest":{"freq":"daily","time":"08:00"}}]}`
 	_, apiErr = handleNotificationDestinationsPut(ctx, rcFor(s, http.MethodPut, "/", body, nil))
 	require.Nil(t, apiErr)
 
@@ -163,7 +163,7 @@ func TestNotificationSMTPTestChecksTheServerNotADestination(t *testing.T) {
 
 func TestAnEmailDestinationIsSavedWithItsSMTPSettings(t *testing.T) {
 	s := notificationServer(t)
-	body := `{"repeatSeconds":43200,"smtp":{"server":"smtp.example.com","port":587,"from":"backups@example.com"},"destinations":[{"id":"e","type":"email","name":"Email","target":"me@gmail.com","from":"me@work.example","failures":["failed"],"success":{"freq":"weekly","time":"08:00"}}]}`
+	body := `{"repeatSeconds":43200,"smtp":{"server":"smtp.example.com","port":587,"from":"backups@example.com"},"destinations":[{"id":"e","type":"email","name":"Email","target":"me@gmail.com","from":"me@work.example","failures":["failed"],"notifyOnSuccess":false,"digest":{"freq":"weekly","time":"08:00"}}]}`
 
 	_, apiErr := handleNotificationDestinationsPut(context.Background(), rcFor(s, http.MethodPut, "/", body, nil))
 	require.Nil(t, apiErr)
@@ -172,13 +172,13 @@ func TestAnEmailDestinationIsSavedWithItsSMTPSettings(t *testing.T) {
 	b, _ := json.Marshal(out)
 	require.JSONEq(t, body, string(b))
 
-	bad := `{"smtp":{"server":"smtp.example.com","port":587,"from":"backups@example.com"},"destinations":[{"id":"e","type":"email","name":"Email","target":"nobody","failures":[],"success":{"freq":"off"}}]}`
+	bad := `{"smtp":{"server":"smtp.example.com","port":587,"from":"backups@example.com"},"destinations":[{"id":"e","type":"email","name":"Email","target":"nobody","failures":[],"digest":{"freq":"off"}}]}`
 	_, apiErr = handleNotificationDestinationsPut(context.Background(), rcFor(s, http.MethodPut, "/", bad, nil))
 	require.NotNil(t, apiErr, "an email destination needs a real address")
 
 	// saving a destination with no SMTP configured at all is allowed -- it only fails where it is used
 	// (Test, a real send), not here, so editing one destination is never blocked by another's missing setup.
-	noSMTP := `{"destinations":[{"id":"e","type":"email","name":"Email","target":"me@gmail.com","failures":[],"success":{"freq":"off"}}]}`
+	noSMTP := `{"destinations":[{"id":"e","type":"email","name":"Email","target":"me@gmail.com","failures":[],"digest":{"freq":"off"}}]}`
 	_, apiErr = handleNotificationDestinationsPut(context.Background(), rcFor(s, http.MethodPut, "/", noSMTP, nil))
 	require.Nil(t, apiErr)
 }

@@ -17,20 +17,20 @@ func at(y int, mo time.Month, d, h, m int) time.Time {
 }
 
 func TestLatestDue(t *testing.T) {
-	daily := notifyhub.Success{Freq: "daily", Time: "08:00"}
+	daily := notifyhub.Digest{Freq: "daily", Time: "08:00"}
 	require.Equal(t, at(2026, 10, 21, 8, 0), notifyhub.LatestDue(daily, at(2026, 10, 22, 7, 59)))
 	require.Equal(t, at(2026, 10, 22, 8, 0), notifyhub.LatestDue(daily, at(2026, 10, 22, 8, 0)))
 	require.Equal(t, at(2026, 10, 22, 8, 0), notifyhub.LatestDue(daily, at(2026, 10, 22, 23, 0)))
 	require.Equal(t, at(2026, 10, 31, 8, 0), notifyhub.LatestDue(daily, at(2026, 11, 1, 7, 0)), "across a month end")
 
 	// 22 October 2026 is a Thursday; weekday 0 is Monday
-	weekly := func(wd int) notifyhub.Success { return notifyhub.Success{Freq: "weekly", Weekday: wd, Time: "07:30"} }
+	weekly := func(wd int) notifyhub.Digest { return notifyhub.Digest{Freq: "weekly", Weekday: wd, Time: "07:30"} }
 	require.Equal(t, at(2026, 10, 19, 7, 30), notifyhub.LatestDue(weekly(0), at(2026, 10, 22, 12, 0)))
 	require.Equal(t, at(2026, 10, 22, 7, 30), notifyhub.LatestDue(weekly(3), at(2026, 10, 22, 8, 0)))
 	require.Equal(t, at(2026, 10, 15, 7, 30), notifyhub.LatestDue(weekly(3), at(2026, 10, 22, 7, 0)))
 	require.Equal(t, at(2026, 10, 18, 7, 30), notifyhub.LatestDue(weekly(6), at(2026, 10, 22, 8, 0)), "Sunday")
 
-	monthly := func(dom int) notifyhub.Success { return notifyhub.Success{Freq: "monthly", DOM: dom, Time: "08:00"} }
+	monthly := func(dom int) notifyhub.Digest { return notifyhub.Digest{Freq: "monthly", DOM: dom, Time: "08:00"} }
 	require.Equal(t, at(2026, 10, 1, 8, 0), notifyhub.LatestDue(monthly(1), at(2026, 10, 22, 0, 0)))
 	require.Equal(t, at(2026, 9, 28, 8, 0), notifyhub.LatestDue(monthly(28), at(2026, 10, 22, 0, 0)))
 	require.Equal(t, at(2026, 9, 30, 8, 0), notifyhub.LatestDue(monthly(0), at(2026, 10, 22, 0, 0)), "last day of the previous month")
@@ -38,7 +38,7 @@ func TestLatestDue(t *testing.T) {
 	require.Equal(t, at(2028, 2, 29, 8, 0), notifyhub.LatestDue(monthly(0), at(2028, 3, 5, 0, 0)), "leap year")
 	require.Equal(t, at(2025, 12, 31, 8, 0), notifyhub.LatestDue(monthly(0), at(2026, 1, 5, 0, 0)), "across a year end")
 
-	require.True(t, notifyhub.LatestDue(notifyhub.Success{Freq: "now"}, at(2026, 10, 22, 0, 0)).IsZero())
+	require.True(t, notifyhub.LatestDue(notifyhub.Digest{Freq: "off"}, at(2026, 10, 22, 0, 0)).IsZero())
 }
 
 type memState struct {
@@ -130,9 +130,12 @@ func TestMissedSummaryIsSentOnceAfterSleepCoveringTheWholePeriod(t *testing.T) {
 }
 
 func TestSummariesGoOnlyToScheduledDestinations(t *testing.T) {
+	immediate := dest("now", nil, "off")
+	immediate.NotifyOnSuccess = true
+
 	h, p, st, now, _ := summaryHub(t, []notifyhub.Destination{
 		dest("daily", nil, "daily"),
-		dest("now", nil, "now"),
+		immediate,
 		dest("off", nil, "off"),
 	})
 
