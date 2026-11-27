@@ -1,7 +1,7 @@
 import { api } from "./api";
-import { DEFAULT_SUCCESS } from "../utils/rollup";
+import { DEFAULT_DIGEST } from "../utils/rollup";
 
-export { DEFAULT_SUCCESS };
+export { DEFAULT_DIGEST };
 
 export const DEFAULT_REPEAT_SECONDS = 12 * 3600;
 export const MIN_REPEAT_SECONDS = 60;
@@ -22,12 +22,14 @@ export const FAILURES = [
   { id: "maint", name: "Maintenance or repository problem" },
 ];
 
-export const SUCCESS = [
+// the cadence of the periodic digest -- always a rollup of every success and failure over the period, never
+// successes alone (see notifyhub.RenderSummary); "immediately, every snapshot" is a separate, independent
+// choice (notifyOnSuccess), not one of these.
+export const DIGEST = [
   { id: "off", name: "Off" },
-  { id: "now", name: "Immediately, every snapshot" },
-  { id: "daily", name: "Daily summary" },
-  { id: "weekly", name: "Weekly summary" },
-  { id: "monthly", name: "Monthly summary" },
+  { id: "daily", name: "Daily" },
+  { id: "weekly", name: "Weekly" },
+  { id: "monthly", name: "Monthly" },
 ];
 
 export const EVENT_NAME = {
@@ -48,7 +50,8 @@ export function newDestination(type) {
     name: TYPES[type].name,
     target: "",
     failures: ["health", "failed", "skipped", "maint", "watchdog"],
-    success: { ...DEFAULT_SUCCESS },
+    notifyOnSuccess: false,
+    digest: { ...DEFAULT_DIGEST },
   };
 }
 
@@ -60,7 +63,7 @@ export function failuresLabel(d) {
   return n === FAILURES.length ? "All failures" : `${n} of ${FAILURES.length} failures`;
 }
 
-export const isScheduled = (d) => ["daily", "weekly", "monthly"].includes(d.success?.freq);
+export const isScheduled = (d) => ["daily", "weekly", "monthly"].includes(d.digest?.freq);
 
 const URL = "/api/v1/notifications/destinations";
 

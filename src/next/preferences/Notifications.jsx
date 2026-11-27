@@ -8,7 +8,8 @@ import { WhenField } from "../../components/WhenField";
 import { errorMessage } from "../api";
 import { useLoad } from "../hooks";
 import {
-  DEFAULT_SUCCESS,
+  DEFAULT_DIGEST,
+  DIGEST,
   EVENT_NAME,
   failuresLabel,
   FAILURES,
@@ -20,7 +21,6 @@ import {
   newDestination,
   saveDestinations,
   SMTP_TEST_DESTINATION_ID,
-  SUCCESS,
   testDestination,
   testSMTP,
   TYPES,
@@ -63,7 +63,7 @@ function FailuresPicker({ d, onChange }) {
 }
 
 function WhenCell({ d, onChange }) {
-  const s = d.success || DEFAULT_SUCCESS;
+  const s = d.digest || DEFAULT_DIGEST;
   if (!isScheduled(d)) {
     return <span className="nx-muted">{"—"}</span>;
   }
@@ -74,7 +74,7 @@ function WhenCell({ d, onChange }) {
       weekday={s.weekday ?? 0}
       dom={s.dom ?? 1}
       time={s.time}
-      onChange={(patch) => onChange({ ...d, success: { ...s, ...patch } })}
+      onChange={(patch) => onChange({ ...d, digest: { ...s, ...patch } })}
     />
   );
 }
@@ -269,22 +269,40 @@ export function Notifications() {
                   },
                   {
                     id: "failures",
-                    header: "Failures (sent at once)",
+                    header: "Immediate errors",
                     cell: (d) => <FailuresPicker d={d} onChange={(failures) => replace({ ...d, failures })} />,
                   },
                   {
-                    id: "success",
-                    header: "Success",
+                    id: "notifyOnSuccess",
+                    header: "Immediate success",
+                    cell: (d) => (
+                      <Form.Check
+                        type="checkbox"
+                        id={`${d.id}-notify-success`}
+                        label="Every snapshot"
+                        aria-label={`Immediate success for ${d.name}`}
+                        checked={!!d.notifyOnSuccess}
+                        onChange={(e) => replace({ ...d, notifyOnSuccess: e.target.checked })}
+                      />
+                    ),
+                  },
+                  {
+                    id: "digest",
+                    header: () => (
+                      <span title="Always a rollup of every success and failure since the last one, whatever Immediate errors and Immediate success are set to.">
+                        Periodic digest
+                      </span>
+                    ),
                     cell: (d) => (
                       <Form.Select
                         size="sm"
-                        aria-label={`Success messages for ${d.name}`}
-                        value={d.success?.freq || "off"}
+                        aria-label={`Periodic digest for ${d.name}`}
+                        value={d.digest?.freq || "off"}
                         onChange={(e) =>
-                          replace({ ...d, success: { ...DEFAULT_SUCCESS, ...d.success, freq: e.target.value } })
+                          replace({ ...d, digest: { ...DEFAULT_DIGEST, ...d.digest, freq: e.target.value } })
                         }
                       >
-                        {SUCCESS.map((s) => (
+                        {DIGEST.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name}
                           </option>

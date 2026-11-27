@@ -17,4 +17,4 @@ export function ordinal(n) {
   return `${n}${["th", "st", "nd", "rd"][n % 10 > 3 ? 0 : n % 10]}`;
 }
 
-export const DEFAULT_SUCCESS = { freq: "off", weekday: 0, dom: 1, time: "08:00" };
+export const DEFAULT_DIGEST = { freq: "off", weekday: 0, dom: 1, time: "08:00" };
