@@ -158,6 +158,87 @@ func TestVerifyQuickChecksSkipsFreshnessDuringGrace(t *testing.T) {
 	require.Len(t, quickChecks(now, ms, false, defaultLimit, noRun, nil), 1)
 }
 
+// TestRecentCheckOverrideDefersInsteadOfFailing is the regression test for notifying about a stale backup
+// that is actually just the lid-closed scheduling gate (Server.deferralReason) holding it back on purpose:
+// confirmed live 2026-11-26, an overnight lid-closed/battery stretch tripped the real freshness check three
+// times and sent four real notifications (Mac + email) for backups that were paused, not broken. A
+// deferReason always wins over the grace period (both can't really coincide, but the real check -- the
+// "not deferred" case below -- must still run once neither explanation applies).
+func TestRecentCheckOverrideDefersInsteadOfFailing(t *testing.T) {
+	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+
+	c, skip := recentCheckOverride(now, time.Time{}, "Lid closed on battery -- deferred until the lid opens or it's plugged in.")
+	require.True(t, skip, "a current deferral must stop the real check from running at all")
+	require.True(t, c.OK, "a deferral is not a problem")
+	require.Contains(t, c.Detail, "deferred: Lid closed")
+
+	c, skip = recentCheckOverride(now, now.Add(time.Minute), "")
+	require.True(t, skip, "the post-wake/start grace period still applies with no deferral")
+	require.True(t, c.OK)
+	require.Contains(t, c.Detail, "not checked yet")
+
+	// a deferral in force during the grace period is reported as a deferral, not a grace-period wait
+	c, skip = recentCheckOverride(now, now.Add(time.Minute), "Lid closed on battery -- deferred until the lid opens or it's plugged in.")
+	require.True(t, skip)
+	require.Contains(t, c.Detail, "deferred:")
+
+	_, skip = recentCheckOverride(now, time.Time{}, "")
+	require.False(t, skip, "neither reason applies -- the real freshness check must run")
+}
+
+// stubCancelController is the minimal uitask.Controller a runCancelable test needs: just enough to capture
+// the cancel func OnCancel registers (on registered, a buffered channel so the registering goroutine never
+// blocks on it), so the test can invoke that func directly -- the same way the real task manager's stall
+// watchdog (uitask_manager.go's watchForStall) would, without waiting on a real stall timer.
+type stubCancelController struct {
+	registered chan func()
+}
+
+func newStubCancelController() *stubCancelController {
+	return &stubCancelController{registered: make(chan func(), 1)}
+}
+
+func (s *stubCancelController) CurrentTaskID() string                        { return "t1" }
+func (s *stubCancelController) OnCancel(f context.CancelFunc)                { s.registered <- func() { f() } }
+func (s *stubCancelController) ReportCounters(map[string]uitask.CounterValue) {}
+func (s *stubCancelController) ReportProgressInfo(string)                     {}
+
+// TestRunCancelableActuallyCancelsTheDerivedContext is the regression test for a deep health check that
+// used to ignore a stall cancellation entirely: ctrl.OnCancel is the only thing that wires a cancel signal
+// to anything, and runDeep's task closure never called it, so the task manager's stall watchdog could mark
+// the task CANCELING but had nothing to actually cancel -- the task's own blocking storage calls kept
+// running on the original, never-canceled ctx, and only reported CANCELED once they finished on their own.
+// Confirmed live 2026-11-27: a deep check canceled at the 30s stall mark sat showing CANCELING for 18 more
+// minutes while its own nested verifies (a real connection, recovered by then) ran a normal SUCCESS
+// underneath it. runCancelable fixes this the same way runSnapshotVerify (snapshot_verify_run.go) already
+// does for its own task: derive a cancelable context from ctx and register its cancel func with ctrl, so fn
+// actually sees the cancellation.
+func TestRunCancelableActuallyCancelsTheDerivedContext(t *testing.T) {
+	ctrl := newStubCancelController()
+	done := make(chan struct{})
+
+	go func() {
+		runCancelable(context.Background(), ctrl, func(ctx context.Context) any {
+			<-ctx.Done()
+			close(done)
+			return nil
+		})
+	}()
+
+	select {
+	case cancel := <-ctrl.registered:
+		cancel()
+	case <-time.After(time.Second):
+		t.Fatal("runCancelable never registered a cancel func with ctrl.OnCancel")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("fn's context was never canceled even though ctrl's registered cancel func was called")
+	}
+}
+
 type recordingNotifier struct{ got []string }
 
 func (r *recordingNotifier) Emit(_ context.Context, e notifyhub.Event) {

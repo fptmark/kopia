@@ -578,6 +578,32 @@ func (v *verifier) localOnly(ms []*snapshot.Manifest) []*snapshot.Manifest {
 	return out
 }
 
+// recentCheckOverride decides what the "Snapshots are recent" check should report, without running the
+// real freshness check at all, when something already fully explains why a source hasn't snapshotted --
+// returning skip=true in that case. Two such reasons, checked in order:
+//
+//  1. deferReason, when non-empty, means Server.deferralReason is itself currently holding every local
+//     source's scheduled snapshot/verify back (lid closed in a power state keepAwake can't override) --
+//     the very thing that would otherwise make a snapshot look stale here. That is an intentional,
+//     already-explained wait, not a problem to report or notify about: it would look identical to a
+//     genuinely broken source that stopped snapshotting on its own. Confirmed live 2026-11-26: deferring
+//     overnight tripped the real freshness check three times and sent four real notifications (Mac
+//     notification center + email) for backups that were paused on purpose, not broken.
+//  2. Otherwise, the post-wake/start grace period (Server.wokeUntil): the environment may not be ready yet
+//     for the first scheduled snapshot since a start or a real sleep/wake.
+//
+// When neither applies, skip is false and the caller runs the real check instead.
+func recentCheckOverride(now, graceUntil time.Time, deferReason string) (c verifyCheck, skip bool) {
+	switch {
+	case deferReason != "":
+		return passed(checkRecent, "deferred: "+deferReason), true
+	case now.Before(graceUntil):
+		return passed(checkRecent, "not checked yet: waits until "+graceUntil.Local().Format("3:04 PM")+" for the first hourly snapshot after a start or wake"), true
+	default:
+		return verifyCheck{}, false
+	}
+}
+
 func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manifest) {
 	ms, err := v.loadManifests(ctx)
 	if err != nil {
@@ -588,12 +614,14 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 
 	graceUntil := v.srv.wokeUntil()
 	now := clock.Now()
-	checkAge := !now.Before(graceUntil)
+	deferReason := v.srv.deferralReason()
 
 	checks := []verifyCheck{passed(checkReadable, fmt.Sprintf("%d snapshots from %d sources", len(ms), len(newestFirst(ms))))}
 
-	if !checkAge {
-		checks = append(checks, passed(checkRecent, "not checked yet: waits until "+graceUntil.Local().Format("3:04 PM")+" for the first hourly snapshot after a start or wake"))
+	checkAge := true
+	if c, skip := recentCheckOverride(now, graceUntil, deferReason); skip {
+		checks = append(checks, c)
+		checkAge = false
 	}
 
 	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.lastRunFor, v.srv.ignoredErrors())...)
@@ -616,6 +644,24 @@ func (v *verifier) runQuick(ctx context.Context) {
 
 	checks, _ := v.quick(ctx)
 	v.finish(ctx, checks, false)
+}
+
+// runCancelable derives a cancelable context from ctx and registers its cancel func with ctrl, then runs fn
+// against that derived context -- so the task manager's own stall watchdog (uitask_manager.go's
+// watchForStall) actually has something to cancel. Without this, ctrl.OnCancel has nothing registered: the
+// watchdog can still mark the task CANCELING, but fn's own blocking storage calls, holding the plain ctx
+// that was passed in, never see that and keep running to completion regardless -- only reporting CANCELED
+// once they happen to finish on their own. Confirmed live 2026-11-27: a deep health check canceled at the
+// 30s stall mark sat showing CANCELING for 18 more minutes while its own nested verifies (a real connection,
+// recovered by then) ran to a normal SUCCESS underneath it. This is the same fix runSnapshotVerify
+// (snapshot_verify_run.go) already applies to its own task.
+func runCancelable[T any](ctx context.Context, ctrl uitask.Controller, fn func(ctx context.Context) T) T {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	ctrl.OnCancel(cancel)
+
+	return fn(ctx)
 }
 
 // runDeep runs all checks as a recorded task.
@@ -648,7 +694,7 @@ func (v *verifier) runDeep(ctx context.Context, why string) {
 	//nolint:errcheck // a failed check is reported through the checks, the task error only marks the task FAILED
 	_ = v.srv.taskmgr.Run(ctx, v.id, "Verify", "Backup health check ("+why+")", func(ctx context.Context, ctrl uitask.Controller) error {
 		taskID = ctrl.CurrentTaskID()
-		checks = v.deepChecks(ctx, ctrl)
+		checks = runCancelable(ctx, ctrl, func(ctx context.Context) []verifyCheck { return v.deepChecks(ctx, ctrl) })
 
 		for _, c := range checks {
 			if c.OK {
