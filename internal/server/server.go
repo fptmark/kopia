@@ -1307,24 +1307,32 @@ func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.Dire
 	description := "Periodic maintenance (" + maintenanceCycleLabel(ctx, dr) + ")"
 	started := clock.Now()
 
+	// a sleeping Mac drops the NAS connection and the maintenance run stalls for the whole nap -- the same
+	// failure mode runSnapshotVerify already guards against, which this task never had (confirmed live
+	// 2026-11-28: "no response from storage" maintenance cancellations recurring most nights for weeks,
+	// every one during the overnight maintenance slot).
+	defer s.keepAwake(ctx)()
+
 	err := s.taskmgr.Run(ctx, id, "Maintenance", description, func(ctx context.Context, ctrl uitask.Controller) error {
-		runErr := repo.DirectWriteSession(ctx, dr, repo.WriteSessionOptions{
-			Purpose: "periodicMaintenance",
-		}, func(ctx context.Context, w repo.DirectRepositoryWriter) error {
-			return snapshotmaintenance.Run(ctx, w, maintenance.ModeAuto, false, maintenance.SafetyFull)
+		return runCancelable(ctx, ctrl, func(ctx context.Context) error {
+			runErr := repo.DirectWriteSession(ctx, dr, repo.WriteSessionOptions{
+				Purpose: "periodicMaintenance",
+			}, func(ctx context.Context, w repo.DirectRepositoryWriter) error {
+				return snapshotmaintenance.Run(ctx, w, maintenance.ModeAuto, false, maintenance.SafetyFull)
+			})
+
+			// whatever subtasks actually ran (GC, pack/content rewrite, index compaction, log cleanup, ...)
+			// already recorded their own stats into the maintenance schedule -- surface those on the task
+			// instead of adding separate, parallel counter-reporting into each subtask.
+			ctrl.ReportCounters(maintenanceStatsCounters(ctx, dr, started))
+
+			// a byproduct of this run only when its full-delete-blobs step actually ran (e.g. the quick cycle
+			// doesn't have one) -- see recordPendingDeleteFromMaintenance for why this is the real number to
+			// show as "pending delete" instead of approximating it from two separately-stale reads.
+			recordPendingDeleteFromMaintenance(ctx, id, dr, started)
+
+			return runErr
 		})
-
-		// whatever subtasks actually ran (GC, pack/content rewrite, index compaction, log cleanup, ...)
-		// already recorded their own stats into the maintenance schedule -- surface those on the task
-		// instead of adding separate, parallel counter-reporting into each subtask.
-		ctrl.ReportCounters(maintenanceStatsCounters(ctx, dr, started))
-
-		// a byproduct of this run only when its full-delete-blobs step actually ran (e.g. the quick cycle
-		// doesn't have one) -- see recordPendingDeleteFromMaintenance for why this is the real number to
-		// show as "pending delete" instead of approximating it from two separately-stale reads.
-		recordPendingDeleteFromMaintenance(ctx, id, dr, started)
-
-		return runErr
 	})
 	if ctx.Err() == nil {
 		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventMaint, RepoID: id, Problem: notifyhub.ProblemMaintFailed, Recovered: err == nil})
