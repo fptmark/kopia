@@ -38,9 +38,32 @@ type maintenanceManagerServerInterface interface {
 	refreshScheduler(reason string)
 	enableErrorNotifications() bool
 	notificationTemplateOptions() notifytemplate.Options
+	// deferralReason reports why a scheduled run that is otherwise due right now should instead be held
+	// back -- see power.go. Empty when there is nothing to defer for.
+	deferralReason() string
 }
 
+// trigger is the scheduler's own entry point for this repo's maintenance (internal/scheduler, registered as
+// a scheduler.Item in getSchedulerItems): it arms a timer for a due time computed when it last asked, and
+// fires it unconditionally with no recheck of its own, potentially minutes or hours later -- the same gap
+// scheduleAutomaticSnapshot/scheduleAutomaticVerify already close for Snapshot/Verify (source_manager.go).
+// Confirmed live 2026-11-28: a maintenance run starting at 17:42, after the lid had been open when this
+// due time was computed, stalled for 16m11s once the lid closed on battery mid-run -- exactly what
+// deferralReason exists to catch before a doomed attempt starts, not just after it's already stuck.
+//
+// A deferral here pushes the cached next-attempt time out deferRecheckInterval instead of calling
+// beforeRun(): beforeRun zeroes cachedNextMaintenanceTime, and only the goroutine that actually attempts a
+// run (via triggerChan) ever sets it again through refresh() -- skipping straight to that would leave
+// cachedNextMaintenanceTime at zero forever, with nothing left to make the scheduler reconsider this item.
 func (s *srvMaintenance) trigger() {
+	if reason := s.srv.deferralReason(); reason != "" {
+		s.mu.Lock()
+		s.cachedNextMaintenanceTime = clock.Now().Add(deferRecheckInterval)
+		s.mu.Unlock()
+
+		return
+	}
+
 	s.beforeRun()
 
 	select {
