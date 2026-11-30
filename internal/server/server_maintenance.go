@@ -41,6 +41,9 @@ type maintenanceManagerServerInterface interface {
 	// deferralReason reports why a scheduled run that is otherwise due right now should instead be held
 	// back -- see power.go. Empty when there is nothing to defer for.
 	deferralReason() string
+	// stableDeferralReason is deferralReason, but used only at the moment a scheduled run is actually
+	// about to start -- see power.go's stableDeferralReason.
+	stableDeferralReason() string
 }
 
 // trigger is the scheduler's own entry point for this repo's maintenance (internal/scheduler, registered as
@@ -56,7 +59,7 @@ type maintenanceManagerServerInterface interface {
 // run (via triggerChan) ever sets it again through refresh() -- skipping straight to that would leave
 // cachedNextMaintenanceTime at zero forever, with nothing left to make the scheduler reconsider this item.
 func (s *srvMaintenance) trigger() {
-	if reason := s.srv.deferralReason(); reason != "" {
+	if reason := s.srv.stableDeferralReason(); reason != "" {
 		s.mu.Lock()
 		s.cachedNextMaintenanceTime = clock.Now().Add(deferRecheckInterval)
 		s.mu.Unlock()

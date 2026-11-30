@@ -38,6 +38,8 @@ func (s *testServer) deferralReason() string {
 	return s.deferReason
 }
 
+func (s *testServer) stableDeferralReason() string { return s.deferralReason() }
+
 func (s *testServer) runMaintenanceTask(ctx context.Context, _ string, dr repo.DirectRepository) error {
 	s.runCounter.Add(1)
 

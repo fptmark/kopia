@@ -105,7 +105,8 @@ func (noopSMServer) retryTierSettings() retryTierSettings {
 	return retryTierSettingsFromPreferences(serverapi.UIPreferences{})
 }
 
-func (noopSMServer) deferralReason() string { return "" }
+func (noopSMServer) deferralReason() string       { return "" }
+func (noopSMServer) stableDeferralReason() string { return "" }
 
 // setClock pins clock.Now() to t and restores the real clock when the test ends. Requires the
 // "testing" build tag (clock.Now is a plain func otherwise, not an overridable var).
@@ -352,7 +353,8 @@ type deferringSMServer struct {
 	reason string
 }
 
-func (s *deferringSMServer) deferralReason() string { return s.reason }
+func (s *deferringSMServer) deferralReason() string       { return s.reason }
+func (s *deferringSMServer) stableDeferralReason() string { return s.reason }
 
 // TestFindClosestNextTimeDefers covers the lid-closed power-state gate (Server.deferralReason,
 // internal/server/power.go): a snapshot or verify that's otherwise due right now gets pushed out by

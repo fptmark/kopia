@@ -45,7 +45,8 @@ func (s *stubSourceManagerServer) retryTierSettings() retryTierSettings {
 	return s.rt
 }
 
-func (s *stubSourceManagerServer) deferralReason() string { return "" }
+func (s *stubSourceManagerServer) deferralReason() string       { return "" }
+func (s *stubSourceManagerServer) stableDeferralReason() string { return "" }
 
 func TestFindClosestNextVerifyTime(t *testing.T) {
 	src := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/x"}

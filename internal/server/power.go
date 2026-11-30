@@ -17,15 +17,31 @@ var (
 	powerStateOnAC      bool
 )
 
+// lidIsClosedFunc/onACPowerFunc indirect to the real, platform-specific lidIsClosed/onACPower so
+// power_test.go can substitute a scripted answer (including ok == false) without shelling out.
+var (
+	lidIsClosedFunc = lidIsClosed
+	onACPowerFunc   = onACPower
+)
+
 // currentPowerState returns whether the lid is closed and whether the system is on AC power, refreshing at
-// most once per powerStateCacheTTL rather than on every caller's own request.
+// most once per powerStateCacheTTL rather than on every caller's own request. A refresh that can't get a
+// real answer (lidIsClosedFunc/onACPowerFunc's ok == false, e.g. a transient ioreg/pmset failure around a
+// sleep/wake transition) keeps the last known-good value instead of overwriting it with a wrong default --
+// an inconclusive read must never look identical to a confirmed "lid open."
 func currentPowerState() (lidClosed, onAC bool) {
 	powerStateMu.Lock()
 	defer powerStateMu.Unlock()
 
 	if time.Since(powerStateCheckedAt) > powerStateCacheTTL {
-		powerStateLidClosed = lidIsClosed()
-		powerStateOnAC = onACPower()
+		if lc, ok := lidIsClosedFunc(); ok {
+			powerStateLidClosed = lc
+		}
+
+		if ac, ok := onACPowerFunc(); ok {
+			powerStateOnAC = ac
+		}
+
 		powerStateCheckedAt = time.Now()
 	}
 
@@ -69,4 +85,37 @@ func deferralReasonFor(lidClosed, onAC bool, keepAwakeMode string) string {
 	}
 
 	return "Lid closed on battery -- macOS won't stay awake in this state no matter what the preference says; deferred until the lid opens or it's plugged in."
+}
+
+// stabilityCheckDelay is how long stableDeferralReason waits before re-checking an initially-clear
+// reading, so a power-nap DarkWake blip -- a few seconds awake, sandwiched between long sleeps -- can't
+// pass this check moments before the system sleeps again and stalls whatever just started. Confirmed live
+// 2026-11-29: a 2+ hour cycle of ~2-21s DarkWake windows separated by 200-900s of real sleep, each started
+// Snapshot/Maintenance run landing in one of those windows. Comfortably longer than the longest observed
+// window and longer than powerStateCacheTTL, so the recheck is a genuinely fresh read, not the same cached
+// answer. Scheduled triggers aren't latency-sensitive (a manual run never goes through this path at all),
+// so the added wait costs nothing real. Var, not const, so a test can shorten it.
+var stabilityCheckDelay = 30 * time.Second
+
+// stableDeferralReason is deferralReason, but used only at the moment a scheduled task is actually about
+// to start -- not for Status() or due-time display (deferIfDue), where a quick, possibly-stale answer is
+// harmless because this check runs again before anything really begins, and a manual run never goes
+// through either path at all. A single instantaneous "clear" reading isn't trusted alone: if the first
+// check already defers, that's returned immediately; otherwise it waits stabilityCheckDelay and checks
+// once more, reporting "clear to proceed" only if both agree.
+func (s *Server) stableDeferralReason() string {
+	return stableDeferralReasonUsing(s.deferralReason, time.Sleep)
+}
+
+// stableDeferralReasonUsing is stableDeferralReason's logic, parameterized so power_test.go can drive it
+// with a scripted reasonFunc and a no-op sleep instead of a real clock and a real wait -- same pattern
+// deferralReasonFor already uses to stay testable without shelling out.
+func stableDeferralReasonUsing(reasonFunc func() string, sleep func(time.Duration)) string {
+	if reason := reasonFunc(); reason != "" {
+		return reason
+	}
+
+	sleep(stabilityCheckDelay)
+
+	return reasonFunc()
 }

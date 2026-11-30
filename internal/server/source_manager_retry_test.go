@@ -68,6 +68,7 @@ func (s *retryTestSMServer) runQueuedVerifyOnce(context.Context, string, repo.Re
 
 func (s *retryTestSMServer) retryTierSettings() retryTierSettings { return s.rt }
 func (s *retryTestSMServer) deferralReason() string                { return s.deferReason }
+func (s *retryTestSMServer) stableDeferralReason() string           { return s.deferReason }
 
 func testRetryTierSettings() retryTierSettings {
 	return retryTierSettingsFromPreferences(serverapi.UIPreferences{

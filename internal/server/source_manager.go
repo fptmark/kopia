@@ -36,6 +36,9 @@ type sourceManagerServerInterface interface {
 	// deferralReason reports why a scheduled snapshot/verify that is otherwise due right now should
 	// instead be held back -- see power.go. Empty when there is nothing to defer for.
 	deferralReason() string
+	// stableDeferralReason is deferralReason, but used only at the moment a scheduled snapshot/verify is
+	// actually about to start -- see power.go's stableDeferralReason.
+	stableDeferralReason() string
 }
 
 // requestKind is which of a source's two scheduled background jobs a scheduledRequest is for.
@@ -458,7 +461,7 @@ func (s *sourceManager) scheduleSnapshotNow() {
 // recomputes on its very next iteration regardless of whether Trigger did anything, and by then the due
 // time is in the past, so deferIfDue correctly pushes it out deferRecheckInterval from now.
 func (s *sourceManager) scheduleAutomaticSnapshot() {
-	if s.server.deferralReason() != "" {
+	if s.server.stableDeferralReason() != "" {
 		return
 	}
 
@@ -472,7 +475,7 @@ func (s *sourceManager) scheduleAutomaticSnapshot() {
 //
 // Rechecks deferralReason for the same reason scheduleAutomaticSnapshot does -- see its comment.
 func (s *sourceManager) scheduleAutomaticVerify() {
-	if s.server.deferralReason() != "" {
+	if s.server.stableDeferralReason() != "" {
 		return
 	}
 

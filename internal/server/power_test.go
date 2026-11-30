@@ -54,6 +54,56 @@ func TestDeferralReasonForNamesACWhenOnACAndNotACMode(t *testing.T) {
 	require.NotEqual(t, onACReason, onBatteryReason)
 }
 
+// TestStableDeferralReasonReturnsImmediatelyWhenAlreadyDeferred confirms an already-deferred reading
+// short-circuits: no reason to wait and recheck when the first read already says "don't start."
+func TestStableDeferralReasonReturnsImmediatelyWhenAlreadyDeferred(t *testing.T) {
+	reason := stableDeferralReasonUsing(
+		func() string { return "Lid closed on battery" },
+		func(time.Duration) { t.Fatal("sleep should not be called when already deferred") },
+	)
+
+	require.Equal(t, "Lid closed on battery", reason)
+}
+
+// TestStableDeferralReasonRechecksAClearReading is the fix for the bug confirmed live 2026-11-29: a
+// power-nap DarkWake blip can report "clear" for a moment before the system sleeps again. An initially
+// clear reading must not be trusted alone -- it's rechecked once, after stabilityCheckDelay, and the
+// second, now-deferred answer must win.
+func TestStableDeferralReasonRechecksAClearReading(t *testing.T) {
+	calls := 0
+	sleepCalls := 0
+
+	reason := stableDeferralReasonUsing(
+		func() string {
+			calls++
+			if calls == 1 {
+				return ""
+			}
+
+			return "Lid closed on battery"
+		},
+		func(d time.Duration) {
+			sleepCalls++
+			require.Equal(t, stabilityCheckDelay, d)
+		},
+	)
+
+	require.Equal(t, "Lid closed on battery", reason)
+	require.Equal(t, 2, calls)
+	require.Equal(t, 1, sleepCalls)
+}
+
+// TestStableDeferralReasonConfirmsAGenuinelyStableReading confirms a reading that's clear both times --
+// the normal, lid-open case -- is reported clear, not held back forever just because it's checked twice.
+func TestStableDeferralReasonConfirmsAGenuinelyStableReading(t *testing.T) {
+	reason := stableDeferralReasonUsing(
+		func() string { return "" },
+		func(time.Duration) {},
+	)
+
+	require.Empty(t, reason)
+}
+
 // TestCurrentPowerStateCachesWithinTTL confirms lidIsClosed/onACPower (each a subprocess call) are not
 // re-run on every request -- only after powerStateCacheTTL has elapsed. Checked via powerStateCheckedAt
 // itself rather than mocking the OS calls: a second call within the TTL must leave it untouched.
@@ -75,4 +125,39 @@ func TestCurrentPowerStateCachesWithinTTL(t *testing.T) {
 	powerStateMu.Unlock()
 
 	require.Equal(t, firstCheckedAt, secondCheckedAt, "a second call within the TTL must not re-check")
+}
+
+// TestCurrentPowerStateKeepsLastGoodValueOnError confirms a failed lidIsClosedFunc/onACPowerFunc read
+// (ok == false, e.g. a transient ioreg/pmset failure around a sleep/wake transition) leaves the
+// previously cached value alone rather than silently flipping it to the old false-on-error default --
+// an inconclusive read must never look identical to a confirmed "lid open."
+func TestCurrentPowerStateKeepsLastGoodValueOnError(t *testing.T) {
+	origLid, origAC := lidIsClosedFunc, onACPowerFunc
+	origTTL := powerStateCacheTTL
+
+	t.Cleanup(func() {
+		lidIsClosedFunc, onACPowerFunc = origLid, origAC
+		powerStateCacheTTL = origTTL
+
+		powerStateMu.Lock()
+		powerStateCheckedAt = time.Time{}
+		powerStateMu.Unlock()
+	})
+
+	powerStateCacheTTL = 0 // force a refresh on every call
+
+	lidIsClosedFunc = func() (bool, bool) { return true, true }
+	onACPowerFunc = func() (bool, bool) { return false, true }
+
+	lidClosed, onAC := currentPowerState()
+	require.True(t, lidClosed)
+	require.False(t, onAC)
+
+	// A later read fails -- must not clobber the confirmed "lid closed, on battery" state above.
+	lidIsClosedFunc = func() (bool, bool) { return false, false }
+	onACPowerFunc = func() (bool, bool) { return true, false }
+
+	lidClosed, onAC = currentPowerState()
+	require.True(t, lidClosed, "a failed read must not overwrite the last known-good lid state")
+	require.False(t, onAC, "a failed read must not overwrite the last known-good power-source state")
 }
