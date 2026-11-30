@@ -561,6 +561,10 @@ info) — called directly from `Execute`, not from a deleted `runAttempt`.
 - New file: `internal/server/task_scheduler.go` (Task, `key()`, taskScheduler,
   Admit, admitLocked, Conflict, classify, getRetries, ExecuteTask, Execute,
   RequestManual).
+- `internal/server/power.go`, `power_darwin.go`, `power_other.go` (added after
+  this doc, see §9's addendum) — `Server.deferralReason` and the pmset/ioreg
+  checks behind it carry over unchanged; only their one call site moves, from
+  `findClosestNext*TimeReadLocked` into `GetFutureTasks`.
 
 ## 8. Tests needing a rewrite
 
@@ -619,6 +623,52 @@ Both rejected, for compounding reasons:
   budget in parallel if the network isn't back yet — observed live this
   session (four consecutive incomplete attempts in roughly an hour). This is
   the direct, known cost of the verdict above, not an oversight.
+
+**Addendum (post-doc): OS power/lid-state gating — carved out, not rejected.**
+The verdict above stands for *connectivity/stability* gates: anything trying to predict "will a
+real read/write succeed." It does not cover a narrower case found afterward, in a later session,
+not anticipated when the verdict was written: gating on whether **this process will even keep
+being scheduled to run at all**, independent of the network entirely.
+
+Concretely: `keepAwake` (keepawake.go) already holds the system awake for the duration of a
+running Snapshot/Verify/check via `caffeinate`, but only within real limits — `-s` (the mode that
+blocks lid-close sleep) only works on AC power; on battery, closing the lid always sleeps,
+unconditionally, as macOS/firmware policy, with no software override. A scheduled attempt started
+into that state isn't "maybe going to fail the network call" — the OS will suspend the whole
+process mid-attempt, full stop, repeatedly, every time the machine naps and wakes for maintenance
+(confirmed live: a laptop left on battery with the lid closed overnight cycled through
+sleep/dark-wake roughly every 15-20 minutes, fragmenting a scheduled snapshot into two ~15-minute
+"stalls" that were never a network problem at all).
+
+This is a different question than the one §9 evaluated, for three reasons the original verdict's
+objections don't actually reach:
+- **Not probabilistic.** A reachability ping can be wrong in both directions (succeeds now, fails
+  moments later; fails now, would have succeeded). Whether the OS will suspend the process for a
+  closed lid on battery is a deterministic firmware guarantee, not a proxy or a guess.
+- **Not a second, independently-maintained signal.** The gate's condition is *derived directly from
+  `keepAwake`'s own existing mode logic* (would this preference, on this power/lid state, actually
+  hold the system awake) — it is the same ground truth a running task already depends on, checked
+  earlier, not a new parallel judgment that can drift out of sync with it.
+- **Not a CGo lift.** The objection to a real OS sleep/wake signal was specifically that macOS only
+  exposes it via IOKit. The implementation built for this (`internal/server/power_darwin.go`) uses
+  `pmset -g batt` and `ioreg -r -k AppleClamshellState`, both shelled out via `exec.Command` — the
+  exact same pattern `keepawake_darwin.go` already uses for `caffeinate`, no CGo, no new
+  cross-compilation or codesigning surface.
+
+What stays rejected, unchanged: pinging storage/the repo on an interval to guess at connectivity,
+and using a wake *event* as a connectivity proxy. Both are still probabilistic answers to "will the
+attempt succeed," still a second signal that can disagree with the real attempt, still correctly
+rejected by the reasoning above.
+
+**What this means for the redesign, if/when it's taken up:** the gate lives in
+`findClosestNextSnapshotTimeReadLocked`/`...VerifyTimeReadLocked` today (`Server.deferralReason`,
+`internal/server/power.go`) — exactly the functions §1 deletes. Porting it means `GetFutureTasks`
+(§4) checks `deferralReason()` before admitting a due Snapshot/Verify task, pushing
+`NextExecutionTime` out by a short recheck interval instead of admitting it, the same way it
+already floors a time via `rt.floor()`. `classify`/`Admit`/`admitLocked` need no change — this is a
+property of the due-time computation that feeds them, not a new admission rule. The reason string
+surfaced to `SourceStatus.DeferredReason` for the UI (Status()) would move to whatever
+`taskScheduler`-backed status call replaces it (§6, decision 4).
 
 **A small, bounded "wake grace" delay instead of a full gate.** A lighter
 middle ground was also considered: on a detected wake, nudge the very next
