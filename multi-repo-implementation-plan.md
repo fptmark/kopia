@@ -236,11 +236,20 @@ again first.
   id-keyed map with its own dedicated mutex — same lock-free-from-serverMutex
   property, correctly scoped per id. See the Stage 3b section above for the
   fix itself and its commit.
-- **`snapVerifs` is still Server-scoped**, unlike `verify`/`maint`. It has
-  no connect/disconnect lifecycle of its own (nothing reassigns it), so it
-  isn't corrupted the way `maint`/`verify` were — it just isn't scoped
-  per-repo yet, which its own "same storage" reasoning eventually calls for.
-  Not addressed by the verifier fix; left for a later stage.
+- **`snapVerifs` moved into `connectedRepo` (2026-11-30).** Unlike `verify`,
+  nothing that calls into `snapVerifs` already holds `serverMutex` as a
+  writer, so there was no deadlock risk to work around -- it's a plain field
+  on `connectedRepo`, resolved per call via a new `Server.snapVerifsFor(id)`
+  helper (server.go), the same shape `currentVerifier` uses for `verify`. It
+  never had a connect/disconnect lifecycle of its own to corrupt the way
+  `maint`/`verify` did; the fix is purely the per-repo scoping its own "one
+  at a time, same storage" reasoning always called for (two different repos'
+  verifies don't compete for the same storage and have no reason to
+  serialize against each other). Covered by its own capstone test,
+  `TestConnectRepoKeepsTwoSnapVerifsSeparate`
+  (snapverify_multi_repo_test.go), mirroring the `maint`/`verify` ones. This
+  was the last of the two Stage 4 prerequisites scheduler-design.md §10
+  lists alongside the verifier fix above -- both are now done.
 
 ## Context
 

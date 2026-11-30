@@ -850,7 +850,11 @@ one connect flow, no list.
   compete for the same storage and have no reason to serialize against each
   other. Still just a semaphore channel (`chan struct{}`) per repo, not a
   goroutine or scheduler — no new timer, just N independent gates instead
-  of one.
+  of one. **Done on the pre-port code (2026-11-30):** it already lives as a
+  plain `snapVerifs snapVerifyRegistry` field on `connectedRepo`, resolved
+  per call via `Server.snapVerifsFor(id)` rather than a scheduler-owned map
+  -- the port just needs to keep reading it that way instead of inventing a
+  new one.
 - **`maint` (`*srvMaintenance`) needs no per-repo replacement at all.** §1
   already deletes its dedicated goroutine/channel/cache entirely, folding
   Maintenance into "just another Task" admitted through the shared
