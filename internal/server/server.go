@@ -107,12 +107,6 @@ type Server struct {
 	// still happen only inside setRepositoryLocked, under serverMutex's write lock, same as before.
 	verify verifierRegistry
 
-	// snapVerifs tracks the read-back verifications of single snapshots that are queued or running. Stays
-	// Server-scoped: it has no connect/disconnect lifecycle of its own (nothing ever reassigns it) -- just
-	// not yet scoped per-repo the way the "one at a time, same storage" reasoning behind it eventually
-	// calls for.
-	snapVerifs snapVerifyRegistry
-
 	// wakeMu guards wakeGraceUntil, the one shared "did we just resume from a gap in wall-clock continuity"
 	// signal (see watchForSleep/justWokeFromSleep) -- replaces what used to be the health check's own
 	// private copy of this detection, so a scheduled snapshot that fails right after the same gap is covered
@@ -144,22 +138,24 @@ type Server struct {
 	nextRefreshTime time.Time
 
 	// repos holds every connected repository, keyed by repo ID. This is now the sole owner of rep,
-	// sourceManagers and mounts -- the real collision-risk state the multi-repo investigation flagged
-	// (SourceInfo/object.ID have no repo discriminator of their own). maint/verify/snapVerifs stay
-	// Server-scoped instead -- see their doc comments above for why. See multi-repo-implementation-plan.md.
+	// sourceManagers, mounts, maint and snapVerifs -- the real collision-risk state the multi-repo
+	// investigation flagged (SourceInfo/object.ID have no repo discriminator of their own). verify stays in
+	// its own per-id registry instead -- see Server.verify's doc comment for the deadlock risk that keeps it
+	// out of this map. See multi-repo-implementation-plan.md.
 	// +checklocks:serverMutex
 	repos map[string]*connectedRepo
 
 	grpcServerState
 }
 
-// connectedRepo holds the state specific to one connected repository. sourceManagers and mounts are
-// nested here (rather than keyed server-wide by a new composite {repo, SourceInfo}/{repo, object.ID} type)
-// so that two different repos producing the same SourceInfo or object.ID can never collide, and so a
-// per-repo teardown is just dropping the whole struct. maint lives here too -- every access already goes
-// through serverMutex, so nothing stops it being per-repo like rep/sourceManagers/mounts. verify is kept
-// per-id in its own verifierRegistry instead (see Server.verify's doc comment) so it stays readable without
-// serverMutex; snapVerifs deliberately does NOT live here -- see Server.snapVerifs's doc comment.
+// connectedRepo holds the state specific to one connected repository. sourceManagers, mounts and
+// snapVerifs are nested here (rather than keyed server-wide by a new composite {repo, SourceInfo}/
+// {repo, object.ID} type) so that two different repos producing the same SourceInfo or object.ID can never
+// collide, and so a per-repo teardown is just dropping the whole struct. maint lives here too -- every
+// access already goes through serverMutex, so nothing stops it being per-repo like
+// rep/sourceManagers/mounts/snapVerifs. verify is the one exception, kept per-id in its own verifierRegistry
+// instead (see Server.verify's doc comment): unlike snapVerifs, currentVerifier is sometimes called from
+// code that already holds serverMutex as a writer, where an RLock to resolve this map would deadlock.
 type connectedRepo struct {
 	id    string
 	rep   repo.Repository
@@ -167,6 +163,29 @@ type connectedRepo struct {
 
 	sourceManagers map[snapshot.SourceInfo]*sourceManager
 	mounts         map[object.ID]mount.Controller
+
+	// snapVerifs tracks the read-back verifications of single snapshots that are queued or running against
+	// this repo's storage. Per-repo because "one at a time" is a same-storage constraint (see
+	// snapshot_verify_run.go's own comment on snapVerifyRegistry): two different repos' verifies don't
+	// compete for the same storage and have no reason to serialize against each other. See
+	// scheduler-design.md §10.
+	snapVerifs snapVerifyRegistry
+}
+
+// snapVerifsFor returns id's snapVerifyRegistry, resolved under serverMutex the same way
+// getOrCreateSourceManager/deleteSourceManager resolve their connectedRepo. If id isn't currently
+// connected -- the repo disconnected while a verify against it was still in flight, a rare race rather than
+// a case worth plumbing an error through every caller for -- it returns a fresh registry that nothing else
+// holds a reference to, so add/turn/update on it are harmless no-ops that simply get garbage collected.
+func (s *Server) snapVerifsFor(id string) *snapVerifyRegistry {
+	s.serverMutex.RLock()
+	defer s.serverMutex.RUnlock()
+
+	if cr := s.repos[id]; cr != nil {
+		return &cr.snapVerifs
+	}
+
+	return &snapVerifyRegistry{}
 }
 
 // verifierRegistry is a small id-keyed map with its own mutex (never serverMutex -- see Server.verify's

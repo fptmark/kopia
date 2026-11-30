@@ -298,9 +298,10 @@ func TestEnsureBaselineVerifiedQueuesASampleVerifyThroughTheSharedPath(t *testin
 func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
 	ctx, env, m := manyFilesEnv(t)
 	s, h, _ := newHistoryServer(t)
+	installTestRepo(s, env.Repository)
 
 	waitIdle := func() {
-		require.Eventually(t, func() bool { return len(s.snapVerifs.list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+		require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 	}
 
 	require.True(t, s.startSnapshotVerify(ctx, LegacyRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
@@ -334,9 +335,10 @@ func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
 	require.Len(t, res.(*verificationFailuresResponse).Failures, manyFiles)
 
 	// the same verification cannot be queued twice at once
-	s.snapVerifs.mu.Lock()
-	s.snapVerifs.running = map[string]*runningVerify{string(m.ID) + "/full": {SnapshotID: string(m.ID), Mode: taskstore.VerifyModeFull}}
-	s.snapVerifs.mu.Unlock()
+	reg := s.snapVerifsFor(LegacyRepoID)
+	reg.mu.Lock()
+	reg.running = map[string]*runningVerify{string(m.ID) + "/full": {SnapshotID: string(m.ID), Mode: taskstore.VerifyModeFull}}
+	reg.mu.Unlock()
 
 	require.False(t, s.startSnapshotVerify(ctx, LegacyRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
 }
@@ -407,7 +409,7 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 	installTestRepo(s, env.Repository)
 
 	idle := func() {
-		require.Eventually(t, func() bool { return len(s.snapVerifs.list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+		require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 	}
 
 	recorded := func() []taskstore.Verification {
@@ -472,7 +474,7 @@ func TestSkippedIdenticalSnapshotStillVerifiesEveryMode(t *testing.T) {
 	installTestRepo(s, env.Repository)
 
 	idle := func() {
-		require.Eventually(t, func() bool { return len(s.snapVerifs.list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+		require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 	}
 	recorded := func() []taskstore.Verification {
 		got, err := h.LatestVerifications([]string{string(m.ID)})

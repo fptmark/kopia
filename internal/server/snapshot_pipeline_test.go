@@ -49,7 +49,7 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testi
 	sm := newSourceManager(src, s, LegacyRepoID, env.Repository)
 
 	idle := func() {
-		require.Eventually(t, func() bool { return len(s.snapVerifs.list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+		require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 	}
 
 	snapshotIDs := func() []string {
@@ -80,7 +80,7 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testi
 	setAfterSnapshotVerify(t, env, src, policy.AfterSnapshotVerifyNew, 0)
 	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
 
-	require.Eventually(t, func() bool { return len(s.snapVerifs.list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 
 	var second string
 

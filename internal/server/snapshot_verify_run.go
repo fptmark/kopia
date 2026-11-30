@@ -52,8 +52,10 @@ func (r *runningVerify) key() string {
 	}
 }
 
-// snapVerifyRegistry knows the verifications in flight. They run one at a time: they all read from the same
-// storage, and two at once would only slow each other down.
+// snapVerifyRegistry knows the verifications in flight against one repo's storage. They run one at a time:
+// they all read from the same storage, and two at once would only slow each other down. Lives as a
+// connectedRepo field (see its doc comment) and is resolved per call via Server.snapVerifsFor, the same
+// pattern currentVerifier uses for the analogous per-repo verifier.
 type snapVerifyRegistry struct {
 	mu      sync.Mutex
 	running map[string]*runningVerify
@@ -128,14 +130,16 @@ func (s *Server) startSnapshotVerify(ctx context.Context, id string, rep repo.Re
 		SnapshotID: string(m.ID), Source: m.Source.String(), Mode: mode, Percent: percent, State: "queued", StartedAt: clock.Now(),
 	}
 
-	if !s.snapVerifs.add(rv) {
+	reg := s.snapVerifsFor(id)
+
+	if !reg.add(rv) {
 		return false
 	}
 
 	ctx = context.WithoutCancel(ctx)
 
 	go func() {
-		defer s.snapVerifs.remove(rv)
+		defer reg.remove(rv)
 
 		_ = s.runQueuedVerify(ctx, id, rep, m, rv)
 	}()
@@ -152,11 +156,13 @@ func (s *Server) runQueuedVerifyOnce(ctx context.Context, id string, rep repo.Re
 		SnapshotID: string(m.ID), Source: m.Source.String(), Mode: mode, Percent: percent, State: "queued", StartedAt: clock.Now(),
 	}
 
-	if !s.snapVerifs.add(rv) {
+	reg := s.snapVerifsFor(id)
+
+	if !reg.add(rv) {
 		return errors.New("already queued or running")
 	}
 
-	defer s.snapVerifs.remove(rv)
+	defer reg.remove(rv)
 
 	return s.runQueuedVerify(ctx, id, rep, m, rv)
 }
@@ -186,12 +192,14 @@ func (s *Server) runVerifyTask(ctx context.Context, id string, rep repo.Reposito
 // storage, and two at once would only slow each other down), then runs it as a recorded task and returns
 // the task's error.
 func (s *Server) runQueuedVerify(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, rv *runningVerify) error {
-	gate := s.snapVerifs.turn()
+	reg := s.snapVerifsFor(id)
+
+	gate := reg.turn()
 	gate <- struct{}{}
 
 	defer func() { <-gate }()
 
-	s.snapVerifs.update(rv, func(r *runningVerify) {
+	reg.update(rv, func(r *runningVerify) {
 		r.State = "running"
 		r.StartedAt = clock.Now()
 		r.Phase = "reading"
@@ -232,8 +240,10 @@ func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.C
 func (s *Server) runSnapshotVerifyInner(ctx context.Context, id string, ctrl uitask.Controller, rep repo.Repository, m *snapshot.Manifest, rv *runningVerify) error {
 	started := clock.Now()
 
+	reg := s.snapVerifsFor(id)
+
 	progress := func(st snapVerifyStats) {
-		s.snapVerifs.update(rv, func(r *runningVerify) {
+		reg.update(rv, func(r *runningVerify) {
 			if st.Files != r.Files || st.ReadBytes != r.ReadBytes || st.Errors != r.Errors {
 				r.ProgressAt = clock.Now()
 			}
@@ -273,12 +283,12 @@ func (s *Server) runSnapshotVerifyInner(ctx context.Context, id string, ctrl uit
 
 		if m.RootEntry != nil && m.RootEntry.DirSummary != nil {
 			opts.ExpectedFiles = m.RootEntry.DirSummary.TotalFileCount
-			s.snapVerifs.update(rv, func(r *runningVerify) { r.Total = opts.ExpectedFiles })
+			reg.update(rv, func(r *runningVerify) { r.Total = opts.ExpectedFiles })
 		}
 
 		if dr, ok := rep.(repo.DirectRepository); ok {
 			ctrl.ReportProgressInfo("listing the pack blobs in storage")
-			s.snapVerifs.update(rv, func(r *runningVerify) { r.Phase, r.ProgressAt = "listing", clock.Now() })
+			reg.update(rv, func(r *runningVerify) { r.Phase, r.ProgressAt = "listing", clock.Now() })
 
 			blobs, err := blob.ReadBlobMap(ctx, dr.BlobReader())
 			if err != nil {
@@ -307,7 +317,7 @@ func (s *Server) runSnapshotVerifyInner(ctx context.Context, id string, ctrl uit
 		}
 
 		ctrl.ReportProgressInfo("reading the snapshot back")
-		s.snapVerifs.update(rv, func(r *runningVerify) { r.Phase, r.ProgressAt = "reading", clock.Now() })
+		reg.update(rv, func(r *runningVerify) { r.Phase, r.ProgressAt = "reading", clock.Now() })
 
 		res = verifyTrees(ctx, rep, []treeRoot{{Path: m.Source.Path, Entry: root}}, opts)
 	}

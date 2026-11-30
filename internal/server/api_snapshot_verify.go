@@ -118,7 +118,7 @@ func handleSnapshotVerifications(_ context.Context, rc requestContext) (any, *ap
 		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
 	}
 
-	out := &snapshotVerificationsResponse{Verifications: []taskstore.Verification{}, Running: srv.snapVerifs.list(req.SnapshotIDs)}
+	out := &snapshotVerificationsResponse{Verifications: []taskstore.Verification{}, Running: srv.snapVerifsFor(rc.repoID).list(req.SnapshotIDs)}
 
 	if h := srv.getOptions().TaskHistory; h != nil && len(req.SnapshotIDs) > 0 {
 		var err error
