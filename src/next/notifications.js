@@ -18,6 +18,7 @@ export const TYPES = {
 export const FAILURES = [
   { id: "health", name: "Backup problem found by the health check" },
   { id: "failed", name: "Snapshot failed" },
+  { id: "verify-failed", name: "Verify failed" },
   { id: "skipped", name: "Snapshot finished with skipped files" },
   { id: "maint", name: "Maintenance or repository problem" },
 ];
@@ -35,6 +36,7 @@ export const DIGEST = [
 export const EVENT_NAME = {
   health: "Backup problem",
   failed: "Snapshot failed",
+  "verify-failed": "Verify failed",
   skipped: "Skipped files",
   maint: "Repository problem",
   watchdog: "Server stopped",
@@ -49,7 +51,7 @@ export function newDestination(type) {
     type,
     name: TYPES[type].name,
     target: "",
-    failures: ["health", "failed", "skipped", "maint", "watchdog"],
+    failures: ["health", "failed", "verify-failed", "skipped", "maint", "watchdog"],
     notifyOnSuccess: false,
     digest: { ...DEFAULT_DIGEST },
   };
