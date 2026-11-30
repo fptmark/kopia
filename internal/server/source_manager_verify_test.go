@@ -27,7 +27,7 @@ func (s *stubSourceManagerServer) runSnapshotTask(context.Context, string, snaps
 	return nil
 }
 
-func (s *stubSourceManagerServer) runQueuedVerifyOnce(context.Context, string, repo.Repository, *snapshot.Manifest, string, float64) error {
+func (s *stubSourceManagerServer) runVerifyTask(context.Context, string, repo.Repository, *snapshot.Manifest, string, float64, string, bool, func()) error {
 	return nil
 }
 

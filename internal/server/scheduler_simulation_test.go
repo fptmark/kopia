@@ -27,10 +27,11 @@ import (
 // later one -- which is exactly where both real scheduling bugs this architecture replaced actually lived.
 
 // schedSimServer is a scriptable sourceManagerServerInterface for one simulated source: runSnapshotTask and
-// runQueuedVerifyOnce call back into test-supplied functions, so a scenario can script exactly which
-// attempts fail, and each also records a realistic lastAttemptedSnapshotTime/lastAttemptedVerifyTime the way
-// the real implementations do (snapshotInternal, sourceManager.markVerifyAttempted) -- without this the
-// retry-tier due-time computation would advance from the zero time instead of from "now".
+// runVerifyTask call back into test-supplied functions, so a scenario can script exactly which attempts
+// fail, and each also records a realistic lastAttemptedSnapshotTime/lastAttemptedVerifyTime the way the real
+// implementations do (snapshotInternal directly; runVerifyTask's caller passes markVerifyAttempted in,
+// called here the same way the real executeScheduledTask calls it) -- without this the retry-tier due-time
+// computation would advance from the zero time instead of from "now".
 type schedSimServer struct {
 	noopSMServer
 	rt  retryTierSettings
@@ -68,8 +69,9 @@ func (s *schedSimServer) runSnapshotTask(context.Context, string, snapshot.Sourc
 	return err
 }
 
-func (s *schedSimServer) runQueuedVerifyOnce(context.Context, string, repo.Repository, *snapshot.Manifest, string, float64) error {
+func (s *schedSimServer) runVerifyTask(_ context.Context, _ string, _ repo.Repository, _ *snapshot.Manifest, _ string, _ float64, _ string, _ bool, markAttempted func()) error {
 	s.verifyCalls++
+	markAttempted()
 
 	if s.verifyAttempt == nil {
 		return nil

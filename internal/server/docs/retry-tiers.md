@@ -188,16 +188,27 @@ any failure. It is simpler than the Snapshot/Verify mechanism (one stage, no bur
 history, never showed the duplicate/cancel pattern Snapshot and Verify did -- it isn't broken, so it wasn't
 folded into this.
 
-## There is no "machine recently unstable" scheduling concept any more
+## The old "machine recently unstable" scheduling concept is gone -- a narrower, later one replaced it
 
 An earlier design detected a gap consistent with the machine having just woken from sleep
 (`verifier.tick`'s sleep-gap check) and used it two ways: proactively canceling every running Snapshot,
 Verify and Maintenance task the moment it was detected, and deferring the scheduler from starting *any* new
 background work for a fixed grace window (`WakeGraceSeconds`) afterward. Both are gone. A canceled task is
 now just a failed attempt, handled uniformly by the retry-tier mechanism above like any other failure, and
-nothing proactively defers new work based on a predicted "probably still unstable" signal -- the stall-timeout
-watchdog (`stall_timeout.go`, `storageStallTimeoutSeconds`) already bounds how long any single attempt can
-hang for an unrelated reason, which covers most of what the proactive cancellation was for anyway.
+the stall-timeout watchdog (`stall_timeout.go`, `storageStallTimeoutSeconds`) already bounds how long any
+single attempt can hang for an unrelated reason, which covers most of what the proactive cancellation was
+for anyway.
+
+A different, narrower mechanism was added later (`power.go`'s `deferralReason`/`stableDeferralReason`/
+`stabilityCheckDelay`) and does proactively defer new work -- but only for one specific, deterministic
+cause: the lid is closed in a power state `keepAwake` cannot override, so macOS will suspend the process
+regardless of anything in-process. It isn't a heuristic guess at "probably still unstable" the way the old
+wake-gap check was -- it's a direct read of the lid/power state against the `KeepAwake` preference
+(`deferralReasonFor`), rechecked once after a short delay immediately before a scheduled Snapshot, Verify,
+or Maintenance run actually starts (`scheduleAutomaticSnapshot`/`scheduleAutomaticVerify`,
+`srvMaintenance.trigger`) so a brief power-nap wake window can't slip a doomed attempt through moments
+before the system sleeps again. It only ever holds back an attempt that hasn't started yet; it never cancels
+one already running, which stall-timeout still covers.
 
 The wake-gap detection itself (`verifier.tick`) still exists, but only for one unrelated purpose: suppressing
 a misleading "snapshot looks stale" health-check warning for a grace period right after a start or a real

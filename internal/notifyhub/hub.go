@@ -171,7 +171,7 @@ func hears(d Destination, e Event) bool {
 // the problem code. A different detail is news and is sent at once.
 func failureDetail(e Event) string {
 	switch e.ID {
-	case EventFailed, EventSkipped:
+	case EventFailed, EventVerifyFailed, EventSkipped:
 		return e.Source
 	case EventHealth:
 		checks := make([]string, 0, len(e.Checks))
@@ -250,7 +250,7 @@ func (h *Hub) end(ctx context.Context, ds []Destination, e Event) {
 	detail := ""
 
 	switch e.ID {
-	case EventFailed, EventSkipped:
+	case EventFailed, EventVerifyFailed, EventSkipped:
 		detail = e.Source
 	case EventMaint, EventWatchdog:
 		detail = string(e.Problem) // the end of one problem does not end another

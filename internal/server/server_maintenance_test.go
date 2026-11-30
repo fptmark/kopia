@@ -29,6 +29,8 @@ type testServer struct {
 	err error
 	// +checklocks:mu
 	deferReason string
+	// +checklocks:mu
+	wokeFromSleep bool
 }
 
 func (s *testServer) deferralReason() string {
@@ -39,6 +41,13 @@ func (s *testServer) deferralReason() string {
 }
 
 func (s *testServer) stableDeferralReason() string { return s.deferralReason() }
+
+func (s *testServer) justWokeFromSleep() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.wokeFromSleep
+}
 
 func (s *testServer) runMaintenanceTask(ctx context.Context, _ string, dr repo.DirectRepository) error {
 	s.runCounter.Add(1)

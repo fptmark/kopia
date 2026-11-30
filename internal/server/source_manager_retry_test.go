@@ -21,10 +21,11 @@ import (
 )
 
 // retryTestSMServer is a sourceManagerServerInterface for runScheduledSnapshot/runScheduledVerify tests:
-// runSnapshotTask and runQueuedVerifyOnce each fail the first failCount calls then succeed, and every call
-// is counted. sm is set by newRetrySourceManager after construction, so runSnapshotTask can set
-// lastAttemptedSnapshotTime the way the real snapshotInternal does -- without it, the retry-tier due-time
-// computation would advance from the zero time instead of from "now".
+// runSnapshotTask and runVerifyTask each fail the first failCount calls then succeed, and every call is
+// counted. sm is set by newRetrySourceManager after construction, so runSnapshotTask can set
+// lastAttemptedSnapshotTime the way the real snapshotInternal does; runVerifyTask instead calls the
+// markAttempted func it's given, the way the real executeScheduledTask does -- without one of these, the
+// retry-tier due-time computation would advance from the zero time instead of from "now".
 type retryTestSMServer struct {
 	noopSMServer
 
@@ -40,6 +41,9 @@ type retryTestSMServer struct {
 	// call, in order -- so a test can confirm it previews the retry-tier cycle correctly (false while a
 	// burst retry is still queued, true only on the attempt that would actually exhaust it).
 	willExhaustCalls []bool
+
+	// verifyWillExhaustCalls is willExhaustCalls's Verify counterpart, recorded by runVerifyTask.
+	verifyWillExhaustCalls []bool
 }
 
 func (s *retryTestSMServer) runSnapshotTask(_ context.Context, _ string, _ snapshot.SourceInfo, _ repo.Repository, willExhaustRetriesOnFailure bool, _ func(context.Context, uitask.Controller, *notifydata.ManifestWithError) error) error {
@@ -57,8 +61,11 @@ func (s *retryTestSMServer) runSnapshotTask(_ context.Context, _ string, _ snaps
 	return nil
 }
 
-func (s *retryTestSMServer) runQueuedVerifyOnce(context.Context, string, repo.Repository, *snapshot.Manifest, string, float64) error {
+func (s *retryTestSMServer) runVerifyTask(_ context.Context, _ string, _ repo.Repository, _ *snapshot.Manifest, _ string, _ float64, _ string, willExhaustRetriesOnFailure bool, markAttempted func()) error {
 	s.calls++
+	s.verifyWillExhaustCalls = append(s.verifyWillExhaustCalls, willExhaustRetriesOnFailure)
+	markAttempted()
+
 	if s.calls <= s.failCount {
 		return errors.New("simulated failure")
 	}

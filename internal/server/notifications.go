@@ -97,25 +97,54 @@ func (s *Server) emit(ctx context.Context, e notifyhub.Event) {
 	}
 }
 
-// emitSnapshotOutcome tells destinations how a snapshot went: a failure, skipped files, or completion. A
-// failure right after the process resumes from a gap in wall-clock continuity (see watchForSleep) is held
-// back: the environment (network, a NAS mount) very likely just wasn't ready yet, and the retry-tier burst
-// will probably recover it within minutes -- it's still recorded as a failed task either way (Tasks history
-// stays honest, and the retry budget is still spent, per docs/retry-tiers.md's "no exception for cause"),
-// only the proactive alert is what's held back.
-func (s *Server) emitSnapshotOutcome(ctx context.Context, id, path string, err error, failedFiles, totalFiles int64, elapsed time.Duration) {
-	switch {
-	case err != nil:
-		if !strings.Contains(err.Error(), "canceled") && ctx.Err() == nil && !s.justWokeFromSleep() {
-			s.emit(ctx, notifyhub.Event{ID: notifyhub.EventFailed, RepoID: id, Source: path})
-		}
-	default:
-		if failedFiles > 0 {
-			s.emit(ctx, notifyhub.Event{ID: notifyhub.EventSkipped, RepoID: id, Source: path, Skipped: failedFiles, Files: totalFiles})
-		}
-
-		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventDone, RepoID: id, Source: path, Files: totalFiles, Skipped: failedFiles, Elapsed: elapsed})
+// emitSnapshotSuccess tells destinations a snapshot completed: skipped files, if any, then completion. Only
+// ever called when the attempt didn't fail -- see executeScheduledTask/emitTaskOutcome for the failure side,
+// shared across Snapshot, Verify, and Maintenance.
+func (s *Server) emitSnapshotSuccess(ctx context.Context, id, path string, failedFiles, totalFiles int64, elapsed time.Duration) {
+	if failedFiles > 0 {
+		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventSkipped, RepoID: id, Source: path, Skipped: failedFiles, Files: totalFiles})
 	}
+
+	s.emit(ctx, notifyhub.Event{ID: notifyhub.EventDone, RepoID: id, Source: path, Files: totalFiles, Skipped: failedFiles, Elapsed: elapsed})
+}
+
+// emitTaskOutcome is the one failure-alert decision every kind of scheduled task shares: a Snapshot, a
+// Verify, or a Maintenance run. e is the failure event this kind would send (EventFailed+Source for
+// Snapshot, EventVerifyFailed+Source for Verify, EventMaint+ProblemMaintFailed+RepoID for Maintenance --
+// callers build it because that shape differs by kind). Never fires when err is nil, when the attempt was
+// canceled (by text or by ctx.Err()), during the post-sleep-wake grace window (the environment likely
+// wasn't ready yet -- see watchForSleep/justWokeFromSleep), or while an automatic retry is still queued to
+// fix this on its own (willExhaustRetriesOnFailure == false; Maintenance has no retry tier, per
+// docs/retry-tiers.md, and always passes true). The failure is still recorded in Tasks history by the
+// caller regardless -- only the proactive alert is held back.
+func (s *Server) emitTaskOutcome(ctx context.Context, err error, willExhaustRetriesOnFailure bool, e notifyhub.Event) {
+	if err == nil {
+		return
+	}
+
+	if strings.Contains(err.Error(), "canceled") || ctx.Err() != nil || s.justWokeFromSleep() || !willExhaustRetriesOnFailure {
+		return
+	}
+
+	s.emit(ctx, e)
+}
+
+// executeScheduledTask runs one scheduled attempt -- Snapshot, Verify, or Maintenance -- through the one
+// shape all three share: keep the Mac awake for its duration, mark that an attempt is starting now (a no-op
+// where the caller's own run function already does this itself, see runSnapshotTask), run it, then make the
+// one shared alert decision on the result (emitTaskOutcome). Each kind's own scheduling bookkeeping on the
+// result -- retry-tier advanceRetryState for Snapshot/Verify, Maintenance's afterFailedRun/cache refresh --
+// stays the caller's job; this only returns err for that purpose.
+func (s *Server) executeScheduledTask(ctx context.Context, markAttempted func(), willExhaustRetriesOnFailure bool, attempt func(context.Context) error, failureEvent notifyhub.Event) error {
+	defer s.keepAwake(ctx)()
+
+	markAttempted()
+
+	err := attempt(ctx)
+
+	s.emitTaskOutcome(ctx, err, willExhaustRetriesOnFailure, failureEvent)
+
+	return err
 }
 
 // parseSource reads a source written as user@host:/path (the form task history keeps) with Kopia's own parser, so

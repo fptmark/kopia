@@ -1152,40 +1152,35 @@ func (s *Server) InitRepositoryAsync(ctx context.Context, id, mode string, initi
 
 		defer s.setInitRepositoryTaskID(id, "")
 
-		cctx, cancel := context.WithCancel(ctx)
-		defer cancel()
+		return runCancelable(ctx, ctrl, func(cctx context.Context) error {
+			endWatch := s.watchRepositoryOpen(ctx, id)
 
-		ctrl.OnCancel(func() {
-			cancel()
-		})
+			// run initializer in cancelable context.
+			rep, err := initializer(cctx)
 
-		endWatch := s.watchRepositoryOpen(ctx, id)
+			endWatch(err == nil && cctx.Err() == nil)
 
-		// run initializer in cancelable context.
-		rep, err := initializer(cctx)
-
-		endWatch(err == nil && cctx.Err() == nil)
-
-		if cctx.Err() != nil {
-			// context canceled
-			return errors.New("operation has been canceled")
-		}
-
-		if err != nil {
-			return errors.Wrap(err, "error opening repository")
-		}
-
-		if rep == nil {
-			userLog(ctx).Info("Repository not configured.")
-
-			if err = s.DisconnectRepo(ctx, id); err != nil {
-				return errors.Wrap(err, "error disconnecting repository")
+			if cctx.Err() != nil {
+				// context canceled
+				return errors.New("operation has been canceled")
 			}
-		} else if err = s.ConnectRepo(ctx, id, rep); err != nil {
-			return errors.Wrap(err, "error connecting to repository")
-		}
 
-		return nil
+			if err != nil {
+				return errors.Wrap(err, "error opening repository")
+			}
+
+			if rep == nil {
+				userLog(ctx).Info("Repository not configured.")
+
+				if err = s.DisconnectRepo(ctx, id); err != nil {
+					return errors.Wrap(err, "error disconnecting repository")
+				}
+			} else if err = s.ConnectRepo(ctx, id, rep); err != nil {
+				return errors.Wrap(err, "error connecting to repository")
+			}
+
+			return nil
+		})
 	})
 
 	wg.Wait()
@@ -1248,22 +1243,25 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 
 	defer s.endUpload(ctx, src, &result)
 
-	defer s.keepAwake(ctx)()
-
 	var taskID string
 
 	started := clock.Now()
 
-	err := errors.Wrap(s.taskmgr.Run(
-		ctx,
-		id,
-		"Snapshot",
-		fmt.Sprintf("%v at %v", src, clock.Now().Format(time.RFC3339)),
-		func(ctx context.Context, ctrl uitask.Controller) error {
-			taskID = ctrl.CurrentTaskID()
+	err := errors.Wrap(s.executeScheduledTask(ctx, func() {}, willExhaustRetriesOnFailure,
+		func(ctx context.Context) error {
+			return s.taskmgr.Run(
+				ctx,
+				id,
+				"Snapshot",
+				fmt.Sprintf("%v at %v", src, clock.Now().Format(time.RFC3339)),
+				func(ctx context.Context, ctrl uitask.Controller) error {
+					taskID = ctrl.CurrentTaskID()
 
-			return inner(ctx, ctrl, &result)
-		}), "snapshot task")
+					return inner(ctx, ctrl, &result)
+				})
+		},
+		notifyhub.Event{ID: notifyhub.EventFailed, RepoID: id, Source: src.Path},
+	), "snapshot task")
 	if err != nil {
 		result.Error = err.Error()
 		// RetryInProgress suppresses this failure's contribution to notification severity while an
@@ -1287,13 +1285,15 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 
 	s.verifyNewData(ctx, id, rep, verifyManifest, result.Saved, err)
 
-	var failedCount, totalFiles int64
+	if err == nil {
+		var failedCount, totalFiles int64
 
-	if rs := result.Manifest.RootEntry; rs != nil && rs.DirSummary != nil {
-		failedCount, totalFiles = int64(failedFiles(&result.Manifest, s.ignored)), rs.DirSummary.TotalFileCount
+		if rs := result.Manifest.RootEntry; rs != nil && rs.DirSummary != nil {
+			failedCount, totalFiles = int64(failedFiles(&result.Manifest, s.ignored)), rs.DirSummary.TotalFileCount
+		}
+
+		s.emitSnapshotSuccess(ctx, id, src.Path, failedCount, totalFiles, clock.Now().Sub(started))
 	}
-
-	s.emitSnapshotOutcome(ctx, id, src.Path, err, failedCount, totalFiles, clock.Now().Sub(started))
 
 	return err
 }
@@ -1308,34 +1308,38 @@ func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.Dire
 	started := clock.Now()
 
 	// a sleeping Mac drops the NAS connection and the maintenance run stalls for the whole nap -- the same
-	// failure mode runSnapshotVerify already guards against, which this task never had (confirmed live
-	// 2026-11-28: "no response from storage" maintenance cancellations recurring most nights for weeks,
-	// every one during the overnight maintenance slot).
-	defer s.keepAwake(ctx)()
+	// failure mode runSnapshotVerify already guards against. executeScheduledTask owns keeping the Mac awake
+	// for this, same as it does for Snapshot/Verify; Maintenance has no retry tier (docs/retry-tiers.md), so
+	// it always passes willExhaustRetriesOnFailure=true and is never suppressed on that basis -- it still
+	// gets the sleep-wake-grace suppression every kind shares.
+	err := s.executeScheduledTask(ctx, func() {}, true,
+		func(ctx context.Context) error {
+			return s.taskmgr.Run(ctx, id, "Maintenance", description, func(ctx context.Context, ctrl uitask.Controller) error {
+				return runCancelable(ctx, ctrl, func(ctx context.Context) error {
+					runErr := repo.DirectWriteSession(ctx, dr, repo.WriteSessionOptions{
+						Purpose: "periodicMaintenance",
+					}, func(ctx context.Context, w repo.DirectRepositoryWriter) error {
+						return snapshotmaintenance.Run(ctx, w, maintenance.ModeAuto, false, maintenance.SafetyFull)
+					})
 
-	err := s.taskmgr.Run(ctx, id, "Maintenance", description, func(ctx context.Context, ctrl uitask.Controller) error {
-		return runCancelable(ctx, ctrl, func(ctx context.Context) error {
-			runErr := repo.DirectWriteSession(ctx, dr, repo.WriteSessionOptions{
-				Purpose: "periodicMaintenance",
-			}, func(ctx context.Context, w repo.DirectRepositoryWriter) error {
-				return snapshotmaintenance.Run(ctx, w, maintenance.ModeAuto, false, maintenance.SafetyFull)
+					// whatever subtasks actually ran (GC, pack/content rewrite, index compaction, log cleanup, ...)
+					// already recorded their own stats into the maintenance schedule -- surface those on the task
+					// instead of adding separate, parallel counter-reporting into each subtask.
+					ctrl.ReportCounters(maintenanceStatsCounters(ctx, dr, started))
+
+					// a byproduct of this run only when its full-delete-blobs step actually ran (e.g. the quick cycle
+					// doesn't have one) -- see recordPendingDeleteFromMaintenance for why this is the real number to
+					// show as "pending delete" instead of approximating it from two separately-stale reads.
+					recordPendingDeleteFromMaintenance(ctx, id, dr, started)
+
+					return runErr
+				})
 			})
-
-			// whatever subtasks actually ran (GC, pack/content rewrite, index compaction, log cleanup, ...)
-			// already recorded their own stats into the maintenance schedule -- surface those on the task
-			// instead of adding separate, parallel counter-reporting into each subtask.
-			ctrl.ReportCounters(maintenanceStatsCounters(ctx, dr, started))
-
-			// a byproduct of this run only when its full-delete-blobs step actually ran (e.g. the quick cycle
-			// doesn't have one) -- see recordPendingDeleteFromMaintenance for why this is the real number to
-			// show as "pending delete" instead of approximating it from two separately-stale reads.
-			recordPendingDeleteFromMaintenance(ctx, id, dr, started)
-
-			return runErr
-		})
-	})
-	if ctx.Err() == nil {
-		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventMaint, RepoID: id, Problem: notifyhub.ProblemMaintFailed, Recovered: err == nil})
+		},
+		notifyhub.Event{ID: notifyhub.EventMaint, RepoID: id, Problem: notifyhub.ProblemMaintFailed},
+	)
+	if ctx.Err() == nil && err == nil {
+		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventMaint, RepoID: id, Problem: notifyhub.ProblemMaintFailed, Recovered: true})
 	}
 
 	return errors.Wrap(err, "unable to run maintenance")

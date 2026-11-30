@@ -100,7 +100,7 @@ type snapVerify struct {
 	mu       sync.Mutex
 	failures []taskstore.VerificationFailure
 
-	lastProgress atomic.Int64
+	progressThrottle throttle
 }
 
 type verifyJob struct {
@@ -111,7 +111,7 @@ type verifyJob struct {
 // verifyTrees reads back the given snapshot trees. Directories are walked once each, however often they
 // occur; files that share stored data are checked once.
 func verifyTrees(ctx context.Context, rep repo.Repository, roots []treeRoot, opts snapVerifyOptions) snapVerifyResult {
-	v := &snapVerify{rep: rep, opts: opts}
+	v := &snapVerify{rep: rep, opts: opts, progressThrottle: throttle{interval: verifyProgressEvery}}
 	v.total.Store(opts.ExpectedFiles)
 
 	jobs := make(chan verifyJob, verifyQueueLength)
@@ -188,14 +188,7 @@ func (v *snapVerify) report() {
 		return
 	}
 
-	now := time.Now().UnixNano()
-	last := v.lastProgress.Load()
-
-	if now-last < int64(verifyProgressEvery) || !v.lastProgress.CompareAndSwap(last, now) {
-		return
-	}
-
-	v.opts.Progress(v.stats())
+	v.progressThrottle.Trigger(func() { v.opts.Progress(v.stats()) })
 }
 
 // firstVisit reports true the first time it sees a stored object.
@@ -412,7 +405,7 @@ func verifyNewContents(ctx context.Context, dr repo.DirectRepository, from, to t
 	packs := map[blob.ID]blob.Metadata{}
 	bad := map[blob.ID]bool{}
 
-	v := &snapVerify{opts: snapVerifyOptions{Progress: progress, BlobMap: packs}}
+	v := &snapVerify{opts: snapVerifyOptions{Progress: progress, BlobMap: packs}, progressThrottle: throttle{interval: verifyProgressEvery}}
 	v.total.Store(int64(len(infos)))
 
 	for _, ci := range infos {

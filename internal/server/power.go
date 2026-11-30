@@ -103,6 +103,15 @@ var stabilityCheckDelay = 30 * time.Second
 // through either path at all. A single instantaneous "clear" reading isn't trusted alone: if the first
 // check already defers, that's returned immediately; otherwise it waits stabilityCheckDelay and checks
 // once more, reporting "clear to proceed" only if both agree.
+//
+// Called from all 3 scheduled-start call sites -- scheduleAutomaticSnapshot/scheduleAutomaticVerify
+// (source_manager.go), srvMaintenance.trigger (server_maintenance.go) -- because each is the one place that
+// actually needs this recheck: the scheduler (internal/scheduler) arms a timer for a due time it computed
+// potentially minutes or hours earlier and fires it unconditionally, with no recheck of its own. deferIfDue,
+// consulted only while computing that due time, could see the lid open then; if it closes before the timer
+// fires, nothing re-evaluates until the call this function is in. Skipping there instead of proceeding
+// anyway costs nothing: the scheduler's own loop recomputes on its very next iteration regardless, and by
+// then the due time is in the past, so deferIfDue correctly pushes it out deferRecheckInterval from now.
 func (s *Server) stableDeferralReason() string {
 	return stableDeferralReasonUsing(s.deferralReason, time.Sleep)
 }

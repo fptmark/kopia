@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/pkg/errors"
@@ -26,7 +25,9 @@ const (
 
 type sourceManagerServerInterface interface {
 	runSnapshotTask(ctx context.Context, id string, src snapshot.SourceInfo, rep repo.Repository, willExhaustRetriesOnFailure bool, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
-	runQueuedVerifyOnce(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) error
+	// runVerifyTask is runSnapshotTask's Verify counterpart: the scheduled-verify call site's single entry
+	// point into the shared start/notify flow -- see its doc comment in snapshot_verify_run.go.
+	runVerifyTask(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64, src string, willExhaustRetriesOnFailure bool, markAttempted func()) error
 	refreshScheduler(reason string)
 	// lastVerificationTime returns when src was last verified in mode's bucket ("new" is its own bucket,
 	// sample and full share one), so a periodic verify schedule knows whether it's due.
@@ -361,9 +362,8 @@ func (s *sourceManager) runScheduledVerify(ctx context.Context, scheduled bool) 
 		return
 	}
 
-	s.runAttempt(ctx, "verify", scheduled, &s.verifyRetry, s.verifyPeriodEstimateReadLocked, func(ctx context.Context, _ bool) error {
-		s.markVerifyAttempted()
-		return s.server.runQueuedVerifyOnce(ctx, s.id, s.rep, m, mode, percent)
+	s.runAttempt(ctx, "verify", scheduled, &s.verifyRetry, s.verifyPeriodEstimateReadLocked, func(ctx context.Context, willExhaust bool) error {
+		return s.server.runVerifyTask(ctx, s.id, s.rep, m, mode, percent, s.src.Path, willExhaust, s.markVerifyAttempted)
 	})
 }
 
@@ -450,16 +450,8 @@ func (s *sourceManager) scheduleSnapshotNow() {
 // scheduleAutomaticSnapshot is the scheduler's own trigger for this source: a snapshot request eligible
 // for the retry-tier burst on failure (docs/retry-tiers.md).
 //
-// Rechecks deferralReason before actually enqueueing. The scheduler (internal/scheduler) arms a timer for
-// a due time it computed when it last called upcomingItems -- potentially minutes or hours earlier -- and
-// fires that timer unconditionally, with no recheck of its own (scheduler.go's run loop: timer.C just
-// calls Trigger()). deferIfDue, consulted only while computing that due time, could see the lid open then
-// and so not defer at all; if the lid closes afterward but before the timer fires, nothing re-evaluates
-// until this call. Confirmed live: two snapshots on 2026-11-25 started minutes into a lid-closed-on-battery
-// stretch and stalled, because their due times had been computed and the timer armed while the lid was
-// still open. Skipping here instead of enqueueing anyway costs nothing: the scheduler's own loop
-// recomputes on its very next iteration regardless of whether Trigger did anything, and by then the due
-// time is in the past, so deferIfDue correctly pushes it out deferRecheckInterval from now.
+// Rechecks stableDeferralReason at the moment this run is actually about to start -- see its doc comment
+// (power.go) for why.
 func (s *sourceManager) scheduleAutomaticSnapshot() {
 	if s.server.stableDeferralReason() != "" {
 		return
@@ -473,7 +465,8 @@ func (s *sourceManager) scheduleAutomaticSnapshot() {
 // verify of a specific snapshot goes through startSnapshotVerify directly instead -- a different request
 // (an arbitrary, user-picked snapshot, not necessarily this source's latest), not a duplicate of this one.
 //
-// Rechecks deferralReason for the same reason scheduleAutomaticSnapshot does -- see its comment.
+// Rechecks stableDeferralReason at the moment this run is actually about to start -- see its doc comment
+// (power.go) for why.
 func (s *sourceManager) scheduleAutomaticVerify() {
 	if s.server.stableDeferralReason() != "" {
 		return
@@ -595,8 +588,9 @@ func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Contro
 
 		// set up progress that will keep counters and report to the uitask.
 		prog := &uitaskProgress{
-			p:    s.progress,
-			ctrl: ctrl,
+			reportThrottle: throttle{interval: time.Second},
+			p:              s.progress,
+			ctrl:           ctrl,
 		}
 		u.Progress = prog
 		onUpload = func(numBytes int64) {
@@ -672,6 +666,14 @@ func (s *sourceManager) snapshotPeriodEstimateReadLocked(from time.Time) (time.D
 // Var, not const, so a test can shorten it.
 var deferRecheckInterval = 5 * time.Minute
 
+// deferredRecheckAt is the next-check time a deferral pushes an otherwise-due moment out to. Shared by
+// deferIfDue below (Snapshot/Verify, applied to a freshly computed due time) and srvMaintenance.trigger
+// (server_maintenance.go, applied directly to its cached next-attempt time instead, because only a real
+// attempt's own refresh() recomputes that cache for real -- see trigger's own comment).
+func deferredRecheckAt(now time.Time) time.Time {
+	return now.Add(deferRecheckInterval)
+}
+
 // deferIfDue checks whether t -- a just-computed, otherwise-real due time -- should instead be pushed out
 // because of the current power/lid state, returning the possibly-adjusted time and, when it was adjusted,
 // why. Shared by both findClosestNext...TimeReadLocked methods so Status() surfaces the exact reason
@@ -685,7 +687,7 @@ func (s *sourceManager) deferIfDue(t, now time.Time) (time.Time, string) {
 	}
 
 	if reason := s.server.deferralReason(); reason != "" {
-		return now.Add(deferRecheckInterval), reason
+		return deferredRecheckAt(now), reason
 	}
 
 	return t, ""
@@ -855,9 +857,9 @@ func (s *sourceManager) refreshStatus(ctx context.Context) {
 }
 
 type uitaskProgress struct {
-	nextReportTimeNanos atomic.Int64
-	p                   *upload.CountingUploadProgress
-	ctrl                uitask.Controller
+	reportThrottle throttle
+	p              *upload.CountingUploadProgress
+	ctrl           uitask.Controller
 }
 
 // report reports the current progress to UITask.
@@ -867,12 +869,7 @@ func (t *uitaskProgress) report(final bool) {
 
 // maybeReport occasionally reports current progress to UI task.
 func (t *uitaskProgress) maybeReport() {
-	n := clock.Now().UnixNano()
-
-	nrt := t.nextReportTimeNanos.Load()
-	if n > nrt && t.nextReportTimeNanos.CompareAndSwap(nrt, n+time.Second.Nanoseconds()) {
-		t.report(false)
-	}
+	t.reportThrottle.Trigger(func() { t.report(false) })
 }
 
 // Enabled implements UploadProgress, always returns true.

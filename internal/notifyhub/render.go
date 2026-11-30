@@ -24,6 +24,12 @@ func Render(e Event) (title, body string) {
 		}
 
 		return "Snapshot failed", fmt.Sprintf("%v could not be backed up.", e.Source)
+	case EventVerifyFailed:
+		if e.Recovered {
+			return "Verify works again", fmt.Sprintf("%v was verified.", e.Source)
+		}
+
+		return "Verify failed", fmt.Sprintf("%v could not be verified.", e.Source)
 	case EventSkipped:
 		if e.Recovered {
 			return "No more skipped files", fmt.Sprintf("%v finished with no skipped files.", e.Source)
@@ -137,6 +143,10 @@ func SampleImmediate(d Destination, source string) []Message {
 		EventFailed: {
 			{ID: EventFailed, Source: source},
 			{ID: EventFailed, Source: source, Recovered: true},
+		},
+		EventVerifyFailed: {
+			{ID: EventVerifyFailed, Source: source},
+			{ID: EventVerifyFailed, Source: source, Recovered: true},
 		},
 		EventSkipped: {{ID: EventSkipped, Source: source, Skipped: 6, Files: 662141}},
 		EventMaint: {

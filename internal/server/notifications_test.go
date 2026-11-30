@@ -37,48 +37,80 @@ func (l *eventLog) events() []notifyhub.Event {
 	return append([]notifyhub.Event(nil), l.got...)
 }
 
-func TestSnapshotOutcomeEvents(t *testing.T) {
+func TestEmitSnapshotSuccess(t *testing.T) {
 	l := &eventLog{}
 	s := &Server{notifier: l}
 	ctx := context.Background()
 	sec := 16 * time.Second
 
-	// repo-a and repo-b, to prove the id on the emitted Event is the one passed in, not a stray constant.
-	s.emitSnapshotOutcome(ctx, "repo-a", "/Users/me", nil, 0, 100, sec)
-	s.emitSnapshotOutcome(ctx, "repo-a", "/Users/me", nil, 6, 662141, sec)
-	s.emitSnapshotOutcome(ctx, "repo-b", "/Applications", errors.New("snapshot task: dial tcp 192.168.0.214:22: no route to host"), 0, 0, sec)
-	s.emitSnapshotOutcome(ctx, "repo-b", "/Applications", errors.New("operation canceled"), 0, 0, sec)
+	// repo-a, to prove the id on the emitted Event is the one passed in, not a stray constant.
+	s.emitSnapshotSuccess(ctx, "repo-a", "/Users/me", 0, 100, sec)
+	s.emitSnapshotSuccess(ctx, "repo-a", "/Users/me", 6, 662141, sec)
 
 	require.Equal(t, []notifyhub.Event{
 		{ID: notifyhub.EventDone, RepoID: "repo-a", Source: "/Users/me", Files: 100, Elapsed: sec},
 		{ID: notifyhub.EventSkipped, RepoID: "repo-a", Source: "/Users/me", Skipped: 6, Files: 662141},
 		{ID: notifyhub.EventDone, RepoID: "repo-a", Source: "/Users/me", Skipped: 6, Files: 662141, Elapsed: sec},
-		{ID: notifyhub.EventFailed, RepoID: "repo-b", Source: "/Applications"},
 	}, l.events())
-
-	// a server that is shutting down is not a failed backup
-	cctx, cancel := context.WithCancel(ctx)
-	cancel()
-
-	s.emitSnapshotOutcome(cctx, "repo-a", "/Users/me", errors.New("boom"), 0, 0, sec)
-	require.Len(t, l.events(), 4)
 }
 
-// TestSnapshotOutcomeSuppressesTheFailureAlertJustAfterWaking covers the wake-aware notification: a
-// scheduled snapshot that fails right after the process resumes from a sleep-sized gap (watchForSleep)
-// doesn't push an immediate "backup failed" alert, since the environment very likely just wasn't ready yet
-// and the retry-tier burst will probably recover it within minutes.
-func TestSnapshotOutcomeSuppressesTheFailureAlertJustAfterWaking(t *testing.T) {
+// TestEmitTaskOutcome covers emitTaskOutcome's suppression rules -- shared by Snapshot, Verify, and
+// Maintenance alike, so it's run against a sample failure event of more than one kind to show the logic
+// itself doesn't care which.
+func TestEmitTaskOutcome(t *testing.T) {
+	samples := []notifyhub.Event{
+		{ID: notifyhub.EventFailed, RepoID: "repo-b", Source: "/Applications"},
+		{ID: notifyhub.EventVerifyFailed, RepoID: "repo-b", Source: "/Applications"},
+		{ID: notifyhub.EventMaint, RepoID: "repo-b", Problem: notifyhub.ProblemMaintFailed},
+	}
+
+	for _, e := range samples {
+		t.Run(string(e.ID), func(t *testing.T) {
+			l := &eventLog{}
+			s := &Server{notifier: l}
+			ctx := context.Background()
+
+			// no error: never fires
+			s.emitTaskOutcome(ctx, nil, true, e)
+			require.Empty(t, l.events())
+
+			// a cancellation is not a failure worth alerting on
+			s.emitTaskOutcome(ctx, errors.New("operation canceled"), true, e)
+			require.Empty(t, l.events())
+
+			// a server that is shutting down (context already canceled) is not a failed backup either
+			cctx, cancel := context.WithCancel(ctx)
+			cancel()
+			s.emitTaskOutcome(cctx, errors.New("boom"), true, e)
+			require.Empty(t, l.events())
+
+			// an automatic retry about to run on its own holds the alert back
+			s.emitTaskOutcome(ctx, errors.New("dial tcp: no route to host"), false, e)
+			require.Empty(t, l.events(), "suppressed while an automatic retry is pending")
+
+			// a genuine failure with nothing else suppressing it fires
+			s.emitTaskOutcome(ctx, errors.New("dial tcp: no route to host"), true, e)
+			require.Equal(t, []notifyhub.Event{e}, l.events())
+		})
+	}
+}
+
+// TestEmitTaskOutcomeSuppressesTheFailureAlertJustAfterWaking covers the wake-aware notification: a
+// scheduled task that fails right after the process resumes from a sleep-sized gap (watchForSleep) doesn't
+// push an immediate failure alert, since the environment very likely just wasn't ready yet and the
+// retry-tier burst will probably recover it within minutes.
+func TestEmitTaskOutcomeSuppressesTheFailureAlertJustAfterWaking(t *testing.T) {
 	l := &eventLog{}
 	s := &Server{notifier: l}
 	ctx := context.Background()
+	e := notifyhub.Event{ID: notifyhub.EventFailed, RepoID: "repo-a", Source: "/Applications"}
 
 	s.wakeGraceUntil = clock.Now().Add(time.Minute)
-	s.emitSnapshotOutcome(ctx, "repo-a", "/Applications", errors.New("dial tcp: no route to host"), 0, 0, time.Second)
+	s.emitTaskOutcome(ctx, errors.New("dial tcp: no route to host"), true, e)
 	require.Empty(t, l.events(), "a failure within the wake grace period is held back, not alerted")
 
 	s.wakeGraceUntil = clock.Now().Add(-time.Minute)
-	s.emitSnapshotOutcome(ctx, "repo-a", "/Applications", errors.New("dial tcp: no route to host"), 0, 0, time.Second)
+	s.emitTaskOutcome(ctx, errors.New("dial tcp: no route to host"), true, e)
 	require.Len(t, l.events(), 1, "once the grace period has passed, the same kind of failure alerts normally")
 	require.Equal(t, notifyhub.EventFailed, l.events()[0].ID)
 }

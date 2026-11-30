@@ -91,7 +91,7 @@ func (noopSMServer) runSnapshotTask(context.Context, string, snapshot.SourceInfo
 	return nil
 }
 
-func (noopSMServer) runQueuedVerifyOnce(context.Context, string, repo.Repository, *snapshot.Manifest, string, float64) error {
+func (noopSMServer) runVerifyTask(context.Context, string, repo.Repository, *snapshot.Manifest, string, float64, string, bool, func()) error {
 	return nil
 }
 

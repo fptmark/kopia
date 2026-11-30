@@ -11,6 +11,7 @@ import (
 	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/fs/localfs"
 	"github.com/kopia/kopia/internal/clock"
+	"github.com/kopia/kopia/internal/notifyhub"
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/uitask"
 	"github.com/kopia/kopia/repo"
@@ -160,6 +161,27 @@ func (s *Server) runQueuedVerifyOnce(ctx context.Context, id string, rep repo.Re
 	return s.runQueuedVerify(ctx, id, rep, m, rv)
 }
 
+// runVerifyTask is runSnapshotTask's Verify counterpart: the scheduled-verify call site's single entry
+// point into the shared start/notify flow (executeScheduledTask) -- including, for the first time, an
+// actual alert on failure (EventVerifyFailed; a failed scheduled Verify used to get no notification at
+// all). Deliberately separate from runQueuedVerify/runQueuedVerifyOnce's other two callers --
+// startSnapshotVerify's manual/AfterSnapshotVerify path, and verifier.go's ensureBaselineVerified
+// health-check sweep -- which must keep their current, different failure handling: routing either of them
+// through here would start alerting on paths nobody asked to alert on.
+func (s *Server) runVerifyTask(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64, src string, willExhaustRetriesOnFailure bool, markAttempted func()) error {
+	err := s.executeScheduledTask(ctx, markAttempted, willExhaustRetriesOnFailure,
+		func(ctx context.Context) error {
+			return s.runQueuedVerifyOnce(ctx, id, rep, m, mode, percent)
+		},
+		notifyhub.Event{ID: notifyhub.EventVerifyFailed, RepoID: id, Source: src},
+	)
+	if err == nil {
+		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventVerifyFailed, RepoID: id, Source: src, Recovered: true})
+	}
+
+	return err
+}
+
 // runQueuedVerify waits its turn (one verify at a time against the repo: they all read from the same
 // storage, and two at once would only slow each other down), then runs it as a recorded task and returns
 // the task's error.
@@ -195,14 +217,19 @@ func describeVerifyMode(mode string, percent float64) string {
 }
 
 func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.Controller, rep repo.Repository, m *snapshot.Manifest, rv *runningVerify) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	return runCancelable(ctx, ctrl, func(ctx context.Context) error {
+		// a sleeping Mac drops the NAS connection and the read-back stalls for the whole nap. The scheduled
+		// path also gets this via executeScheduledTask/runVerifyTask -- the two keep-awake holds briefly
+		// coexist in that case, torn down at essentially the same moment, which is harmless; this call stays
+		// because startSnapshotVerify's manual/AfterSnapshotVerify path and verifier.go's health-check sweep
+		// call in here directly, without going through runVerifyTask at all.
+		defer s.keepAwake(ctx)()
 
-	ctrl.OnCancel(cancel)
+		return s.runSnapshotVerifyInner(ctx, id, ctrl, rep, m, rv)
+	})
+}
 
-	// a sleeping Mac drops the NAS connection and the read-back stalls for the whole nap
-	defer s.keepAwake(ctx)()
-
+func (s *Server) runSnapshotVerifyInner(ctx context.Context, id string, ctrl uitask.Controller, rep repo.Repository, m *snapshot.Manifest, rv *runningVerify) error {
 	started := clock.Now()
 
 	progress := func(st snapVerifyStats) {

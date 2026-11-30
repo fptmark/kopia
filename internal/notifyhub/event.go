@@ -13,16 +13,17 @@ type EventID string
 // Failure events are what a destination's failure types select; EventDone is a completed snapshot, which
 // the success setting of a destination controls.
 const (
-	EventHealth   EventID = "health"
-	EventFailed   EventID = "failed"
-	EventSkipped  EventID = "skipped"
-	EventMaint    EventID = "maint"
-	EventWatchdog EventID = "watchdog"
-	EventDone     EventID = "done"
+	EventHealth       EventID = "health"
+	EventFailed       EventID = "failed"
+	EventVerifyFailed EventID = "verify-failed"
+	EventSkipped      EventID = "skipped"
+	EventMaint        EventID = "maint"
+	EventWatchdog     EventID = "watchdog"
+	EventDone         EventID = "done"
 )
 
 // FailureEvents lists the failure types in display order.
-var FailureEvents = []EventID{EventHealth, EventFailed, EventSkipped, EventMaint, EventWatchdog} //nolint:gochecknoglobals
+var FailureEvents = []EventID{EventHealth, EventFailed, EventVerifyFailed, EventSkipped, EventMaint, EventWatchdog} //nolint:gochecknoglobals
 
 // HealthCheck identifies a failing health check without carrying any of its detail text.
 type HealthCheck int
@@ -55,7 +56,7 @@ type Event struct {
 	// which stay shared across every connected repo.
 	RepoID string
 
-	// Source is the folder a snapshot was taken of (failed, skipped, done).
+	// Source is the folder a snapshot was taken of (failed, verify-failed, skipped, done).
 	Source string
 	// Files and Skipped are counts (skipped, done).
 	Files, Skipped int64
