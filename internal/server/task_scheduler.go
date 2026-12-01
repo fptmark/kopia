@@ -325,6 +325,54 @@ func (s *taskScheduler) Admit(tasks []Task) {
 	}
 }
 
+// minScheduledCadence is a hard floor on how soon an automatic (OriginScheduled) Snapshot or Verify can be
+// admitted again after its own previous attempt/completion, no matter how short the configured policy
+// interval is -- a user-configured 1-second interval is still never allowed to admit more than once every
+// minScheduledCadence. This is deliberately independent of, and in addition to, rt.floor's own
+// occasional-class floor inside naturalSnapshotTask/naturalVerifyTask (which only protects a completed
+// cycle from being re-proposed too soon, and does nothing for "often"-class schedules at all): without
+// this, a fast schedule serializes every attempt behind stableDeferralReason's own ~30-second stability
+// wait (Execute, power.go) for no benefit, since nothing with a real backup to do ever legitimately needs
+// to re-run that often. Deliberately checked here, in admitLocked, rather than inside each natural*Task
+// function: this is the one gate every natural Snapshot/Verify admission already passes through
+// regardless of where it was proposed from, the same way the dedup checks just above are. TaskMaintenance
+// keeps its own, separate, user-configurable floor (naturalMaintenanceTask's minMaintenanceInterval)
+// rather than sharing this constant. Three admissions deliberately skip this check entirely: RequestManual
+// (OriginManual) and the post-snapshot follow-up Verify (OriginFollowup) have no time floor at all, only
+// the dedup checks just above it; and a quick retry's own IsRetryBackoff re-admission (still
+// OriginScheduled) carries its own, intentionally shorter backoff delay that this floor must not
+// override. A follow-up Verify is a direct, intentional consequence of the Snapshot that just
+// succeeded, not a periodic proposal.
+const minScheduledCadence = 5 * time.Minute
+
+// floorScheduledCadenceLocked pulls t's NextExecutionTime forward to at least this cadence key's own
+// lastAttempted/lastComplete plus minScheduledCadence, unless neither has ever been recorded (nothing to
+// floor against, so the very first automatic run for this key is never delayed). Deliberately reads
+// lastAttempted/lastComplete rather than tracking a separate "last admitted" time: admitLocked runs on
+// every GetFutureTasks pass, including ones that just re-propose an unchanged, not-yet-due time for a key
+// that hasn't actually run -- if admission itself reset the floor's clock, a task sitting in queue would
+// never actually become due. lastAttempted/lastComplete only move when Execute really starts/finishes an
+// attempt, which is the one signal that correctly means "5 minutes must now pass before the next one."
+// +checklocksread:mu
+func (s *taskScheduler) floorScheduledCadenceLocked(t Task) time.Time {
+	cKey := cadenceKey{repo: t.Repo, source: t.Source, typ: t.Type}
+
+	previous := s.lastComplete[cKey].at
+	if la := s.lastAttempted[cKey]; la.After(previous) {
+		previous = la
+	}
+
+	if previous.IsZero() {
+		return t.NextExecutionTime
+	}
+
+	if floor := previous.Add(minScheduledCadence); floor.After(t.NextExecutionTime) {
+		return floor
+	}
+
+	return t.NextExecutionTime
+}
+
 // admitLocked applies the three-bullet merge rule by key(): a match already running is dropped (the next
 // natural run covers it); a match already waiting in readyTasks is dropped (nothing can be sooner than
 // "already waiting for a worker"); a match already queued keeps whichever NextExecutionTime is SOONER, not
@@ -346,6 +394,13 @@ func (s *taskScheduler) admitLocked(t Task) {
 
 	if s.readyTasksHasLocked(key) {
 		return
+	}
+
+	// IsRetryBackoff is excluded deliberately: a quick retry's own 1-minute backoff (shorter than
+	// minScheduledCadence on purpose, for fast turnaround on a transient failure) must not be floored
+	// out to 5 minutes just because this same Execute call also just set lastAttempted to clock.Now().
+	if t.Origin == OriginScheduled && !t.IsRetryBackoff && (t.Type == TaskSnapshot || t.Type == TaskVerify) {
+		t.NextExecutionTime = s.floorScheduledCadenceLocked(t)
 	}
 
 	if e, ok := s.queue[key]; ok {
@@ -652,33 +707,6 @@ func (s *taskScheduler) deferIfDue(now, t time.Time) time.Time {
 	return t
 }
 
-// minScheduledCadence is a hard floor on how soon an automatic (OriginScheduled) Snapshot or Verify can be
-// proposed again after its own previous attempt/completion, no matter how short the configured policy
-// interval is -- a user-configured 1-second interval is still never allowed to fire more than once every
-// minScheduledCadence. This is deliberately independent of, and in addition to, rt.floor's own
-// occasional-class floor (which only protects a completed cycle from being re-proposed too soon, and does
-// nothing for "often"-class schedules at all): without this, a fast schedule serializes every attempt
-// behind stableDeferralReason's own ~30-second stability wait (Execute, power.go) for no benefit, since
-// nothing with a real backup to do ever legitimately needs to re-run that often. RequestManual's path
-// never calls naturalSnapshotTask/naturalVerifyTask at all, so a manual trigger is never floored by this --
-// only the existing paused-check/Conflict() dedup ever applies to it.
-const minScheduledCadence = 5 * time.Minute
-
-// floorScheduledCadence pulls natural forward to at least previous+minScheduledCadence, unless previous is
-// zero (nothing has ever been attempted/completed for this cadence key yet, so there's nothing to floor
-// against -- the very first automatic run is never delayed by this).
-func floorScheduledCadence(natural, previous time.Time) time.Time {
-	if previous.IsZero() {
-		return natural
-	}
-
-	if floor := previous.Add(minScheduledCadence); floor.After(natural) {
-		return floor
-	}
-
-	return natural
-}
-
 // naturalSnapshotTask computes src's natural next Snapshot due time, ported from the old
 // findClosestNextSnapshotTimeReadLocked minus its retryDueTime branch: an active retry's own due time
 // already sits in queue, correctly, from Execute's own re-admission (see admitLocked's doc comment), and
@@ -714,8 +742,7 @@ func (s *taskScheduler) naturalSnapshotTask(now time.Time, rt retryTierSettings,
 	period, periodOK := periodEstimate()
 	often := !periodOK || rt.isOften(period)
 
-	natural := floorScheduledCadence(rt.floor(policyT, complete.at, hasCompletion, often), previous)
-	t := s.deferIfDue(now, natural)
+	t := s.deferIfDue(now, rt.floor(policyT, complete.at, hasCompletion, often))
 
 	task := Task{Repo: src.repo, Source: src.source, Type: TaskSnapshot, Origin: OriginScheduled, NextExecutionTime: t}
 	classify(&task, rt, periodEstimate)
@@ -764,8 +791,7 @@ func (s *taskScheduler) naturalVerifyTask(now time.Time, rt retryTierSettings, s
 	period, periodOK := periodEstimate()
 	often := !periodOK || rt.isOften(period)
 
-	natural := floorScheduledCadence(rt.floor(policyT, src.lastVerificationTime, src.hasVerification, often), previous)
-	t := s.deferIfDue(now, natural)
+	t := s.deferIfDue(now, rt.floor(policyT, src.lastVerificationTime, src.hasVerification, often))
 
 	task := Task{
 		Repo: src.repo, Source: src.source, Type: TaskVerify, Origin: OriginScheduled, NextExecutionTime: t,

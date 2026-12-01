@@ -255,6 +255,61 @@ func TestAdmitLockedDifferentVerifyTargetsCoexist(t *testing.T) {
 	require.Len(t, s.queue, 2, "two different-target Verifies on the same source must both be admitted")
 }
 
+// TestAdmitLockedFloorsAFastScheduledAdmission is minScheduledCadence's own regression test, at the
+// layer it's actually enforced now: admitLocked, not naturalSnapshotTask. A 1-second-ago completion must
+// push a due-now admission out to lastComplete+minScheduledCadence.
+func TestAdmitLockedFloorsAFastScheduledAdmission(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	lastComplete := now.Add(-time.Second)
+	s.lastComplete[cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}] = completionInfo{at: lastComplete}
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot, Origin: OriginScheduled, NextExecutionTime: now}
+	s.Admit([]Task{task})
+
+	require.Equal(t, lastComplete.Add(minScheduledCadence), s.queue[task.key()].NextExecutionTime,
+		"a natural scheduled admission must be floored to lastComplete+minScheduledCadence")
+}
+
+// TestAdmitLockedDoesNotFloorARetryBackoffReAdmission is the regression test for a real near-miss:
+// centralizing the floor in admitLocked means every OriginScheduled admission passes through it,
+// including Execute's own retry re-admission -- which must keep its own, deliberately-shorter backoff
+// delay (quick retries are meant to be fast turnaround on a transient failure) rather than being floored
+// out to minScheduledCadence just because lastAttempted was set moments ago by the same attempt.
+func TestAdmitLockedDoesNotFloorARetryBackoffReAdmission(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	s.lastAttempted[cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}] = now
+
+	retryAt := now.Add(time.Minute) // a quick retry's own 1-minute backoff, well inside the 5-minute floor
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot, Origin: OriginScheduled, NextExecutionTime: retryAt, IsRetryBackoff: true}
+	s.admitLocked(task)
+
+	require.Equal(t, retryAt, s.queue[task.key()].NextExecutionTime, "a retry's own backoff delay must not be floored out")
+}
+
+// TestAdmitLockedDoesNotFloorManualOrFollowup confirms the floor is scoped to OriginScheduled only: a
+// manual trigger and a post-snapshot follow-up Verify both admit at their requested time no matter how
+// recently this cadence key last ran.
+func TestAdmitLockedDoesNotFloorManualOrFollowup(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	s.lastComplete[cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}] = completionInfo{at: now.Add(-time.Second)}
+
+	manual := Task{Repo: "r", Source: "s", Type: TaskSnapshot, Origin: OriginManual, NextExecutionTime: now}
+	s.Admit([]Task{manual})
+	require.True(t, now.Equal(s.queue[manual.key()].NextExecutionTime), "a manual admission must never be floored")
+
+	s.lastComplete[cadenceKey{repo: "r", source: "s", typ: TaskVerify}] = completionInfo{at: now.Add(-time.Second)}
+
+	followup := Task{Repo: "r", Source: "s", Type: TaskVerify, Origin: OriginFollowup, Param: map[string]string{"snapshotID": "x"}, NextExecutionTime: now}
+	s.Admit([]Task{followup})
+	require.True(t, now.Equal(s.queue[followup.key()].NextExecutionTime), "a follow-up Verify must never be floored")
+}
+
 func TestConflictWithinWindow(t *testing.T) {
 	s, _ := newTestScheduler(t)
 	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
@@ -649,9 +704,9 @@ func TestGetFutureTasksVerifyWaitsForTheFirstSnapshot(t *testing.T) {
 // bug found integrating this with a live server: a short policy interval (seconds, not hours) made every
 // scheduled attempt immediately due again as soon as the previous one finished, serializing each attempt
 // behind stableDeferralReason's own ~30-second real stability wait (Execute, power.go) for no benefit --
-// nothing with real backup work to do ever legitimately needs to re-run that often. minScheduledCadence
-// exists so a scheduled (OriginScheduled) Snapshot is never proposed less than minScheduledCadence after
-// its own previous completion, no matter how short the configured interval is.
+// nothing with real backup work to do ever legitimately needs to re-run that often. The floor itself is
+// admitLocked's (see TestAdmitLockedFloorsAFastScheduledAdmission for that unit-level test); this one
+// confirms the whole GetFutureTasks -> Admit -> admitLocked path still enforces it end to end.
 func TestGetFutureTasksFloorsAFastSnapshotScheduleToMinScheduledCadence(t *testing.T) {
 	s, _ := newTestScheduler(t)
 	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
@@ -681,8 +736,8 @@ func TestGetFutureTasksDoesNotFloorTheVeryFirstSnapshot(t *testing.T) {
 	require.True(t, now.Equal(s.queue[key].NextExecutionTime), "nothing has ever run for this source, so the floor has nothing to measure from")
 }
 
-// TestGetFutureTasksFloorsAFastVerifyScheduleToMinScheduledCadence is naturalSnapshotTask's floor test
-// above, ported to Verify's own cadence key.
+// TestGetFutureTasksFloorsAFastVerifyScheduleToMinScheduledCadence is the Snapshot floor test above,
+// ported to Verify's own cadence key, confirmed end to end through GetFutureTasks.
 func TestGetFutureTasksFloorsAFastVerifyScheduleToMinScheduledCadence(t *testing.T) {
 	s, _ := newTestScheduler(t)
 	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
