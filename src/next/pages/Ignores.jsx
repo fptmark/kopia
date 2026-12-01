@@ -376,22 +376,30 @@ function AddRuleForm({ source, sources, onAdded, onRemoveAffected, label }) {
   );
 }
 
-/** Edits an existing rule's pattern (and, for Ignore, its kind and expiry) in place. Mechanism and source
- * are fixed -- re-homing or switching mechanism stays a remove-then-add. */
+/** Edits an existing rule's pattern, and for Ignore errors, its kind and expiry, in place. The mechanism
+ * itself can also be switched here: there is no in-place "change mechanism" to ask the server for (Exclude
+ * and Ignore errors are different stores with different ID spaces), so switching adds a new rule on the
+ * other mechanism first, then removes this one -- but from the user's side it's still one Save. Source
+ * stays fixed either way; re-homing a rule to a different source is still a remove-then-add the user does
+ * themselves. onSaved optionally takes {kind, text} to show something other than the default "Saved"
+ * message -- used when the switch half-completes (added, but the old rule couldn't be removed). */
 function EditRuleDialog({ rule, onClose, onSaved, onRemoveAffected }) {
+  const [mechanism, setMechanism] = useState(rule.mechanism);
   const [pattern, setPattern] = useState(rule.pattern);
   const [kind, setKind] = useState(rule.kind || "");
   // picking a duration always restarts it from now; defaulting to 30 when a rule already has an expiry
-  // just avoids accidentally making it permanent by leaving this control untouched.
+  // (or when switching in from Exclude, which has no notion of expiry at all) just avoids accidentally
+  // making it permanent by leaving this control untouched.
   const [days, setDays] = useState(rule.expires ? 30 : 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const switching = mechanism !== rule.mechanism;
   const trimmed = pattern.trim();
   const [overlap, setOverlap] = useOverlapCheck({
     source: rule.source,
     pattern: trimmed,
-    mechanism: rule.mechanism,
+    mechanism,
     kind,
     excludeId: rule.id,
     enabled: !!trimmed,
@@ -409,13 +417,42 @@ function EditRuleDialog({ rule, onClose, onSaved, onRemoveAffected }) {
     setBusy(true);
     setError("");
 
-    const action =
-      rule.mechanism === "exclude"
-        ? editExclusion(rule.id, trimmed)
-        : editIgnoredError(rule.id, { pattern: trimmed, kind, expiresDays: days });
+    if (!switching) {
+      const action =
+        mechanism === "exclude"
+          ? editExclusion(rule.id, trimmed)
+          : editIgnoredError(rule.id, { pattern: trimmed, kind, expiresDays: days });
 
-    action
-      .then(onSaved)
+      action
+        .then(() => onSaved())
+        .catch((e) => {
+          setBusy(false);
+          setError("Not saved: " + errorMessage(e));
+        });
+      return;
+    }
+
+    // Switching mechanism: add the new rule first, so a failure here leaves the old one untouched; only
+    // once that succeeds remove the old one. If the remove fails, the switch still mostly worked -- the
+    // new rule exists -- so that's reported as a distinct warning, not a plain failure, and the dialog
+    // still closes rather than leaving the user stuck re-submitting an add that already went through.
+    const addNew =
+      mechanism === "exclude"
+        ? addExclusions([{ source: rule.source, pattern: trimmed }], "manual")
+        : addIgnoredError({ source: rule.source, pattern: trimmed, kind, expiresDays: days });
+    const removeOld = () => (rule.mechanism === "exclude" ? removeExclusion(rule.id) : removeIgnoredError(rule.id));
+
+    addNew
+      .then(() =>
+        removeOld()
+          .then(() => onSaved())
+          .catch((e) =>
+            onSaved({
+              kind: "warning",
+              text: `Switched ${trimmed} to ${mechanism === "exclude" ? "Exclude" : "Ignore errors"}, but the old rule could not be removed and is still in place: ${errorMessage(e)}`,
+            }),
+          ),
+      )
       .catch((e) => {
         setBusy(false);
         setError("Not saved: " + errorMessage(e));
@@ -434,9 +471,28 @@ function EditRuleDialog({ rule, onClose, onSaved, onRemoveAffected }) {
       data-testid="edit-rule-dialog"
     >
       <div className="nx-help">
-        <MechanismBadge mechanism={rule.mechanism} />{" "}
         {rule.source ? <PathText>{rule.source}</PathText> : <StatusBadge kind="info">Everything</StatusBadge>}
       </div>
+      <Form.Group className="nx-row">
+        <Form.Check
+          inline
+          type="radio"
+          name="edit-mechanism"
+          id="edit-mechanism-excl"
+          label="Exclude"
+          checked={mechanism === "exclude"}
+          onChange={() => setMechanism("exclude")}
+        />
+        <Form.Check
+          inline
+          type="radio"
+          name="edit-mechanism"
+          id="edit-mechanism-ign"
+          label="Ignore errors"
+          checked={mechanism === "ignore"}
+          onChange={() => setMechanism("ignore")}
+        />
+      </Form.Group>
       <Form.Group>
         <Form.Label>Pattern</Form.Label>
         <Form.Control size="sm" aria-label="Pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} />
@@ -446,7 +502,7 @@ function EditRuleDialog({ rule, onClose, onSaved, onRemoveAffected }) {
           <PatternKind pattern={trimmed} />
         </div>
       )}
-      {rule.mechanism === "ignore" && (
+      {mechanism === "ignore" && (
         <Form.Group className="nx-row">
           <Form.Label>Error kind</Form.Label>
           <Form.Select size="sm" style={{ width: "auto" }} aria-label="Error kind" value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -472,6 +528,13 @@ function EditRuleDialog({ rule, onClose, onSaved, onRemoveAffected }) {
             ))}
           </Form.Select>
         </Form.Group>
+      )}
+      {switching && (
+        <div className="nx-help" data-testid="switch-hint">
+          {mechanism === "exclude"
+            ? "Excluded items are never read -- the next snapshot leaves them out entirely."
+            : "Errors matching this pattern stop being reported, but the item is still read and saved."}
+        </div>
       )}
       <OverlapNotice overlap={overlap} onRemove={removeAffected} />
       {error && <Notice kind="error">{error}</Notice>}
@@ -895,9 +958,9 @@ export function Ignores() {
                     <EditRuleDialog
                       rule={editing}
                       onClose={() => setEditing(null)}
-                      onSaved={() => {
+                      onSaved={(msg) => {
                         setEditing(null);
-                        done("success", `Saved ${editing.pattern}.`);
+                        done(msg?.kind || "success", msg?.text || `Saved ${editing.pattern}.`);
                       }}
                       onRemoveAffected={removeAffected}
                     />

@@ -231,6 +231,90 @@ describe("Ignores page", () => {
     );
   });
 
+  it("switches a rule from Exclude to Ignore errors: adds the new rule, then removes the old one", async () => {
+    serve({ excl: exclusions({ rules: [exclRule("g1", "", "/old")] }) });
+    axios.post.mockImplementation((url) => {
+      if (url === "/api/v1/rules/overlap") {
+        return Promise.resolve({ data: overlapEmpty() });
+      }
+      return Promise.resolve({ data: { id: "i9" } });
+    });
+    axios.delete.mockResolvedValue({ data: {} });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/old")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText("Edit /old"));
+    const dialog = screen.getByTestId("edit-rule-dialog");
+    fireEvent.click(within(dialog).getByLabelText("Ignore errors"));
+    fireEvent.change(within(dialog).getByLabelText("Error kind"), { target: { value: "busy" } });
+    fireEvent.change(within(dialog).getByLabelText("Ignore for"), { target: { value: "30" } });
+    await vi.advanceTimersByTimeAsync(500);
+
+    fireEvent.click(screen.getByTestId("confirm"));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/ignored-errors", {
+        source: "",
+        pattern: "/old",
+        kind: "busy",
+        expiresDays: 30,
+      }),
+    );
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/exclusions/g1"));
+    await waitFor(() => expect(screen.getByText("Saved /old.")).toBeInTheDocument());
+  });
+
+  it("switches a rule from Ignore errors to Exclude", async () => {
+    serve({ ign: [ignRule("i1", "", "/old", { kind: "permission" })] });
+    axios.post.mockImplementation((url) => {
+      if (url === "/api/v1/rules/overlap") {
+        return Promise.resolve({ data: overlapEmpty() });
+      }
+      return Promise.resolve({ data: { added: [{ id: "g9" }], existing: [], changes: [] } });
+    });
+    axios.delete.mockResolvedValue({ data: {} });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/old")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText("Edit /old"));
+    const dialog = screen.getByTestId("edit-rule-dialog");
+    fireEvent.click(within(dialog).getByLabelText("Exclude"));
+    await vi.advanceTimersByTimeAsync(500);
+
+    fireEvent.click(screen.getByTestId("confirm"));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/exclusions", {
+        rules: [{ source: "", pattern: "/old" }],
+        addedBy: "manual",
+      }),
+    );
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/ignored-errors/i1"));
+  });
+
+  it("reports a switch as a warning, not a failure, when the new rule is added but the old one can't be removed", async () => {
+    serve({ excl: exclusions({ rules: [exclRule("g1", "", "/old")] }) });
+    axios.post.mockImplementation((url) => {
+      if (url === "/api/v1/rules/overlap") {
+        return Promise.resolve({ data: overlapEmpty() });
+      }
+      return Promise.resolve({ data: { id: "i9" } });
+    });
+    axios.delete.mockRejectedValue(new Error("locked"));
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/old")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText("Edit /old"));
+    const dialog = screen.getByTestId("edit-rule-dialog");
+    fireEvent.click(within(dialog).getByLabelText("Ignore errors"));
+    await vi.advanceTimersByTimeAsync(500);
+
+    fireEvent.click(screen.getByTestId("confirm"));
+
+    await waitFor(() => expect(screen.getByText(/could not be removed and is still in place/)).toBeInTheDocument());
+    expect(screen.queryByTestId("edit-rule-dialog")).not.toBeInTheDocument();
+  });
+
   it("removes a rule of either mechanism after confirming", async () => {
     serve({ ign: [ignRule("i1", "", "*.log")] });
     axios.post.mockResolvedValue({ data: overlapEmpty() });
