@@ -97,6 +97,51 @@ func TestSnapshotCounters(t *testing.T) {
 	require.Equal(t, ut.Counters["Processed Files"], uitask.SimpleCounter(3))
 }
 
+// TestSourceLastSnapshotRefreshesAfterUpload is the regression test for a real gap found integrating
+// taskScheduler with a live server: the old runAttempt called sourceManager.refreshStatus unconditionally
+// after every Snapshot/Verify attempt, keeping lastSnapshot/lastCompleteSnapshot (what /api/v1/sources
+// reports, and what a later Verify execution reads) current. The port dropped that call -- Execute's
+// onTaskFinished hook re-admitted the next natural occurrence, but nothing refreshed sourceManager's own
+// cached display state, so a just-completed Snapshot wouldn't show up until the next coarse "refresh" pass
+// (RefreshInterval, 4h default). Confirmed live: a real snapshot succeeded with real uploaded bytes, but
+// /api/v1/sources kept reporting an hour-old LastSnapshot.
+func TestSourceLastSnapshotRefreshesAfterUpload(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	srvInfo := servertesting.StartServer(t, env, false)
+
+	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
+		BaseURL:                             srvInfo.BaseURL,
+		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
+		Username:                            servertesting.TestUIUsername,
+		Password:                            servertesting.TestUIPassword,
+	})
+	require.NoError(t, err)
+	require.NoError(t, cli.FetchCSRFTokenForTesting(ctx))
+
+	dir := testutil.TempDirectory(t)
+	si := env.LocalPathSourceInfo(dir)
+
+	mustCreateSource(t, cli, dir, &policy.Policy{})
+
+	sources := mustListSources(t, cli, &snapshot.SourceInfo{})
+	require.Len(t, sources, 1)
+	require.Nil(t, sources[0].LastSnapshot, "nothing has been snapshotted yet")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file-a"), []byte{1, 2, 3}, 0o644))
+
+	uresp, err := serverapi.UploadSnapshots(ctx, cli, &si)
+	require.NoError(t, err)
+	require.True(t, uresp.Sources[si.String()].Success)
+
+	waitForTask(t, cli, mustGetLatestTaskEventually(t, cli, 15*time.Second).TaskID, 15*time.Second)
+
+	// No extra refresh call, no sleep beyond the task itself finishing -- this must already be current.
+	sources = mustListSources(t, cli, &snapshot.SourceInfo{})
+	require.Len(t, sources, 1)
+	require.NotNil(t, sources[0].LastSnapshot, "the just-completed snapshot must show up immediately, not after the next coarse refresh")
+	require.EqualValues(t, 1, sources[0].LastSnapshot.RootEntry.DirSummary.TotalFileCount)
+}
+
 func TestSourceRefreshesAfterPolicy(t *testing.T) {
 	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
 	srvInfo := servertesting.StartServer(t, env, false)

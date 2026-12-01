@@ -67,6 +67,26 @@ func mustGetLatestTask(t *testing.T, cli *apiclient.KopiaAPIClient) uitask.Info 
 	return tl[0]
 }
 
+// mustGetLatestTaskEventually polls until at least one task exists -- a manual trigger (e.g.
+// UploadSnapshots) only admits the task; ExecuteTask's goroutine registers it in task history a moment
+// later, not within the same HTTP request.
+func mustGetLatestTaskEventually(t *testing.T, cli *apiclient.KopiaAPIClient, timeout time.Duration) uitask.Info {
+	t.Helper()
+
+	deadline := clock.Now().Add(timeout)
+	for clock.Now().Before(deadline) {
+		if tl := mustListTasks(t, cli); len(tl) > 0 {
+			return tl[0]
+		}
+
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	t.Fatalf("no task appeared within %v", timeout)
+
+	return uitask.Info{}
+}
+
 func waitForTask(t *testing.T, cli *apiclient.KopiaAPIClient, taskID string, timeout time.Duration) uitask.Info {
 	t.Helper()
 

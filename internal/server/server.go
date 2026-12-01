@@ -1826,6 +1826,15 @@ func (s *Server) onTaskFinished(repo, source string, typ TaskType) {
 		return
 	}
 
+	// The old runAttempt called this unconditionally after every Snapshot/Verify attempt -- success,
+	// failure, scheduled or manual -- and losing it in the port left sm's own cached display/verify state
+	// (lastSnapshot, lastCompleteSnapshot, manifestsSinceLastCompleteSnapshot) stale until the next
+	// coarse "refresh" pass (RefreshInterval, 4h default): a real, just-completed Snapshot wouldn't show
+	// up in /api/v1/sources, and verifyInputs() would hand runTask's TaskVerify dispatch an old manifest
+	// instead of the one GetFutureTasks actually admitted the Verify for. Cheap (one ListSnapshots call),
+	// same cost the old code already paid here.
+	sm.refreshStatus(s.rootctx)
+
 	pol, verifyPol, paused := sm.schedulingInputs()
 	lastVerification, hasVerification := s.lastVerificationTime(repo, sm.src, verifyPol.EffectiveMode())
 
