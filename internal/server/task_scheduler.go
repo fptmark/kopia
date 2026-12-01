@@ -10,6 +10,21 @@ import (
 	"github.com/kopia/kopia/snapshot/policy"
 )
 
+// deferRecheckInterval is how soon an admission held back by Server.deferralReason (a lid-closed power
+// state keepAwake cannot override), or an Execute attempt held back by stableDeferralReason, asks to be
+// checked again. Short enough that the very next qualifying wake or plug-in is noticed promptly; long
+// enough that this isn't effectively a busy-loop (currentPowerState's own cache already bounds the real
+// cost regardless, but there's no reason to re-enter this path constantly). Var, not const, so a test can
+// shorten it.
+var deferRecheckInterval = 5 * time.Minute
+
+// deferredRecheckAt is the next-check time a deferral pushes an otherwise-due moment out to. Shared by
+// taskScheduler.deferIfDue (GetFutureTasks's admission-timing check) and Execute's own stableDeferralReason
+// recheck immediately before run().
+func deferredRecheckAt(now time.Time) time.Time {
+	return now.Add(deferRecheckInterval)
+}
+
 // TaskType is which of the three kinds of work a Task represents.
 type TaskType int
 
@@ -48,6 +63,15 @@ type Task struct {
 	OccasionalRetries RetryBudget
 
 	NextExecutionTime time.Time
+
+	// IsRetryBackoff is true when NextExecutionTime was computed as a retry-tier backoff delay after a
+	// failed attempt (set only by Execute's own re-admission, never by GetFutureTasks/RequestManual/the
+	// follow-up-verify build). admitLocked's queued-match merge uses this to decide whether an incoming
+	// recomputation may replace what's already queued even when its time is LATER: a natural
+	// recomputation must always win over a stale prior natural proposal (the underlying policy may have
+	// changed since), but must never silently clobber a genuinely active backoff -- unless the incoming
+	// time is sooner still, which still wins (e.g. a manual click while a backoff is pending).
+	IsRetryBackoff bool
 
 	// Param carries per-task data that isn't part of the source's general policy. The one thing every
 	// TaskVerify sets: Param["snapshotID"], the manifest ID it targets -- part of this task's identity (see
@@ -309,9 +333,15 @@ func (s *taskScheduler) admitLocked(t Task) {
 	}
 
 	if e, ok := s.queue[key]; ok {
-		if t.NextExecutionTime.Before(e.NextExecutionTime) {
-			e.NextExecutionTime = t.NextExecutionTime
-			s.queue[key] = e
+		// A non-backoff entry is just whatever an earlier GetFutureTasks/RequestManual/follow-up pass
+		// proposed -- nothing "pending" to protect, so a fresh recomputation always supersedes it, even
+		// with a later time (the natural schedule's own policy may have changed since). A backoff entry
+		// is genuinely active and must survive a routine natural recompute; only an even-sooner incoming
+		// time (e.g. a manual request) is allowed to override it.
+		replace := !e.IsRetryBackoff || t.NextExecutionTime.Before(e.NextExecutionTime)
+
+		if replace {
+			s.queue[key] = t
 			s.deps.pokeTimer()
 		}
 
@@ -457,11 +487,15 @@ func (s *taskScheduler) popReadyLocked() (Task, bool) {
 // runs on its own period, independent of when a task's timer actually fires; a deferral decided there
 // could go stale by the time ExecuteTask/Execute actually pop the task, which is exactly the kind of
 // staleness the real stableDeferralReason's 30-second double-check exists to close (a DarkWake blip a
-// few seconds long, sandwiched between long sleeps). Applies uniformly to all three TaskTypes --
-// Maintenance already got this check at its own old trigger site, so nothing changes for it except where
-// the check now lives. A deferred task is NOT counted as attempted (lastAttempted is not written) --
-// matching the old srvMaintenance.trigger's deferral path, which deliberately skips beforeRun() for the
-// same reason: nothing actually ran.
+// few seconds long, sandwiched between long sleeps). Applies only to Origin == OriginScheduled (automatic)
+// tasks, matching every old call site exactly: scheduleAutomaticSnapshot/scheduleAutomaticVerify/
+// srvMaintenance.trigger were the SCHEDULER's own triggers, never consulted for a manual request
+// (scheduleSnapshotNow went straight to schedule(), bypassing this check entirely) or for the
+// AfterSnapshotVerify follow-up (startSnapshotVerify never touched it either). Checking it unconditionally
+// here would be a real behavior change -- a user explicitly clicking "Snapshot now" waiting out, or being
+// silently deferred by, a lid/power check they never had to deal with before. A deferred task is NOT
+// counted as attempted (lastAttempted is not written) -- matching the old srvMaintenance.trigger's
+// deferral path, which deliberately skips beforeRun() for the same reason: nothing actually ran.
 //
 // The runningTasks delete and any same-key retry re-admission after a real attempt happen under ONE lock
 // acquisition -- see admitLocked's doc comment for why two separate acquisitions would reopen the exact
@@ -480,15 +514,17 @@ func (s *taskScheduler) Execute() {
 
 	s.mu.Unlock()
 
-	if reason := s.deps.stableDeferralReason(); reason != "" {
-		task.NextExecutionTime = deferredRecheckAt(clock.Now())
+	if task.Origin == OriginScheduled {
+		if reason := s.deps.stableDeferralReason(); reason != "" {
+			task.NextExecutionTime = deferredRecheckAt(clock.Now())
 
-		s.mu.Lock()
-		delete(s.runningTasks, key)
-		s.admitLocked(task)
-		s.mu.Unlock()
+			s.mu.Lock()
+			delete(s.runningTasks, key)
+			s.admitLocked(task)
+			s.mu.Unlock()
 
-		return
+			return
+		}
 	}
 
 	cKey := cadenceKey{repo: task.Repo, source: task.Source, typ: task.Type}
@@ -515,6 +551,7 @@ func (s *taskScheduler) Execute() {
 	} else if err != nil {
 		if budget, ok := task.TakeRetry(); ok {
 			task.NextExecutionTime = clock.Now().Add(time.Duration(budget.IntervalMinutes) * time.Minute)
+			task.IsRetryBackoff = true
 			s.admitLocked(task)
 		}
 	}
@@ -698,6 +735,15 @@ func (s *taskScheduler) naturalVerifyTask(now time.Time, rt retryTierSettings, s
 func (s *taskScheduler) naturalMaintenanceTask(ctx context.Context, now time.Time, rt retryTierSettings, m futureMaintenanceInput) (Task, bool) {
 	nmt, err := m.nextTime(ctx)
 	if err != nil {
+		return Task{}, false
+	}
+
+	// A zero time is maintenance's own "don't run here" sentinel (e.g. this connection isn't maintenance's
+	// owner) -- not an error, but not a real due time either. The old getSchedulerItems checked this
+	// explicitly (!nextMaintenanceTime.IsZero()) before ever registering a scheduler.Item; admitting a
+	// Task with a zero NextExecutionTime here would make it a bogus "always overdue" entry that wins
+	// EarliestQueueTime() against every real due time in the queue.
+	if nmt.IsZero() {
 		return Task{}, false
 	}
 

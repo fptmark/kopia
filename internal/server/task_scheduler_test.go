@@ -180,24 +180,45 @@ func TestAdmitLockedNoMatchInsertsFresh(t *testing.T) {
 	require.Equal(t, 1, *pokes, "a fresh insert must poke the timer")
 }
 
-func TestAdmitLockedQueuedMatchKeepsSoonerTime(t *testing.T) {
+// TestAdmitLockedBackoffSurvivesALaterNaturalRecompute is the case admitLocked's IsRetryBackoff
+// distinction exists for: an active backoff must not be clobbered by a routine natural recompute with a
+// later time, but a genuinely sooner incoming time (e.g. a manual request) still wins.
+func TestAdmitLockedBackoffSurvivesALaterNaturalRecompute(t *testing.T) {
 	s, pokes := newTestScheduler(t)
 	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 
-	original := Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(time.Hour), QuickRetries: RetryBudget{Remaining: 2, IntervalMinutes: 1}}
-	s.Admit([]Task{original})
+	backoff := Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(time.Hour), QuickRetries: RetryBudget{Remaining: 2, IntervalMinutes: 1}, IsRetryBackoff: true}
+	s.Admit([]Task{backoff})
 	*pokes = 0
 
-	later := Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(2 * time.Hour)}
-	s.Admit([]Task{later})
-	require.Equal(t, now.Add(time.Hour), s.queue[original.key()].NextExecutionTime, "a later admission must not push the time out")
+	laterNatural := Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(2 * time.Hour)}
+	s.Admit([]Task{laterNatural})
+	require.Equal(t, now.Add(time.Hour), s.queue[backoff.key()].NextExecutionTime, "a later natural recompute must not push the active backoff out")
 	require.Equal(t, 0, *pokes, "losing the merge must not poke")
 
 	sooner := Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(30 * time.Minute)}
 	s.Admit([]Task{sooner})
-	require.Equal(t, now.Add(30*time.Minute), s.queue[original.key()].NextExecutionTime, "sooner wins")
-	require.Equal(t, 2, s.queue[original.key()].QuickRetries.Remaining, "winning on time must not clobber the existing entry's own retry budget with the new admission's")
+	require.Equal(t, now.Add(30*time.Minute), s.queue[backoff.key()].NextExecutionTime, "a genuinely sooner incoming time still wins")
 	require.Equal(t, 1, *pokes, "winning the merge must poke")
+}
+
+// TestAdmitLockedNaturalAlwaysReplacesAPriorNaturalProposal covers the gap found integrating this with a
+// real server: a non-backoff entry already queued is just whatever an earlier GetFutureTasks/
+// RequestManual/follow-up pass proposed, nothing "pending" to protect -- so a fresh recomputation must
+// always supersede it, even with a LATER time, because the underlying policy may have changed since (a
+// policy edit that pushes the natural due time later must be reflected immediately, not hidden behind a
+// stale, sooner-but-wrong entry from before the edit).
+func TestAdmitLockedNaturalAlwaysReplacesAPriorNaturalProposal(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	stale := Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(time.Hour)}
+	s.Admit([]Task{stale})
+
+	updated := Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(3 * time.Hour)}
+	s.Admit([]Task{updated})
+
+	require.Equal(t, now.Add(3*time.Hour), s.queue[stale.key()].NextExecutionTime, "a fresh natural recomputation must win even though it's later -- the policy may have changed")
 }
 
 func TestAdmitLockedRunningMatchIsDropped(t *testing.T) {
@@ -393,6 +414,7 @@ func TestExecuteFailureWithBudgetReAdmitsWithBackoff(t *testing.T) {
 	require.True(t, ok, "a failure with budget remaining must be re-admitted")
 	require.Equal(t, now.Add(7*time.Minute), re.NextExecutionTime)
 	require.Equal(t, 1, re.QuickRetries.Remaining, "one unit of budget consumed")
+	require.True(t, re.IsRetryBackoff, "must be marked so a later natural recompute can't silently clobber it")
 }
 
 func TestExecuteFailureExhaustedDoesNotReAdmit(t *testing.T) {
@@ -493,6 +515,30 @@ func TestExecuteStableDeferralReasonDefersWithoutAttempting(t *testing.T) {
 
 	cKey := cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}
 	require.Zero(t, s.lastAttempted[cKey], "a deferred task must not be recorded as attempted")
+}
+
+// TestExecuteManualTaskSkipsStableDeferralReason is the regression test for a real bug found integrating
+// this with a live server: a manual task (a user explicitly clicking "Snapshot now") must never be
+// subject to the stable-deferral recheck -- none of the old manual call sites (scheduleSnapshotNow,
+// startSnapshotVerify/AfterSnapshotVerify) ever consulted stableDeferralReason, only the scheduler's own
+// automatic triggers did. Checking it unconditionally would have meant the real Server.
+// stableDeferralReason (which sleeps up to 30 real seconds when a reason is present) silently delaying or
+// deferring every manual request too.
+func TestExecuteManualTaskSkipsStableDeferralReason(t *testing.T) {
+	ran := false
+	deferralChecked := false
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run:                  func(context.Context, Task) (*snapshot.Manifest, error) { ran = true; return nil, nil },
+		stableDeferralReason: func() string { deferralChecked = true; return "lid closed on battery" },
+	})
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot, Origin: OriginManual}
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	require.False(t, deferralChecked, "a manual task must never even consult stableDeferralReason")
+	require.True(t, ran, "a manual task must run immediately, regardless of power/lid state")
 }
 
 // TestExecuteRetryReAdmissionSurvivesConcurrentAdmit guards the scenario admitLocked's "one lock
@@ -616,7 +662,7 @@ func TestGetFutureTasksNeverOverridesAnActiveRetry(t *testing.T) {
 
 	key := taskKey{repo: "r", source: "s", typ: TaskSnapshot}
 	retrySoon := now.Add(time.Minute)
-	s.queue[key] = Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: retrySoon, QuickRetries: RetryBudget{Remaining: 1, IntervalMinutes: 1}}
+	s.queue[key] = Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: retrySoon, QuickRetries: RetryBudget{Remaining: 1, IntervalMinutes: 1}, IsRetryBackoff: true}
 
 	// a recent completion, so the natural schedule (recomputed with no knowledge of the retry) proposes
 	// something an hour out -- far later than the retry's one-minute-out backoff.
@@ -672,6 +718,32 @@ func TestGetFutureTasksAdmitsMaintenanceFlooredByMinInterval(t *testing.T) {
 
 	key := taskKey{repo: "r", source: "r", typ: TaskMaintenance}
 	require.Equal(t, now.Add(55*time.Minute), s.queue[key].NextExecutionTime, "floored to lastComplete+minMaintenanceInterval, not maintenance's own (stale) due time")
+}
+
+// TestGetFutureTasksSkipsMaintenanceWithAZeroNextTime is the regression test for a real bug found
+// integrating this with a live server: maintenance.TimeToAttemptNextMaintenance can return a zero time
+// with no error at all (e.g. this connection isn't maintenance's owner, or neither cycle is enabled) --
+// the old getSchedulerItems explicitly skipped registering anything in that case
+// (!nextMaintenanceTime.IsZero()). Admitting a Task with a zero NextExecutionTime instead made it a
+// bogus "always overdue" entry that won EarliestQueueTime() against every real due time in the whole
+// queue, and the real scheduler's timer never fired at all as a result -- not just for Maintenance, for
+// every task type, since EarliestQueueTime() is global across the whole queue.
+func TestGetFutureTasksSkipsMaintenanceWithAZeroNextTime(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	m := futureMaintenanceInput{
+		repo:                   "r",
+		minMaintenanceInterval: time.Hour,
+		nextTime:               func(context.Context) (time.Time, error) { return time.Time{}, nil },
+		periodEstimate:         func() (time.Duration, bool) { return time.Hour, true },
+	}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), nil, []futureMaintenanceInput{m})
+
+	require.Empty(t, s.queue, "a zero next-maintenance-time must admit nothing at all")
+
+	_, ok := s.EarliestQueueTime()
+	require.False(t, ok)
 }
 
 func TestRequestManualRejectsPausedBeforeConflict(t *testing.T) {
