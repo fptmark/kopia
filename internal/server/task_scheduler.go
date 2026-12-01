@@ -1,8 +1,10 @@
 package server
 
 import (
+	"sync"
 	"time"
 
+	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/snapshot"
 )
 
@@ -150,4 +152,165 @@ func classify(t *Task, rt retryTierSettings, periodEstimate func() (time.Duratio
 	} else {
 		t.OccasionalRetries = RetryBudget{Remaining: rt.OccasionalCount, IntervalMinutes: rt.OccasionalIntervalMinutes}
 	}
+}
+
+// taskScheduler is the single, centralized admission/execution engine for Snapshot, Verify, and
+// Maintenance tasks, replacing sourceManager's and srvMaintenance's separate dispatch. See
+// scheduler-design.md. mu guards every field below it; there is no other locking inside this type --
+// everything that isn't mu itself is either immutable after construction (pokeTimer, run) or only ever
+// touched under mu.
+type taskScheduler struct {
+	mu sync.Mutex
+
+	// +checklocks:mu
+	queue map[taskKey]Task
+	// +checklocks:mu
+	readyTasks []Task
+	// +checklocks:mu
+	runningTasks map[taskKey]Task
+
+	// +checklocks:mu
+	lastAttempted map[cadenceKey]time.Time
+	// +checklocks:mu
+	lastComplete map[cadenceKey]completionInfo
+
+	// pokeTimer is a non-blocking "re-evaluate now" signal -- wired in the real server to the existing
+	// Server.refreshScheduler/schedulerRefresh channel (already a buffered-size-1, select/default send;
+	// nothing new to invent here). Called while admitLocked still holds mu, so it must never itself block
+	// or try to take mu.
+	pokeTimer func()
+}
+
+// newTaskScheduler builds an empty taskScheduler. pokeTimer must be non-blocking (see its doc comment).
+func newTaskScheduler(pokeTimer func()) *taskScheduler {
+	return &taskScheduler{
+		queue:         map[taskKey]Task{},
+		runningTasks:  map[taskKey]Task{},
+		lastAttempted: map[cadenceKey]time.Time{},
+		lastComplete:  map[cadenceKey]completionInfo{},
+		pokeTimer:     pokeTimer,
+	}
+}
+
+// Admit is the one rule every task, every origin, follows: at most one Task per key(), across
+// queue/readyTasks/runningTasks, ever. Takes mu once for the whole batch, then delegates per-task to
+// admitLocked. Called by GetFutureTasks (bulk), RequestManual (single), and Execute's follow-up-verify
+// build (single) -- never by Execute's own same-key retry re-insertion, which calls admitLocked directly
+// (see admitLocked's doc comment for why).
+func (s *taskScheduler) Admit(tasks []Task) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, t := range tasks {
+		s.admitLocked(t)
+	}
+}
+
+// admitLocked applies the three-bullet merge rule by key(): a match already running is dropped (the next
+// natural run covers it); a match already waiting in readyTasks is dropped (nothing can be sooner than
+// "already waiting for a worker"); a match already queued keeps whichever NextExecutionTime is SOONER, not
+// whichever was computed most recently -- this is what lets GetFutureTasks stay naive about an active
+// retry, recomputing the natural schedule every period without ever clobbering a pending backoff; no match
+// anywhere adds fresh to queue. Caller must already hold mu.
+//
+// Called directly (not via Admit, which takes its own lock) by Execute's same-key retry re-insertion: that
+// removal-then-possible-re-add must happen under the SAME lock acquisition as the runningTasks delete it
+// follows, or a window opens where the task exists in none of the three maps -- long enough for a
+// concurrent GetFutureTasks pass to admit a natural-schedule time into the now-empty slot, silently
+// erasing the backoff delay once the retry's own (now blocked) admission finally lands.
+func (s *taskScheduler) admitLocked(t Task) {
+	key := t.key()
+
+	if _, ok := s.runningTasks[key]; ok {
+		return
+	}
+
+	if s.readyTasksHasLocked(key) {
+		return
+	}
+
+	if e, ok := s.queue[key]; ok {
+		if t.NextExecutionTime.Before(e.NextExecutionTime) {
+			e.NextExecutionTime = t.NextExecutionTime
+			s.queue[key] = e
+			s.pokeTimer()
+		}
+
+		return
+	}
+
+	s.queue[key] = t
+	s.pokeTimer()
+}
+
+// +checklocksread:mu
+func (s *taskScheduler) readyTasksHasLocked(key taskKey) bool {
+	for _, r := range s.readyTasks {
+		if r.key() == key {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Conflict reports whether a task for source+taskType already exists in queue, readyTasks, or
+// runningTasks whose time falls within withinMinutes of now, in either direction (withinMinutes==0 means
+// "exists right now, no window"). Deliberately ignores a Verify's target snapshot -- a user clicking
+// "Verify" should see "already in progress" regardless of exactly which snapshot is being checked. A task
+// in runningTasks or readyTasks always counts, regardless of window, since both represent "happening now"
+// for this purpose. Used only by RequestManual, as a pre-admission gate.
+func (s *taskScheduler) Conflict(source string, taskType TaskType, withinMinutes int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := clock.Now()
+	window := time.Duration(withinMinutes) * time.Minute
+
+	for _, t := range s.queue {
+		if t.Source != source || t.Type != taskType {
+			continue
+		}
+
+		d := t.NextExecutionTime.Sub(now)
+		if d < 0 {
+			d = -d
+		}
+
+		if d <= window {
+			return true
+		}
+	}
+
+	for _, t := range s.readyTasks {
+		if t.Source == source && t.Type == taskType {
+			return true
+		}
+	}
+
+	for _, t := range s.runningTasks {
+		if t.Source == source && t.Type == taskType {
+			return true
+		}
+	}
+
+	return false
+}
+
+// NoteExternalCompletion merges a cadenceKey's completion info learned some other way (today:
+// sourceManager.refreshStatus re-reading lastCompleteSnapshot off disk) into lastComplete, newest-wins:
+// never let a periodic disk-refresh clobber what Execute just wrote moments ago, and never let a stale
+// disk-refresh lose to a newer Execute write landing concurrently. Exists because lastComplete starts
+// empty on every process restart; without this, GetFutureTasks's natural-schedule anchor and a fresh
+// TaskVerify's Param["snapshotID"] would see nothing until the first task completes post-restart --
+// exactly the staleness class of bug this whole redesign exists to close, just moved to a new seam.
+func (s *taskScheduler) NoteExternalCompletion(key cadenceKey, info completionInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if existing, ok := s.lastComplete[key]; ok && !info.at.After(existing.at) {
+		return
+	}
+
+	s.lastComplete[key] = info
 }
