@@ -744,3 +744,55 @@ func (s *taskScheduler) GetFutureTasks(ctx context.Context, now time.Time, rt re
 
 	s.Admit(tasks)
 }
+
+// RequestManualOutcome is what RequestManual decided, so an API handler can show the right popup.
+type RequestManualOutcome int
+
+const (
+	ManualAdmitted RequestManualOutcome = iota
+	ManualPaused
+	ManualConflict
+)
+
+// manualConflictToleranceMinutes is the window RequestManual's Conflict pre-check uses.
+const manualConflictToleranceMinutes = 15
+
+// RequestManual is the UI-triggered manual "Snapshot now"/"Verify now" path. Rejects a paused source
+// first -- checked BEFORE Conflict, a distinct outcome/message -- then pre-checks Conflict within a
+// 15-minute window; on neither rejection, builds a Task (Origin: OriginManual, due now) and admits it
+// through the exact same classify+Admit gatekeeper every other origin uses.
+//
+// For TaskVerify, sets Param["snapshotID"] from the source's current last-complete snapshot (taskScheduler's
+// own lastComplete map) -- every Verify admission needs this to key correctly (see Task.key()'s doc
+// comment), not just the natural/follow-up ones GetFutureTasks/Execute build. Any snapshotID already in
+// param is overridden; param may be nil.
+func (s *taskScheduler) RequestManual(repo, source string, taskType TaskType, param map[string]string, paused bool, rt retryTierSettings) RequestManualOutcome {
+	if paused {
+		return ManualPaused
+	}
+
+	if s.Conflict(source, taskType, manualConflictToleranceMinutes) {
+		return ManualConflict
+	}
+
+	if param == nil {
+		param = map[string]string{}
+	}
+
+	if taskType == TaskVerify {
+		s.mu.Lock()
+		complete := s.lastComplete[cadenceKey{repo: repo, source: source, typ: TaskSnapshot}]
+		s.mu.Unlock()
+
+		if complete.manifest != nil {
+			param["snapshotID"] = string(complete.manifest.ID)
+		}
+	}
+
+	task := Task{Repo: repo, Source: source, Type: taskType, Origin: OriginManual, NextExecutionTime: clock.Now(), Param: param}
+	classify(&task, rt, func() (time.Duration, bool) { return 0, false }) // manual: classify zeroes budgets regardless; estimate is never consulted
+
+	s.Admit([]Task{task})
+
+	return ManualAdmitted
+}

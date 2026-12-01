@@ -642,6 +642,65 @@ func TestGetFutureTasksAdmitsMaintenanceFlooredByMinInterval(t *testing.T) {
 	require.Equal(t, now.Add(55*time.Minute), s.queue[key].NextExecutionTime, "floored to lastComplete+minMaintenanceInterval, not maintenance's own (stale) due time")
 }
 
+func TestRequestManualRejectsPausedBeforeConflict(t *testing.T) {
+	s, _ := newTestScheduler(t)
+
+	// a conflict would also apply here (nothing queued, so actually no conflict either) -- the point is
+	// that paused is checked first regardless, with its own distinct outcome.
+	outcome := s.RequestManual("r", "s", TaskSnapshot, nil, true, testRetryTierSettings())
+	require.Equal(t, ManualPaused, outcome)
+	require.Empty(t, s.queue, "a paused source's manual request must not be admitted")
+}
+
+func TestRequestManualRejectsConflict(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	setClock(t, now)
+
+	s.Admit([]Task{{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(5 * time.Minute)}})
+
+	outcome := s.RequestManual("r", "s", TaskSnapshot, nil, false, testRetryTierSettings())
+	require.Equal(t, ManualConflict, outcome)
+}
+
+func TestRequestManualAdmitsWithZeroRetryBudget(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	setClock(t, now)
+
+	outcome := s.RequestManual("r", "s", TaskSnapshot, nil, false, testRetryTierSettings())
+	require.Equal(t, ManualAdmitted, outcome)
+
+	task := s.queue[taskKey{repo: "r", source: "s", typ: TaskSnapshot}]
+	require.Equal(t, OriginManual, task.Origin)
+	require.Equal(t, now, task.NextExecutionTime)
+	require.Equal(t, RetryBudget{}, task.QuickRetries, "a manual task must never get automatic retries")
+}
+
+func TestRequestManualVerifySetsSnapshotIDFromLastComplete(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	setClock(t, time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC))
+
+	m := &snapshot.Manifest{}
+	m.ID = "latest-snap"
+	s.lastComplete[cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}] = completionInfo{manifest: m}
+
+	outcome := s.RequestManual("r", "s", TaskVerify, nil, false, testRetryTierSettings())
+	require.Equal(t, ManualAdmitted, outcome)
+
+	task := s.queue[taskKey{repo: "r", source: "s", typ: TaskVerify, target: "latest-snap"}]
+	require.Equal(t, "latest-snap", task.Param["snapshotID"])
+}
+
+func TestRequestManualVerifyWithNoCompleteSnapshotAdmitsWithEmptyTarget(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	setClock(t, time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC))
+
+	outcome := s.RequestManual("r", "s", TaskVerify, nil, false, testRetryTierSettings())
+	require.Equal(t, ManualAdmitted, outcome, "RequestManual itself doesn't gate on this -- nothing stops a manual verify request before there's anything to verify")
+	require.Contains(t, s.queue, taskKey{repo: "r", source: "s", typ: TaskVerify, target: ""})
+}
+
 func TestCadenceKeyNeverIncludesVerifyTarget(t *testing.T) {
 	v1 := Task{Repo: "r", Source: "s", Type: TaskVerify, Param: map[string]string{"snapshotID": "a"}}
 	v2 := Task{Repo: "r", Source: "s", Type: TaskVerify, Param: map[string]string{"snapshotID": "b"}}
