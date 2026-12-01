@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -154,11 +155,65 @@ func classify(t *Task, rt retryTierSettings, periodEstimate func() (time.Duratio
 	}
 }
 
+// taskSchedulerDeps are the real-server hooks taskScheduler needs, injected so the engine itself has zero
+// dependency on *Server and can be built and fully tested dark (see scheduler-design.md and this port's
+// staged plan). Every field defaults to a harmless no-op if left nil, so a test only has to set the ones
+// it actually exercises.
+type taskSchedulerDeps struct {
+	// pokeTimer is a non-blocking "re-evaluate now" signal -- wired in the real server to the existing
+	// Server.refreshScheduler/schedulerRefresh channel (already a buffered-size-1, select/default send;
+	// nothing new to invent here). Called while admitLocked still holds mu, so it must never itself block
+	// or try to take mu.
+	pokeTimer func()
+
+	// run performs the real attempt for a Type-dispatched task, called OUTSIDE mu -- the real attempt can
+	// take arbitrarily long and must never be made to hold the scheduler's lock. Returns the manifest a
+	// successful TaskSnapshot produced (nil for every other case, and for a failed TaskSnapshot).
+	run func(ctx context.Context, t Task) (*snapshot.Manifest, error)
+
+	// verifyNewDataEnabled reports whether a just-completed TaskSnapshot on this Repo+Source should get an
+	// automatic follow-up TaskVerify (today's AfterSnapshotVerify/VerifyNewData preference).
+	verifyNewDataEnabled func(repo, source string) bool
+
+	// classifyTask sets a freshly-built Task's retry budgets -- normally the package-level classify,
+	// wrapped with real retry-tier settings and a task-specific period estimate. Called by Execute for the
+	// one follow-up Verify it builds itself; GetFutureTasks and RequestManual call classify directly since
+	// they already have the settings/estimate in hand when they build a Task.
+	classifyTask func(t *Task)
+
+	// stableDeferralReason is Server.stableDeferralReason: a non-empty result means the OS won't reliably
+	// keep running right now (lid closed on battery, etc.) -- don't start this attempt. See Execute's own
+	// doc comment for why this check lives here, immediately before run(), rather than in GetFutureTasks.
+	stableDeferralReason func() string
+}
+
+func (d *taskSchedulerDeps) setDefaults() {
+	if d.pokeTimer == nil {
+		d.pokeTimer = func() {}
+	}
+
+	if d.run == nil {
+		d.run = func(context.Context, Task) (*snapshot.Manifest, error) { return nil, nil }
+	}
+
+	if d.verifyNewDataEnabled == nil {
+		d.verifyNewDataEnabled = func(string, string) bool { return false }
+	}
+
+	if d.classifyTask == nil {
+		d.classifyTask = func(*Task) {}
+	}
+
+	if d.stableDeferralReason == nil {
+		d.stableDeferralReason = func() string { return "" }
+	}
+}
+
 // taskScheduler is the single, centralized admission/execution engine for Snapshot, Verify, and
 // Maintenance tasks, replacing sourceManager's and srvMaintenance's separate dispatch. See
 // scheduler-design.md. mu guards every field below it; there is no other locking inside this type --
-// everything that isn't mu itself is either immutable after construction (pokeTimer, run) or only ever
-// touched under mu.
+// everything that isn't mu itself is either immutable after construction (deps, baseCtx, cancel) or only
+// ever touched under mu.
 type taskScheduler struct {
 	mu sync.Mutex
 
@@ -174,22 +229,36 @@ type taskScheduler struct {
 	// +checklocks:mu
 	lastComplete map[cadenceKey]completionInfo
 
-	// pokeTimer is a non-blocking "re-evaluate now" signal -- wired in the real server to the existing
-	// Server.refreshScheduler/schedulerRefresh channel (already a buffered-size-1, select/default send;
-	// nothing new to invent here). Called while admitLocked still holds mu, so it must never itself block
-	// or try to take mu.
-	pokeTimer func()
+	deps taskSchedulerDeps
+
+	// baseCtx is the context every Execute goroutine's real attempt runs under; cancel stops every
+	// in-flight attempt at once on shutdown -- there's no fixed worker pool to shut down instead (see
+	// ExecuteTask's doc comment for why there's no pool at all).
+	baseCtx context.Context //nolint:containedctx
+	cancel  context.CancelFunc
 }
 
-// newTaskScheduler builds an empty taskScheduler. pokeTimer must be non-blocking (see its doc comment).
-func newTaskScheduler(pokeTimer func()) *taskScheduler {
+// newTaskScheduler builds an empty taskScheduler. ctx is the parent for every attempt's context; call
+// Stop to cancel them all (e.g. from Server.Close).
+func newTaskScheduler(ctx context.Context, deps taskSchedulerDeps) *taskScheduler {
+	deps.setDefaults()
+
+	baseCtx, cancel := context.WithCancel(ctx)
+
 	return &taskScheduler{
 		queue:         map[taskKey]Task{},
 		runningTasks:  map[taskKey]Task{},
 		lastAttempted: map[cadenceKey]time.Time{},
 		lastComplete:  map[cadenceKey]completionInfo{},
-		pokeTimer:     pokeTimer,
+		deps:          deps,
+		baseCtx:       baseCtx,
+		cancel:        cancel,
 	}
+}
+
+// Stop cancels every in-flight Execute goroutine's context. Safe to call once, from Server.Close.
+func (s *taskScheduler) Stop() {
+	s.cancel()
 }
 
 // Admit is the one rule every task, every origin, follows: at most one Task per key(), across
@@ -233,14 +302,14 @@ func (s *taskScheduler) admitLocked(t Task) {
 		if t.NextExecutionTime.Before(e.NextExecutionTime) {
 			e.NextExecutionTime = t.NextExecutionTime
 			s.queue[key] = e
-			s.pokeTimer()
+			s.deps.pokeTimer()
 		}
 
 		return
 	}
 
 	s.queue[key] = t
-	s.pokeTimer()
+	s.deps.pokeTimer()
 }
 
 // +checklocksread:mu
@@ -313,4 +382,144 @@ func (s *taskScheduler) NoteExternalCompletion(key cadenceKey, info completionIn
 	}
 
 	s.lastComplete[key] = info
+}
+
+// ExecuteTask is the one registered scheduler.Item's fire callback: drains every queue entry whose
+// NextExecutionTime has arrived into readyTasks under one lock acquisition, then spawns exactly one
+// goroutine per drained entry to run it.
+//
+// Deliberately no fixed worker pool. A pool is a SECOND concurrency limiter stacked on top of the real
+// per-type gates (beginUpload/maxParallelSnapshots for Snapshot, snapVerifs.turn() one-at-a-time for
+// Verify) -- and a worker blocked inside one of those gates still occupies a pool slot. Concretely: a
+// pool of 2 plus three ready Verifies means both workers can end up blocked inside the Verify gate,
+// leaving a due Snapshot with a free upload slot and no worker left to run it. One goroutine per task,
+// no pool, lets the real gates alone be the limiter -- spawning more goroutines than there are drained
+// entries is harmless; the extra ones just find nothing left in readyTasks and return.
+func (s *taskScheduler) ExecuteTask() {
+	s.mu.Lock()
+
+	now := clock.Now()
+
+	var due []Task
+
+	for key, t := range s.queue {
+		if !t.NextExecutionTime.After(now) {
+			due = append(due, t)
+			delete(s.queue, key)
+		}
+	}
+
+	s.readyTasks = append(s.readyTasks, due...)
+
+	s.mu.Unlock()
+
+	for range due {
+		go s.Execute()
+	}
+}
+
+// +checklocks:mu
+func (s *taskScheduler) popReadyLocked() (Task, bool) {
+	if len(s.readyTasks) == 0 {
+		return Task{}, false
+	}
+
+	t := s.readyTasks[0]
+	s.readyTasks = s.readyTasks[1:]
+
+	return t, true
+}
+
+// Execute is one spawned goroutine's full body. Pops its own entry from readyTasks (first-come; a lost
+// race -- more goroutines spawned than entries drained -- just finds nothing and returns harmlessly),
+// then runs it and records the outcome.
+//
+// Marks the task "running" immediately after popping, in the SAME lock acquisition as the pop, even
+// before the stable-deferral recheck below runs -- closing a window that would otherwise exist for the
+// whole (possibly ~30s) recheck: with the task in neither readyTasks nor runningTasks, a concurrent
+// GetFutureTasks/Admit for the same key would see "no match anywhere" and insert a second, duplicate
+// entry into queue, breaking the "at most one Task per key(), ever" invariant.
+//
+// The stable-deferral recheck (deps.stableDeferralReason, Server.stableDeferralReason in the real
+// server) happens here, immediately before run(), rather than in GetFutureTasks's periodic admission
+// pass -- deliberately relocated from the old per-trigger call sites (scheduleAutomaticSnapshot/Verify,
+// srvMaintenance.trigger), which each fired directly off internal/scheduler's timer. GetFutureTasks now
+// runs on its own period, independent of when a task's timer actually fires; a deferral decided there
+// could go stale by the time ExecuteTask/Execute actually pop the task, which is exactly the kind of
+// staleness the real stableDeferralReason's 30-second double-check exists to close (a DarkWake blip a
+// few seconds long, sandwiched between long sleeps). Applies uniformly to all three TaskTypes --
+// Maintenance already got this check at its own old trigger site, so nothing changes for it except where
+// the check now lives. A deferred task is NOT counted as attempted (lastAttempted is not written) --
+// matching the old srvMaintenance.trigger's deferral path, which deliberately skips beforeRun() for the
+// same reason: nothing actually ran.
+//
+// The runningTasks delete and any same-key retry re-admission after a real attempt happen under ONE lock
+// acquisition -- see admitLocked's doc comment for why two separate acquisitions would reopen the exact
+// race this design exists to close.
+func (s *taskScheduler) Execute() {
+	s.mu.Lock()
+
+	task, ok := s.popReadyLocked()
+	if !ok {
+		s.mu.Unlock()
+		return
+	}
+
+	key := task.key()
+	s.runningTasks[key] = task
+
+	s.mu.Unlock()
+
+	if reason := s.deps.stableDeferralReason(); reason != "" {
+		task.NextExecutionTime = deferredRecheckAt(clock.Now())
+
+		s.mu.Lock()
+		delete(s.runningTasks, key)
+		s.admitLocked(task)
+		s.mu.Unlock()
+
+		return
+	}
+
+	cKey := cadenceKey{repo: task.Repo, source: task.Source, typ: task.Type}
+
+	s.mu.Lock()
+	s.lastAttempted[cKey] = clock.Now()
+	s.mu.Unlock()
+
+	manifest, err := s.deps.run(s.baseCtx, task)
+
+	s.mu.Lock()
+
+	delete(s.runningTasks, key)
+
+	if err == nil {
+		s.lastComplete[cKey] = completionInfo{at: clock.Now(), manifest: manifest}
+	} else if budget, ok := task.TakeRetry(); ok {
+		task.NextExecutionTime = clock.Now().Add(time.Duration(budget.IntervalMinutes) * time.Minute)
+		s.admitLocked(task)
+	}
+
+	s.mu.Unlock()
+
+	if err == nil && task.Type == TaskSnapshot && manifest != nil && s.deps.verifyNewDataEnabled(task.Repo, task.Source) {
+		verifyTask := buildFollowupVerify(task, manifest)
+		s.deps.classifyTask(&verifyTask)
+		s.Admit([]Task{verifyTask}) // a DIFFERENT key than the one just removed above -- never shares a slot with it
+	}
+}
+
+// buildFollowupVerify builds the automatic post-snapshot Verify admitted after a successful TaskSnapshot
+// (today's AfterSnapshotVerify/VerifyNewData). Origin: OriginFollowup -- unlike a manual task, this still
+// participates in retry classification normally; nothing in the design or the old code says a follow-up
+// verify shouldn't retry like any other scheduled task.
+func buildFollowupVerify(completed Task, manifest *snapshot.Manifest) Task {
+	return Task{
+		Repo:              completed.Repo,
+		Source:            completed.Source,
+		Type:              TaskVerify,
+		Origin:            OriginFollowup,
+		NextExecutionTime: clock.Now(),
+		Param:             map[string]string{"snapshotID": string(manifest.ID)},
+	}
 }

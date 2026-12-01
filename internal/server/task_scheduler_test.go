@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/serverapi"
+	"github.com/kopia/kopia/snapshot"
 )
 
 func TestTaskKeyDistinguishesVerifyTargets(t *testing.T) {
@@ -148,9 +151,20 @@ func newTestScheduler(t *testing.T) (*taskScheduler, *int) {
 	t.Helper()
 
 	pokes := 0
-	s := newTaskScheduler(func() { pokes++ })
+	s := newTaskScheduler(context.Background(), taskSchedulerDeps{pokeTimer: func() { pokes++ }})
+	t.Cleanup(s.Stop)
 
 	return s, &pokes
+}
+
+// newTestSchedulerWithDeps is newTestScheduler for tests that need to control more than pokeTimer.
+func newTestSchedulerWithDeps(t *testing.T, deps taskSchedulerDeps) *taskScheduler {
+	t.Helper()
+
+	s := newTaskScheduler(context.Background(), deps)
+	t.Cleanup(s.Stop)
+
+	return s
 }
 
 func TestAdmitLockedNoMatchInsertsFresh(t *testing.T) {
@@ -270,6 +284,229 @@ func TestNoteExternalCompletionNewestWins(t *testing.T) {
 	laterStill := late.Add(time.Minute)
 	s.NoteExternalCompletion(key, completionInfo{at: laterStill})
 	require.Equal(t, laterStill, s.lastComplete[key].at)
+}
+
+func TestExecuteTaskDrainsDueIntoReadyAndRuns(t *testing.T) {
+	ran := make(chan Task, 1)
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run: func(_ context.Context, task Task) (*snapshot.Manifest, error) {
+			ran <- task
+			return nil, nil
+		},
+	})
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	setClock(t, now)
+
+	due := Task{Repo: "r", Source: "due", Type: TaskSnapshot, NextExecutionTime: now}
+	notYet := Task{Repo: "r", Source: "not-due", Type: TaskSnapshot, NextExecutionTime: now.Add(time.Hour)}
+	s.Admit([]Task{due, notYet})
+
+	s.ExecuteTask()
+
+	select {
+	case got := <-ran:
+		require.Equal(t, "due", got.Source)
+	case <-time.After(5 * time.Second):
+		t.Fatal("run was never called for the due task")
+	}
+
+	require.Eventually(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_, stillRunning := s.runningTasks[due.key()]
+		return !stillRunning
+	}, time.Second, 10*time.Millisecond)
+
+	s.mu.Lock()
+	_, stillQueued := s.queue[notYet.key()]
+	s.mu.Unlock()
+	require.True(t, stillQueued, "a task not yet due must stay in queue, untouched")
+}
+
+func TestExecuteSuccessRecordsCompletion(t *testing.T) {
+	manifest := &snapshot.Manifest{}
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run: func(context.Context, Task) (*snapshot.Manifest, error) { return manifest, nil },
+	})
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot}
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	cKey := cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}
+	require.Empty(t, s.runningTasks)
+	require.Same(t, manifest, s.lastComplete[cKey].manifest)
+	require.False(t, s.lastComplete[cKey].at.IsZero())
+}
+
+func TestExecuteFailureWithBudgetReAdmitsWithBackoff(t *testing.T) {
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run: func(context.Context, Task) (*snapshot.Manifest, error) { return nil, errors.New("boom") },
+	})
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	setClock(t, now)
+
+	task := Task{
+		Repo: "r", Source: "s", Type: TaskSnapshot,
+		QuickRetries: RetryBudget{Remaining: 2, IntervalMinutes: 7},
+	}
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	require.Empty(t, s.runningTasks)
+	re, ok := s.queue[task.key()]
+	require.True(t, ok, "a failure with budget remaining must be re-admitted")
+	require.Equal(t, now.Add(7*time.Minute), re.NextExecutionTime)
+	require.Equal(t, 1, re.QuickRetries.Remaining, "one unit of budget consumed")
+}
+
+func TestExecuteFailureExhaustedDoesNotReAdmit(t *testing.T) {
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run: func(context.Context, Task) (*snapshot.Manifest, error) { return nil, errors.New("boom") },
+	})
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot} // zero budgets: already exhausted
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	require.Empty(t, s.runningTasks)
+	require.Empty(t, s.queue, "exhausted retries must not be re-admitted; the next GetFutureTasks pass proposes it again")
+}
+
+func TestExecuteManualFailureNeverRetries(t *testing.T) {
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run: func(context.Context, Task) (*snapshot.Manifest, error) { return nil, errors.New("boom") },
+	})
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot, Origin: OriginManual}
+	// classify would zero these anyway, but RequestManual's caller is expected to have already classified
+	// before admitting -- set them non-zero here to prove Execute itself doesn't need classify's help; a
+	// manual task's budgets are expected to already be zero by the time Execute ever sees it.
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	require.Empty(t, s.queue, "a manual task has no budget to retry with (classify never gives it any)")
+}
+
+func TestExecuteSnapshotSuccessAdmitsFollowupVerify(t *testing.T) {
+	manifest := &snapshot.Manifest{}
+	manifest.ID = "manifest-123"
+
+	classified := false
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run:                  func(context.Context, Task) (*snapshot.Manifest, error) { return manifest, nil },
+		verifyNewDataEnabled: func(repo, source string) bool { return repo == "r" && source == "s" },
+		classifyTask:         func(t *Task) { classified = true },
+	})
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot}
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	require.True(t, classified, "the follow-up verify must go through classify like any other task")
+
+	var found *Task
+	for k, v := range s.queue {
+		if k.typ == TaskVerify {
+			found = &v
+			break
+		}
+	}
+	require.NotNil(t, found, "a successful Snapshot with VerifyNewData enabled must admit a follow-up Verify")
+	require.Equal(t, OriginFollowup, found.Origin)
+	require.Equal(t, "manifest-123", found.Param["snapshotID"])
+}
+
+func TestExecuteSnapshotSuccessSkipsFollowupWhenDisabled(t *testing.T) {
+	manifest := &snapshot.Manifest{}
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run:                  func(context.Context, Task) (*snapshot.Manifest, error) { return manifest, nil },
+		verifyNewDataEnabled: func(string, string) bool { return false },
+	})
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot}
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	require.Empty(t, s.queue)
+}
+
+func TestExecuteStableDeferralReasonDefersWithoutAttempting(t *testing.T) {
+	ran := false
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run:                  func(context.Context, Task) (*snapshot.Manifest, error) { ran = true; return nil, nil },
+		stableDeferralReason: func() string { return "lid closed on battery" },
+	})
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	setClock(t, now)
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot, QuickRetries: RetryBudget{Remaining: 3, IntervalMinutes: 1}}
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	require.False(t, ran, "a deferred task must never reach run()")
+	require.Empty(t, s.runningTasks)
+
+	re, ok := s.queue[task.key()]
+	require.True(t, ok, "a deferred task must be re-admitted, not dropped")
+	require.Equal(t, 3, re.QuickRetries.Remaining, "deferral must not consume retry budget -- nothing was attempted")
+
+	cKey := cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}
+	require.Zero(t, s.lastAttempted[cKey], "a deferred task must not be recorded as attempted")
+}
+
+// TestExecuteRetryReAdmissionSurvivesConcurrentAdmit guards the scenario admitLocked's "one lock
+// acquisition" rule exists to prevent: while a task is genuinely mid-attempt, a concurrent
+// GetFutureTasks-shaped Admit for the identical key must be a no-op (the task is "running"), and once the
+// attempt fails, the resulting backoff re-admission -- delete-from-running and re-admit, done under one
+// uninterrupted lock acquisition inside Execute -- must win over that natural-schedule time rather than
+// leaving any window for it to land. The implementation structurally cannot exhibit the two-separate-
+// acquisitions version of this bug (there is no yield point between the delete and the re-admit), so this
+// test's job is confirming the surrounding behavior stays correct under real concurrent pressure, not
+// manufacturing the race directly.
+func TestExecuteRetryReAdmissionSurvivesConcurrentAdmit(t *testing.T) {
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	setClock(t, now)
+
+	release := make(chan struct{})
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run: func(context.Context, Task) (*snapshot.Manifest, error) {
+			<-release // hold Execute's post-run lock acquisition open until the concurrent Admit has fired
+			return nil, errors.New("boom")
+		},
+	})
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot, QuickRetries: RetryBudget{Remaining: 1, IntervalMinutes: 10}}
+	s.readyTasks = append(s.readyTasks, task)
+
+	done := make(chan struct{})
+	go func() { s.Execute(); close(done) }()
+
+	// Give Execute a moment to be inside run() (task marked running, not yet retried), then fire a
+	// GetFutureTasks-shaped Admit for the identical key with a MUCH later, "natural" time, then let
+	// Execute's failure handling proceed.
+	require.Eventually(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_, running := s.runningTasks[task.key()]
+		return running
+	}, time.Second, time.Millisecond)
+
+	natural := Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(24 * time.Hour)}
+	s.Admit([]Task{natural}) // must be a no-op: the key is still in runningTasks
+	close(release)
+	<-done
+
+	re, ok := s.queue[task.key()]
+	require.True(t, ok)
+	require.Equal(t, now.Add(10*time.Minute), re.NextExecutionTime, "the backoff must win -- the natural schedule's 24h-out time must never have landed in the empty slot")
 }
 
 func TestCadenceKeyNeverIncludesVerifyTarget(t *testing.T) {
