@@ -132,9 +132,9 @@ func (s *Server) emitTaskOutcome(ctx context.Context, err error, willExhaustRetr
 // executeScheduledTask runs one scheduled attempt -- Snapshot, Verify, or Maintenance -- through the one
 // shape all three share: keep the Mac awake for its duration, mark that an attempt is starting now (a no-op
 // where the caller's own run function already does this itself, see runSnapshotTask), run it, then make the
-// one shared alert decision on the result (emitTaskOutcome). Each kind's own scheduling bookkeeping on the
-// result -- retry-tier advanceRetryState for Snapshot/Verify, Maintenance's afterFailedRun/cache refresh --
-// stays the caller's job; this only returns err for that purpose.
+// one shared alert decision on the result (emitTaskOutcome). Retry bookkeeping on the result -- TakeRetry,
+// re-admission with backoff -- is taskScheduler.Execute's job now (task_scheduler.go), one level up from
+// here; this only returns err for that purpose.
 func (s *Server) executeScheduledTask(ctx context.Context, markAttempted func(), willExhaustRetriesOnFailure bool, attempt func(context.Context) error, failureEvent notifyhub.Event) error {
 	defer s.keepAwake(ctx)()
 

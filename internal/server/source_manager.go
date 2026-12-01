@@ -7,9 +7,7 @@ import (
 
 	"github.com/pkg/errors"
 
-	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/fs/localfs"
-	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/uitask"
 	"github.com/kopia/kopia/notification/notifydata"
@@ -23,40 +21,22 @@ const (
 	refreshTimeout = 30 * time.Second // max amount of time to refresh a single source
 )
 
+// sourceManagerServerInterface is sourceManager's view of *Server: scheduling the actual attempts and
+// their due-time math live in taskScheduler now (task_scheduler.go) -- sourceManager keeps only pause
+// state, status reporting, and the policy/last-complete-snapshot reads taskScheduler's run/GetFutureTasks
+// resolve fresh at execution/admission time (see Server.runTask, Server.futureSourceInputsLocked).
 type sourceManagerServerInterface interface {
-	runSnapshotTask(ctx context.Context, id string, src snapshot.SourceInfo, rep repo.Repository, willExhaustRetriesOnFailure bool, inner func(ctx context.Context, ctrl uitask.Controller, result *notifydata.ManifestWithError) error) error
-	// runVerifyTask is runSnapshotTask's Verify counterpart: the scheduled-verify call site's single entry
-	// point into the shared start/notify flow -- see its doc comment in snapshot_verify_run.go.
-	runVerifyTask(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64, src string, willExhaustRetriesOnFailure bool, markAttempted func()) error
 	refreshScheduler(reason string)
-	// lastVerificationTime returns when src was last verified in mode's bucket ("new" is its own bucket,
-	// sample and full share one), so a periodic verify schedule knows whether it's due.
-	lastVerificationTime(id string, src snapshot.SourceInfo, mode string) (time.Time, bool)
-	// retryTierSettings resolves the current often/occasional retry-tier preferences. See docs/retry-tiers.md.
-	retryTierSettings() retryTierSettings
 	// deferralReason reports why a scheduled snapshot/verify that is otherwise due right now should
 	// instead be held back -- see power.go. Empty when there is nothing to defer for.
 	deferralReason() string
-	// stableDeferralReason is deferralReason, but used only at the moment a scheduled snapshot/verify is
-	// actually about to start -- see power.go's stableDeferralReason.
-	stableDeferralReason() string
-}
-
-// requestKind is which of a source's two scheduled background jobs a scheduledRequest is for.
-type requestKind int
-
-const (
-	requestSnapshot requestKind = iota
-	requestVerify
-)
-
-// scheduledRequest is the one shape every background attempt for a source goes through, whatever triggered
-// it: the scheduler hitting a due time (automatic) or an explicit user action (manual, scheduled==false,
-// never auto-retried). See runLocal and runAttempt -- there is exactly one place per source that actually
-// executes one of these.
-type scheduledRequest struct {
-	kind      requestKind
-	scheduled bool
+	// nextTaskTime returns repo+source+typ's next-execution time from taskScheduler's own queue, for
+	// Status() to surface -- see taskScheduler.NextTaskTime's doc comment.
+	nextTaskTime(repo, source string, typ TaskType) (time.Time, bool)
+	// requestManualSnapshot is the UI-triggered "Snapshot now" path -- taskScheduler.RequestManual for
+	// TaskSnapshot, with this source's current paused state supplied by the caller (sourceManager, not
+	// taskScheduler, is what tracks it).
+	requestManualSnapshot(id string, src snapshot.SourceInfo, paused bool)
 }
 
 // sourceManager manages the state machine of each source
@@ -72,14 +52,11 @@ type sourceManager struct {
 
 	server sourceManagerServerInterface
 
-	id     string // the connected-repo id this source manager belongs to (see runSnapshotTask)
+	id     string // the connected-repo id this source manager belongs to (see Server.runTask)
 	src    snapshot.SourceInfo
 	rep    repo.Repository
 	closed chan struct{}
-	// requests carries every scheduled or manual Snapshot/Verify request for this source; runLocal is the
-	// only reader, so at most one ever executes at a time.
-	requests chan scheduledRequest
-	wg       sync.WaitGroup
+	wg     sync.WaitGroup
 
 	sourceMutex sync.RWMutex
 	// +checklocks:sourceMutex
@@ -101,34 +78,14 @@ type sourceManager struct {
 	// +checklocks:sourceMutex
 	currentTask string
 	// +checklocks:sourceMutex
-	lastAttemptedSnapshotTime fs.UTCTimestamp
-	// +checklocks:sourceMutex
-	// lastAttemptedVerifyTime is the Snapshot-side lastAttemptedSnapshotTime's counterpart for Verify: set
-	// before every scheduled verify attempt (success or failure), so the schedule computation always
-	// advances past "now" after an attempt instead of treating a stale last-success as still overdue
-	// indefinitely. See docs/retry-tiers.md.
-	lastAttemptedVerifyTime time.Time
-	// +checklocks:sourceMutex
-	// snapshotRetry and verifyRetry are each kind's retry-tier cycle, if one is in progress. See
-	// docs/retry-tiers.md and advanceRetryState/retryDueTime (retry_tier.go).
-	snapshotRetry retryState
-	// +checklocks:sourceMutex
-	verifyRetry retryState
-	// +checklocks:sourceMutex
 	isReadOnly bool
-	// +checklocks:sourceMutex
-	// snapshotInProgress and verifyInProgress are set for the duration of an actual attempt, so the next-due
-	// computation -- which is never cached, just computed fresh on every ask -- reports "not due" instead of
-	// judging this source overdue off state that predates the attempt in flight, and arming another one
-	// before this one even finishes.
-	snapshotInProgress bool
-	// +checklocks:sourceMutex
-	verifyInProgress bool
 	// +checklocks:sourceMutex
 	// lastRunAt is when a snapshot attempt last finished successfully, whether or not it saved a new
 	// manifest -- IgnoreIdenticalSnapshots (see snapshotInternal) can finish a run without one. The health
 	// check's freshness test uses this (lastRun) instead of the newest manifest alone, so a source that is
-	// running on schedule and correctly finding nothing new to capture is never mistaken for stale.
+	// running on schedule and correctly finding nothing new to capture is never mistaken for stale. Set by
+	// Server.runTask after a successful TaskSnapshot -- the one place that still advances it now that
+	// runAttempt (which used to) is gone.
 	lastRunAt time.Time
 
 	progress *upload.CountingUploadProgress
@@ -143,19 +100,39 @@ func (s *sourceManager) lastRun() time.Time {
 	return s.lastRunAt
 }
 
+// setLastRunAt records that a snapshot attempt for this source just finished successfully -- see
+// lastRunAt's own doc comment. Called by Server.runTask.
+func (s *sourceManager) setLastRunAt(t time.Time) {
+	s.sourceMutex.Lock()
+	defer s.sourceMutex.Unlock()
+
+	s.lastRunAt = t
+}
+
+// Status reports this source's current state. NextSnapshotTime/DeferredReason are a passive read of
+// taskScheduler's own queue (Server.nextTaskTime/taskScheduler.NextTaskTime) rather than a second
+// computation of their own -- the "Future tab is a passive view over queue" principle applied to this one
+// pre-existing field too. DeferredReason reflects the current, live power/lid state whenever there's a
+// next time to report at all, not whether this specific queued time happened to be computed under a
+// deferral (deferIfDue always resolves to a future time by construction, so that distinction can't be
+// recovered from the stored time alone).
 func (s *sourceManager) Status() *serverapi.SourceStatus {
 	s.sourceMutex.RLock()
 	defer s.sourceMutex.RUnlock()
 
-	nextSnapshotTime, deferredReason := s.findClosestNextSnapshotTimeReadLocked()
-
 	st := &serverapi.SourceStatus{
 		Source:           s.src,
 		Status:           s.state,
-		NextSnapshotTime: nextSnapshotTime,
-		DeferredReason:   deferredReason,
 		SchedulingPolicy: s.pol,
 		LastSnapshot:     s.lastSnapshot,
+	}
+
+	if t, ok := s.server.nextTaskTime(s.id, s.src.String(), TaskSnapshot); ok {
+		st.NextSnapshotTime = &t
+
+		if reason := s.server.deferralReason(); reason != "" {
+			st.DeferredReason = reason
+		}
 	}
 
 	if st.Status == "UPLOADING" {
@@ -176,53 +153,11 @@ func (s *sourceManager) setStatus(stat string) {
 	s.state = stat
 }
 
-func (s *sourceManager) setSnapshotInProgress(v bool) {
-	s.sourceMutex.Lock()
-	defer s.sourceMutex.Unlock()
-
-	s.snapshotInProgress = v
-}
-
-func (s *sourceManager) setVerifyInProgress(v bool) {
-	s.sourceMutex.Lock()
-	defer s.sourceMutex.Unlock()
-
-	s.verifyInProgress = v
-}
-
 func (s *sourceManager) isPaused() bool {
 	s.sourceMutex.RLock()
 	defer s.sourceMutex.RUnlock()
 
 	return s.paused
-}
-
-// getNextSnapshotTime computes this source's next snapshot due time fresh, from current policy and attempt
-// state -- never cached, so there is nothing that can go stale between calls. ok is false when nothing is
-// currently due to be scheduled (paused, an upload already in flight, or no real schedule).
-func (s *sourceManager) getNextSnapshotTime() (time.Time, bool) {
-	s.sourceMutex.RLock()
-	defer s.sourceMutex.RUnlock()
-
-	t, _ := s.findClosestNextSnapshotTimeReadLocked()
-	if t == nil {
-		return time.Time{}, false
-	}
-
-	return *t, true
-}
-
-// getNextVerifyTime is getNextSnapshotTime's Verify counterpart.
-func (s *sourceManager) getNextVerifyTime() (time.Time, bool) {
-	s.sourceMutex.RLock()
-	defer s.sourceMutex.RUnlock()
-
-	t, _ := s.findClosestNextVerifyTimeReadLocked()
-	if t == nil {
-		return time.Time{}, false
-	}
-
-	return *t, true
 }
 
 func (s *sourceManager) setCurrentTaskID(taskID string) {
@@ -252,119 +187,29 @@ func (s *sourceManager) start(ctx context.Context, isLocal bool) {
 	go s.run(ctx, isLocal)
 }
 
+// run no longer executes scheduled attempts itself -- taskScheduler does that centrally now, resolving
+// this sourceManager fresh at execution time (Server.runTask). This just reports status and blocks until
+// stopped, the same shape the old runReadOnly already had for a non-local source.
 func (s *sourceManager) run(ctx context.Context, isLocal bool) {
-	// make sure we run in a detached context, which ignores outside cancellation and deadline.
-	ctx = context.WithoutCancel(ctx)
-
-	s.setStatus("INITIALIZING")
-	defer s.setStatus("STOPPED")
-
 	s.wg.Add(1)
 	defer s.wg.Done()
 
 	if isLocal {
-		s.runLocal(ctx)
-	} else {
-		s.runReadOnly()
-	}
-}
-
-// runLocal is the one place a source's background work actually executes: one request at a time, off the
-// requests channel, for as long as the source manager is running.
-func (s *sourceManager) runLocal(ctx context.Context) {
-	if s.isPaused() {
-		s.setStatus("PAUSED")
-	} else {
-		s.setStatus("IDLE")
-	}
-
-	for {
-		select {
-		case <-s.closed:
-			return
-
-		case req := <-s.requests:
-			if s.isPaused() {
-				s.setStatus("PAUSED")
-				s.clearInProgress(req.kind)
-
-				continue
-			}
-
-			s.setStatus("PENDING")
-
-			switch req.kind {
-			case requestSnapshot:
-				s.runScheduledSnapshot(ctx, req.scheduled)
-			case requestVerify:
-				s.runScheduledVerify(ctx, req.scheduled)
-			}
-
+		if s.isPaused() {
+			s.setStatus("PAUSED")
+		} else {
 			s.setStatus("IDLE")
 		}
-	}
-}
-
-// runAttempt is the one place a retry-tier cycle advances, for both Snapshot and Verify: preview whether a
-// failure of the upcoming attempt would exhaust the retry-tier cycle (so attempt can tell a caller that
-// still has a retry queued apart from one that's genuinely out of automatic retries -- see
-// wouldExhaustOnFailure), run attempt(), then update retry's cycle for real (see advanceRetryState), refresh
-// this source's cached policy/snapshot state, and nudge the scheduler so whatever the next due time now is
-// takes effect immediately.
-func (s *sourceManager) runAttempt(ctx context.Context, kind string, scheduled bool, retry *retryState, periodEstimateReadLocked func(time.Time) (time.Duration, bool), attempt func(ctx context.Context, willExhaustRetriesOnFailure bool) error) {
-	periodEstimate := func() (time.Duration, bool) {
-		return periodEstimateReadLocked(clock.Now())
+	} else {
+		s.sourceMutex.Lock()
+		s.isReadOnly = true
+		s.sourceMutex.Unlock()
+		s.setStatus("REMOTE")
 	}
 
-	s.sourceMutex.RLock()
-	rs := *retry
-	s.sourceMutex.RUnlock()
+	<-s.closed
 
-	willExhaust := wouldExhaustOnFailure(rs, s.server.retryTierSettings(), scheduled, periodEstimate)
-
-	err := attempt(ctx, willExhaust)
-	if err != nil {
-		userLog(ctx).Errorf("%s error: %v", kind, err)
-	}
-
-	s.sourceMutex.Lock()
-	*retry = advanceRetryState(*retry, s.server.retryTierSettings(), err != nil, scheduled, periodEstimate)
-	if kind == "snapshot" && err == nil {
-		s.lastRunAt = clock.Now()
-	}
-	s.sourceMutex.Unlock()
-
-	s.refreshStatus(ctx)
-	s.server.refreshScheduler(kind + " finished")
-}
-
-// runScheduledSnapshot handles one dequeued snapshot request. snapshotInProgress is already true -- schedule()
-// set it atomically, on the scheduler's own calling goroutine, at the moment it decided to enqueue this very
-// request -- so this only ever has to clear it again once the attempt is over.
-func (s *sourceManager) runScheduledSnapshot(ctx context.Context, scheduled bool) {
-	defer s.setSnapshotInProgress(false)
-
-	s.runAttempt(ctx, "snapshot", scheduled, &s.snapshotRetry, s.snapshotPeriodEstimateReadLocked, func(ctx context.Context, willExhaust bool) error {
-		return s.server.runSnapshotTask(ctx, s.id, s.src, s.rep, willExhaust, s.snapshotInternal)
-	})
-}
-
-// runScheduledVerify is runScheduledSnapshot's Verify counterpart. verifyInProgress is already true, set the
-// same way by schedule().
-func (s *sourceManager) runScheduledVerify(ctx context.Context, scheduled bool) {
-	defer s.setVerifyInProgress(false)
-
-	s.sourceMutex.RLock()
-	m, mode, percent := s.lastCompleteSnapshot, s.verifyPol.EffectiveMode(), s.verifyPol.EffectivePercent()
-	s.sourceMutex.RUnlock()
-
-	if m == nil {
-		return
-	}
-
-	s.runAttempt(ctx, "verify", scheduled, &s.verifyRetry, s.verifyPeriodEstimateReadLocked, func(ctx context.Context, willExhaust bool) error {
-		return s.server.runVerifyTask(ctx, s.id, s.rep, m, mode, percent, s.src.Path, willExhaust, s.markVerifyAttempted)
-	})
+	s.setStatus("STOPPED")
 }
 
 func (s *sourceManager) isRunningReadOnly() bool {
@@ -374,105 +219,11 @@ func (s *sourceManager) isRunningReadOnly() bool {
 	return s.isReadOnly
 }
 
-func (s *sourceManager) runReadOnly() {
-	s.sourceMutex.Lock()
-	s.isReadOnly = true
-	s.sourceMutex.Unlock()
-	s.setStatus("REMOTE")
-
-	// wait until closed
-	<-s.closed
-}
-
-// schedule queues a request for this source -- scheduled (eligible for the retry-tier burst on failure) or
-// manual (never retried).
-//
-// Marks the relevant in-progress flag true as part of this same call, under sourceMutex, before sending --
-// not after runLocal eventually dequeues the request on its own goroutine. The due-time computation
-// (findClosestNextSnapshotTimeReadLocked / ...VerifyTimeReadLocked) already treats that flag as "not due",
-// which is what actually de-duplicates a repeat trigger; the old check (is a request already sitting
-// unconsumed in the channel) only closed that window while something was still buffered, not in the gap
-// between it being dequeued and the flag being set, which is wide enough in practice to let a genuine
-// second request through -- confirmed live: the scheduler fired "snapshot /Applications" twice, 533
-// microseconds apart, because the flag hadn't been set yet when it polled a second time. Doing the
-// check-and-set here, on the scheduler's own goroutine, closes that gap to zero.
-func (s *sourceManager) schedule(kind requestKind, scheduled bool) {
-	s.sourceMutex.Lock()
-
-	if s.inProgressLocked(kind) {
-		s.sourceMutex.Unlock()
-		return
-	}
-
-	s.setInProgressLocked(kind, true)
-	s.sourceMutex.Unlock()
-
-	select {
-	case s.requests <- scheduledRequest{kind: kind, scheduled: scheduled}:
-	default:
-		// the channel has a slot per kind (see newSourceManager), so this should not happen; if it ever
-		// does, undo the flag so a future legitimate trigger isn't wedged off forever.
-		s.clearInProgress(kind)
-	}
-}
-
-// +checklocks:s.sourceMutex
-func (s *sourceManager) inProgressLocked(kind requestKind) bool {
-	if kind == requestVerify {
-		return s.verifyInProgress
-	}
-
-	return s.snapshotInProgress
-}
-
-// +checklocks:s.sourceMutex
-func (s *sourceManager) setInProgressLocked(kind requestKind, v bool) {
-	if kind == requestVerify {
-		s.verifyInProgress = v
-	} else {
-		s.snapshotInProgress = v
-	}
-}
-
-func (s *sourceManager) clearInProgress(kind requestKind) {
-	if kind == requestVerify {
-		s.setVerifyInProgress(false)
-	} else {
-		s.setSnapshotInProgress(false)
-	}
-}
-
-// scheduleSnapshotNow queues an explicit, manual snapshot request -- never auto-retried on failure.
+// scheduleSnapshotNow is the UI-triggered "Snapshot now" path: an explicit, manual snapshot request,
+// never auto-retried on failure (taskScheduler.RequestManual zeroes a manual task's retry budget via
+// classify).
 func (s *sourceManager) scheduleSnapshotNow() {
-	s.schedule(requestSnapshot, false)
-}
-
-// scheduleAutomaticSnapshot is the scheduler's own trigger for this source: a snapshot request eligible
-// for the retry-tier burst on failure (docs/retry-tiers.md).
-//
-// Rechecks stableDeferralReason at the moment this run is actually about to start -- see its doc comment
-// (power.go) for why.
-func (s *sourceManager) scheduleAutomaticSnapshot() {
-	if s.server.stableDeferralReason() != "" {
-		return
-	}
-
-	s.schedule(requestSnapshot, true)
-}
-
-// scheduleAutomaticVerify is the scheduler's own trigger for this source's periodic verify, against its
-// latest complete snapshot, eligible for the retry-tier burst on failure (docs/retry-tiers.md). A manual
-// verify of a specific snapshot goes through startSnapshotVerify directly instead -- a different request
-// (an arbitrary, user-picked snapshot, not necessarily this source's latest), not a duplicate of this one.
-//
-// Rechecks stableDeferralReason at the moment this run is actually about to start -- see its doc comment
-// (power.go) for why.
-func (s *sourceManager) scheduleAutomaticVerify() {
-	if s.server.stableDeferralReason() != "" {
-		return
-	}
-
-	s.schedule(requestVerify, true)
+	s.server.requestManualSnapshot(s.id, s.src, s.isPaused())
 }
 
 func (s *sourceManager) upload(ctx context.Context) serverapi.SourceActionResponse {
@@ -499,6 +250,7 @@ func (s *sourceManager) pause(ctx context.Context) serverapi.SourceActionRespons
 	s.sourceMutex.Lock()
 	s.paused = true
 	s.sourceMutex.Unlock()
+	s.setStatus("PAUSED") // no more polling loop to pick this up on its own; set it directly
 
 	if u := s.currentUploader(); u != nil {
 		userLog(ctx).Info("canceling current upload")
@@ -516,6 +268,7 @@ func (s *sourceManager) resume(ctx context.Context) serverapi.SourceActionRespon
 	s.sourceMutex.Lock()
 	s.paused = false
 	s.sourceMutex.Unlock()
+	s.setStatus("IDLE")
 
 	s.server.refreshScheduler("source unpaused")
 
@@ -559,7 +312,6 @@ func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Contro
 
 	s.sourceMutex.Lock()
 	manifestsSinceLastCompleteSnapshot := append([]*snapshot.Manifest(nil), s.manifestsSinceLastCompleteSnapshot...)
-	s.lastAttemptedSnapshotTime = fs.UTCTimestampFromTime(clock.Now())
 	s.sourceMutex.Unlock()
 
 	if len(manifestsSinceLastCompleteSnapshot) > 0 {
@@ -650,169 +402,27 @@ func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Contro
 	})
 }
 
-// snapshotPeriodEstimateReadLocked is schedulePeriodEstimate for this source's snapshot policy, used only
-// to classify a retry-tier (docs/retry-tiers.md), never as an actual next-run time.
-// +checklocksread:s.sourceMutex
-func (s *sourceManager) snapshotPeriodEstimateReadLocked(from time.Time) (time.Duration, bool) {
-	hasTimesOfDayOrCron := len(s.pol.TimesOfDay) > 0 || len(s.pol.Cron) > 0
-	return schedulePeriodEstimate(s.pol.IntervalSeconds, hasTimesOfDayOrCron, s.pol.NextSnapshotTime, from)
+// schedulingInputs reads this source's current policy and paused state, fresh -- Server.
+// futureSourceInputsLocked's per-source input to taskScheduler.GetFutureTasks.
+func (s *sourceManager) schedulingInputs() (pol policy.SchedulingPolicy, verifyPol policy.VerifySchedulingPolicy, paused bool) {
+	s.sourceMutex.RLock()
+	defer s.sourceMutex.RUnlock()
+
+	return s.pol, s.verifyPol, s.paused
 }
 
-// deferRecheckInterval is how soon findClosestNext{Snapshot,Verify}TimeReadLocked ask to be checked again
-// when a due snapshot/verify is held back by Server.deferralReason (a lid-closed power state keepAwake
-// cannot override) rather than actually admitted. Short enough that the very next qualifying wake or
-// plug-in is noticed promptly; long enough that this isn't effectively a busy-loop (currentPowerState's own
-// cache already bounds the real cost regardless, but there's no reason to re-enter this path constantly).
-// Var, not const, so a test can shorten it.
-var deferRecheckInterval = 5 * time.Minute
-
-// deferredRecheckAt is the next-check time a deferral pushes an otherwise-due moment out to. Shared by
-// deferIfDue below (Snapshot/Verify, applied to a freshly computed due time) and srvMaintenance.trigger
-// (server_maintenance.go, applied directly to its cached next-attempt time instead, because only a real
-// attempt's own refresh() recomputes that cache for real -- see trigger's own comment).
-func deferredRecheckAt(now time.Time) time.Time {
-	return now.Add(deferRecheckInterval)
-}
-
-// deferIfDue checks whether t -- a just-computed, otherwise-real due time -- should instead be pushed out
-// because of the current power/lid state, returning the possibly-adjusted time and, when it was adjusted,
-// why. Shared by both findClosestNext...TimeReadLocked methods so Status() surfaces the exact reason
-// scheduling is itself acting on, not a second, possibly-inconsistent computation of its own. A manual
-// request never goes through this -- scheduleSnapshotNow/scheduleAutomaticVerify's manual path calls
-// schedule() directly, bypassing this due-time computation entirely.
-// +checklocksread:s.sourceMutex
-func (s *sourceManager) deferIfDue(t, now time.Time) (time.Time, string) {
-	if t.After(now) {
-		return t, ""
-	}
-
-	if reason := s.server.deferralReason(); reason != "" {
-		return deferredRecheckAt(now), reason
-	}
-
-	return t, ""
-}
-
-// findClosestNextSnapshotTimeReadLocked computes this source's next snapshot due time fresh every time it's
-// asked -- see getNextSnapshotTime and docs/retry-tiers.md. Returns nil when nothing should be scheduled
-// right now: paused, an upload already running, or no real schedule. The second return is non-empty only
-// when a due time was pushed out by deferIfDue, for Status() to surface.
-// +checklocksread:s.sourceMutex
-func (s *sourceManager) findClosestNextSnapshotTimeReadLocked() (*time.Time, string) {
-	if s.paused || s.snapshotInProgress {
-		return nil, ""
-	}
-
-	now := clock.Now()
-	rt := s.server.retryTierSettings()
-
-	var t time.Time
-
-	if dueT, ok := retryDueTime(s.snapshotRetry, rt, s.lastAttemptedSnapshotTime.ToTime()); ok {
-		t = dueT
-	} else {
-		var previousSnapshotTime fs.UTCTimestamp
-		if lcs := s.lastCompleteSnapshot; lcs != nil {
-			previousSnapshotTime = lcs.StartTime
-		}
-
-		// consider attempted snapshots even if they did not end up writing snapshot manifests.
-		if s.lastAttemptedSnapshotTime.After(previousSnapshotTime) {
-			previousSnapshotTime = s.lastAttemptedSnapshotTime
-		}
-
-		policyT, ok := s.pol.NextSnapshotTime(previousSnapshotTime.ToTime(), now)
-		if !ok {
-			return nil, ""
-		}
-
-		var lastCompletion time.Time
-
-		hasCompletion := s.lastCompleteSnapshot != nil
-		if hasCompletion {
-			lastCompletion = s.lastCompleteSnapshot.StartTime.ToTime()
-		}
-
-		period, periodOK := s.snapshotPeriodEstimateReadLocked(now)
-		often := !periodOK || rt.isOften(period) // no schedule to estimate from: be conservative, no floor
-
-		t = rt.floor(policyT, lastCompletion, hasCompletion, often)
-	}
-
-	t, reason := s.deferIfDue(t, now)
-
-	return &t, reason
-}
-
-// verifyPeriodEstimateReadLocked is snapshotPeriodEstimateReadLocked's Verify counterpart.
-// +checklocksread:s.sourceMutex
-func (s *sourceManager) verifyPeriodEstimateReadLocked(from time.Time) (time.Duration, bool) {
-	sp := s.verifyPol.SchedulingPolicy
-	hasTimesOfDayOrCron := len(sp.TimesOfDay) > 0 || len(sp.Cron) > 0
-
-	return schedulePeriodEstimate(sp.IntervalSeconds, hasTimesOfDayOrCron, s.verifyPol.NextVerifyTime, from)
-}
-
-// findClosestNextVerifyTimeReadLocked is findClosestNextSnapshotTimeReadLocked's Verify counterpart,
-// including the same deferIfDue check and second return value.
-// +checklocksread:s.sourceMutex
-func (s *sourceManager) findClosestNextVerifyTimeReadLocked() (*time.Time, string) {
-	if s.verifyPol.SchedulingPolicy.Manual {
-		return nil, ""
-	}
-
-	if s.paused || s.verifyInProgress {
-		return nil, ""
-	}
+// verifyInputs reads this source's current last-complete snapshot and effective verify mode/percent,
+// fresh -- Server.runTask's TaskVerify dispatch, replacing runScheduledVerify's old inline read. ok is
+// false when there's nothing to verify yet.
+func (s *sourceManager) verifyInputs() (m *snapshot.Manifest, mode string, percent float64, ok bool) {
+	s.sourceMutex.RLock()
+	defer s.sourceMutex.RUnlock()
 
 	if s.lastCompleteSnapshot == nil {
-		// nothing to verify yet: without this, a source with no complete snapshot would report itself
-		// "due" forever (nothing ever advances lastAttemptedVerifyTime to move the natural computation
-		// forward), and the scheduler would busy-loop re-triggering runScheduledVerify, which just no-ops
-		// right back out, instead of simply not scheduling a verify item at all until there's something to
-		// verify.
-		return nil, ""
+		return nil, "", 0, false
 	}
 
-	now := clock.Now()
-	rt := s.server.retryTierSettings()
-
-	var t time.Time
-
-	if dueT, ok := retryDueTime(s.verifyRetry, rt, s.lastAttemptedVerifyTime); ok {
-		t = dueT
-	} else {
-		lastCompletion, hasCompletion := s.server.lastVerificationTime(s.id, s.src, s.verifyPol.EffectiveMode())
-
-		previousVerifyTime := lastCompletion
-		if s.lastAttemptedVerifyTime.After(previousVerifyTime) {
-			previousVerifyTime = s.lastAttemptedVerifyTime
-		}
-
-		policyT, ok := s.verifyPol.NextVerifyTime(previousVerifyTime, now)
-		if !ok {
-			return nil, ""
-		}
-
-		period, periodOK := s.verifyPeriodEstimateReadLocked(now)
-		often := !periodOK || rt.isOften(period)
-
-		t = rt.floor(policyT, lastCompletion, hasCompletion, often)
-	}
-
-	t, reason := s.deferIfDue(t, now)
-
-	return &t, reason
-}
-
-// markVerifyAttempted records that a scheduled verify attempt is starting now, the Verify counterpart of
-// snapshotInternal setting lastAttemptedSnapshotTime -- so the schedule computation always advances past
-// "now" after an attempt instead of treating a stale last-success as still overdue indefinitely.
-func (s *sourceManager) markVerifyAttempted() {
-	s.sourceMutex.Lock()
-	defer s.sourceMutex.Unlock()
-
-	s.lastAttemptedVerifyTime = clock.Now()
+	return s.lastCompleteSnapshot, s.verifyPol.EffectiveMode(), s.verifyPol.EffectivePercent(), true
 }
 
 func (s *sourceManager) refreshStatus(ctx context.Context) {
@@ -976,7 +586,6 @@ func newSourceManager(src snapshot.SourceInfo, server *Server, id string, rep re
 		server:   server,
 		state:    "UNKNOWN",
 		closed:   make(chan struct{}),
-		requests: make(chan scheduledRequest, 2), // one slot per kind: snapshot and verify never contend
 		progress: &upload.CountingUploadProgress{},
 	}
 

@@ -137,11 +137,23 @@ type Server struct {
 	// +checklocks:nextRefreshTimeLock
 	nextRefreshTime time.Time
 
+	nextFutureTasksTimeLock sync.Mutex
+
+	// +checklocks:nextFutureTasksTimeLock
+	nextFutureTasksTime time.Time
+
+	// taskSched is the single, centralized admission/execution engine for every Snapshot, Verify, and
+	// Maintenance attempt -- see task_scheduler.go. Constructed once in New(), alongside sched below, and
+	// stopped once in Close(). Connecting/disconnecting a repo (setRepositoryLocked) tells it to drop that
+	// repo's state via DropRepo; it is never itself reconstructed per repo.
+	taskSched *taskScheduler
+
 	// repos holds every connected repository, keyed by repo ID. This is now the sole owner of rep,
-	// sourceManagers, mounts, maint and snapVerifs -- the real collision-risk state the multi-repo
-	// investigation flagged (SourceInfo/object.ID have no repo discriminator of their own). verify stays in
-	// its own per-id registry instead -- see Server.verify's doc comment for the deadlock risk that keeps it
-	// out of this map. See multi-repo-implementation-plan.md.
+	// sourceManagers, mounts and snapVerifs -- the real collision-risk state the multi-repo investigation
+	// flagged (SourceInfo/object.ID have no repo discriminator of their own). verify stays in its own
+	// per-id registry instead -- see Server.verify's doc comment for the deadlock risk that keeps it out
+	// of this map. maint (srvMaintenance) is gone entirely -- Maintenance is just another Task through
+	// taskSched now, like Snapshot/Verify. See multi-repo-implementation-plan.md.
 	// +checklocks:serverMutex
 	repos map[string]*connectedRepo
 
@@ -151,15 +163,13 @@ type Server struct {
 // connectedRepo holds the state specific to one connected repository. sourceManagers, mounts and
 // snapVerifs are nested here (rather than keyed server-wide by a new composite {repo, SourceInfo}/
 // {repo, object.ID} type) so that two different repos producing the same SourceInfo or object.ID can never
-// collide, and so a per-repo teardown is just dropping the whole struct. maint lives here too -- every
-// access already goes through serverMutex, so nothing stops it being per-repo like
-// rep/sourceManagers/mounts/snapVerifs. verify is the one exception, kept per-id in its own verifierRegistry
-// instead (see Server.verify's doc comment): unlike snapVerifs, currentVerifier is sometimes called from
-// code that already holds serverMutex as a writer, where an RLock to resolve this map would deadlock.
+// collide, and so a per-repo teardown is just dropping the whole struct. verify is the one exception, kept
+// per-id in its own verifierRegistry instead (see Server.verify's doc comment): unlike snapVerifs,
+// currentVerifier is sometimes called from code that already holds serverMutex as a writer, where an
+// RLock to resolve this map would deadlock.
 type connectedRepo struct {
-	id    string
-	rep   repo.Repository
-	maint *srvMaintenance
+	id  string
+	rep repo.Repository
 
 	sourceManagers map[snapshot.SourceInfo]*sourceManager
 	mounts         map[object.ID]mount.Controller
@@ -606,10 +616,32 @@ func (s *Server) handleRequestPossiblyNotConnected(isAuthorized isAuthorizedFunc
 	})
 }
 
+// defaultRefreshInterval is used whenever Options.RefreshInterval is zero or negative (every caller that
+// doesn't care to set it explicitly -- e.g. most tests construct *Server directly via New(&Options{...})
+// without ever setting it, unlike the CLI, which always supplies its own "4h" flag default). Without this
+// floor, nextRefreshTime/nextFutureTasksTime compute to clock.Now()+0 = already due, over and over --
+// "refresh" (and, since this port, the strictly more expensive tasks-future pass it triggers alongside)
+// would fire in a tight loop with no real delay between iterations, spawning a new goroutine per
+// iteration faster than any one of them can finish and piling up without bound. Confirmed live: exactly
+// this, reproduced by a test that never set RefreshInterval and did enough per-refresh work (several real
+// sources, HTTP routing) for the tight loop to actually matter instead of just being wasteful.
+const defaultRefreshInterval = 4 * time.Hour
+
+// refreshInterval is Options.RefreshInterval, floored to defaultRefreshInterval when non-positive -- see
+// defaultRefreshInterval's own doc comment for why zero must never be taken literally as "refresh with no
+// delay at all."
+func (s *Server) refreshInterval() time.Duration {
+	if s.options.RefreshInterval <= 0 {
+		return defaultRefreshInterval
+	}
+
+	return s.options.RefreshInterval
+}
+
 func (s *Server) refreshAsync() {
 	// prevent refresh from being runnable.
 	s.nextRefreshTimeLock.Lock()
-	s.nextRefreshTime = clock.Now().Add(s.options.RefreshInterval)
+	s.nextRefreshTime = clock.Now().Add(s.refreshInterval())
 	s.nextRefreshTimeLock.Unlock()
 
 	go s.Refresh()
@@ -634,7 +666,7 @@ func (s *Server) refreshLocked(ctx context.Context) error {
 	}
 
 	s.nextRefreshTimeLock.Lock()
-	s.nextRefreshTime = clock.Now().Add(s.options.RefreshInterval)
+	s.nextRefreshTime = clock.Now().Add(s.refreshInterval())
 	s.nextRefreshTimeLock.Unlock()
 
 	for _, cr := range s.repos {
@@ -645,11 +677,12 @@ func (s *Server) refreshLocked(ctx context.Context) error {
 		if err := s.syncSourcesLocked(ctx, cr); err != nil {
 			return errors.Wrap(err, "unable to sync sources")
 		}
-
-		if cr.maint != nil {
-			cr.maint.refresh(ctx, false)
-		}
 	}
+
+	// Synchronous, not just left to the periodic tasks-future pass: a policy change (handlePolicyPut calls
+	// Refresh directly) must be reflected in the next-due-time the very next read, not up to
+	// futureTasksPollInterval later. See admitFutureTasksLocked's own doc comment.
+	s.admitFutureTasksLocked(ctx)
 
 	if s.authenticator != nil {
 		if err := s.authenticator.Refresh(ctx); err != nil {
@@ -813,11 +846,10 @@ func (s *Server) DisconnectRepo(ctx context.Context, id string) error {
 }
 
 // setRepositoryLocked is ConnectRepo/DisconnectRepo's shared core (rep nil means disconnect). s.repos[id]
-// is the sole owner of this repo's rep/sourceManagers/mounts; maint/verify are still Server-scoped
-// singular fields (see their doc comments), so this function still only supports one id actually being
-// connected at a time -- replacing id A while id B is connected would incorrectly tear down B's
-// maint/verify. True multi-repo maint/verify is a later stage's problem; every caller today only ever
-// uses LegacyRepoID, so this invariant always holds in practice.
+// is the sole owner of this repo's rep/sourceManagers/mounts; verify is still a Server-scoped registry
+// keyed by id (see its own doc comment), so disconnecting one id correctly leaves another connected id's
+// verify alone -- only taskSched's per-repo state and verify are shared across ids; sourceManagers/mounts
+// are already fully per-id via connectedRepo.
 // +checklocks:s.serverMutex
 func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Repository) error {
 	existing := s.repos[id]
@@ -828,6 +860,11 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 	}
 
 	if existing != nil {
+		// Drop this repo's queued/ready tasks before tearing anything else down, so nothing in
+		// taskScheduler is left waiting to run against a connectedRepo that's about to disappear (mirrors
+		// stopAllSourceManagersLocked's own per-repo teardown, just for taskSched's state).
+		s.taskSched.DropRepo(id)
+
 		s.unmountAllLocked(ctx, existing)
 
 		// close previous source managers
@@ -837,11 +874,6 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 
 		if err := existing.rep.Close(ctx); err != nil {
 			return errors.Wrap(err, "unable to close previous repository")
-		}
-
-		// stop maintenance manager
-		if existing.maint != nil {
-			existing.maint.stop(ctx)
 		}
 
 		if v := s.verify.delete(id); v != nil {
@@ -872,11 +904,13 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 		return err
 	}
 
-	cr.maint = maybeStartMaintenanceManager(ctx, id, rep, s, s.options.MinMaintenanceInterval)
-
 	if s.options.EnableVerifier {
 		s.verify.set(id, startVerifier(ctx, s, id, rep))
 	}
+
+	// Synchronous, not just left to the periodic tasks-future pass -- see admitFutureTasksLocked's own doc
+	// comment: a caller that connects a repo and immediately asks "what's next" must see it right away.
+	s.admitFutureTasksLocked(ctx)
 
 	// the scheduler itself is started once in New() and stopped only in Close() -- it runs for the whole
 	// process lifetime now, not 1:1 with a single repo's connection. Nudge it to pick up this repo's items
@@ -1317,7 +1351,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 	return err
 }
 
-func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.DirectRepository) error {
+func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.DirectRepository, willExhaustRetriesOnFailure bool) error {
 	// maintenanceCycleLabel predicts which cycle ModeAuto is about to resolve to, so the task can be labeled
 	// up front -- the real decision only happens deep inside maintenance.RunExclusive (unexported shouldRun),
 	// by which point the task's description is already fixed and there's no API to change it afterward. A
@@ -1328,10 +1362,10 @@ func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.Dire
 
 	// a sleeping Mac drops the NAS connection and the maintenance run stalls for the whole nap -- the same
 	// failure mode runSnapshotVerify already guards against. executeScheduledTask owns keeping the Mac awake
-	// for this, same as it does for Snapshot/Verify; Maintenance has no retry tier (docs/retry-tiers.md), so
-	// it always passes willExhaustRetriesOnFailure=true and is never suppressed on that basis -- it still
-	// gets the sleep-wake-grace suppression every kind shares.
-	err := s.executeScheduledTask(ctx, func() {}, true,
+	// for this, same as it does for Snapshot/Verify. Maintenance now participates in the same
+	// classify/TakeRetry tiers as Snapshot/Verify (task_scheduler.go) instead of having no retry tier at
+	// all, so willExhaustRetriesOnFailure is no longer always true.
+	err := s.executeScheduledTask(ctx, func() {}, willExhaustRetriesOnFailure,
 		func(ctx context.Context) error {
 			return s.taskmgr.Run(ctx, id, "Maintenance", description, func(ctx context.Context, ctrl uitask.Controller) error {
 				return runCancelable(ctx, ctrl, func(ctx context.Context) error {
@@ -1357,6 +1391,17 @@ func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.Dire
 		},
 		notifyhub.Event{ID: notifyhub.EventMaint, RepoID: id, Problem: notifyhub.ProblemMaintFailed},
 	)
+
+	// Independent of the notifyhub.Event emit above -- this is notifyHub's own notification-destinations
+	// system; "generic-error" is a repo-stored notification profile delivery (Pushover/webhook/etc.) that
+	// Snapshot/Verify's per-task failures have no equivalent of at all. Carried over unchanged from the old
+	// srvMaintenance goroutine's own call, same gating, just relocated here now that goroutine is gone.
+	if err != nil && s.enableErrorNotifications() && !s.justWokeFromSleep() {
+		notification.Send(ctx, dr, "generic-error",
+			notifydata.NewErrorInfo("Maintenance", "Scheduled Maintenance", started, clock.Now(), err),
+			notification.SeverityError, s.notificationTemplateOptions())
+	}
+
 	if ctx.Err() == nil && err == nil {
 		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventMaint, RepoID: id, Problem: notifyhub.ProblemMaintFailed, Recovered: true})
 	}
@@ -1534,6 +1579,11 @@ func (s *Server) getOrCreateSourceManager(ctx context.Context, id string, src sn
 		cr.sourceManagers[src] = sm
 
 		sm.start(ctx, s.isLocal(src, cr))
+
+		// Synchronous, not just left to the periodic tasks-future pass -- see admitFutureTasksLocked's own
+		// doc comment: a caller that creates a source and immediately asks "what's next" (handleSourcesCreate,
+		// the upcoming-tasks API) must see it right away, not up to futureTasksPollInterval later.
+		s.admitFutureTasksLocked(ctx)
 	}
 
 	return cr.sourceManagers[src]
@@ -1573,48 +1623,27 @@ func (s *Server) snapshotAllSourceManagers(id string) map[snapshot.SourceInfo]*s
 	return maps.Clone(cr.sourceManagers)
 }
 
+// getSchedulerItems is internal/scheduler's GetItemsFunc: exactly two items now, "refresh" (unchanged --
+// re-syncs sources/policies on its own, much coarser RefreshInterval) and "tasks", wrapping
+// taskScheduler's own single earliest-queue-time/ExecuteTask pair -- replacing the old per-source
+// snapshot/verify items and the per-repo maintenance item, all of which now flow through taskScheduler's
+// one queue instead.
 func (s *Server) getSchedulerItems(ctx context.Context, now time.Time) []scheduler.Item {
-	s.serverMutex.RLock()
-	defer s.serverMutex.RUnlock()
-
-	var result []scheduler.Item
-
 	s.nextRefreshTimeLock.Lock()
 	nrt := s.nextRefreshTime
 	s.nextRefreshTimeLock.Unlock()
 
-	// add a scheduled item to refresh all sources and policies
-	result = append(result, scheduler.Item{
-		Description: "refresh",
-		Trigger:     s.refreshAsync,
-		NextTime:    nrt,
-	})
+	s.nextFutureTasksTimeLock.Lock()
+	nftt := s.nextFutureTasksTime
+	s.nextFutureTasksTimeLock.Unlock()
 
-	// add a maintenance item, and next snapshot/verify times for all local sources, for every connected repo
-	for _, cr := range s.repos {
-		if cr.maint != nil {
-			// If we have a direct repository, add an item to run maintenance.
-			// If we're the owner then nextMaintenanceTime will be zero.
-			if nextMaintenanceTime := cr.maint.nextMaintenanceTime(); !nextMaintenanceTime.IsZero() {
-				result = append(result, scheduler.Item{Description: "maintenance", NextTime: nextMaintenanceTime, Trigger: cr.maint.trigger})
-			}
-		}
+	result := []scheduler.Item{
+		{Description: "refresh", Trigger: s.refreshAsync, NextTime: nrt},
+		{Description: "tasks-future", Trigger: s.runFutureTasksPass, NextTime: nftt},
+	}
 
-		for _, sm := range cr.sourceManagers {
-			if !s.isLocal(sm.src, cr) {
-				continue
-			}
-
-			if nst, ok := sm.getNextSnapshotTime(); ok {
-				result = append(result, scheduler.Item{Description: fmt.Sprintf("snapshot %q", sm.src.Path), NextTime: nst, Trigger: sm.scheduleAutomaticSnapshot})
-			} else {
-				userLog(ctx).Debugf("no snapshot scheduled for %v %v %v", sm.src, nst, now)
-			}
-
-			if nvt, ok := sm.getNextVerifyTime(); ok {
-				result = append(result, scheduler.Item{Description: fmt.Sprintf("verify %q", sm.src.Path), NextTime: nvt, Trigger: sm.scheduleAutomaticVerify})
-			}
-		}
+	if nextTaskTime, ok := s.taskSched.EarliestQueueTime(); ok {
+		result = append(result, scheduler.Item{Description: "tasks", Trigger: s.taskSched.ExecuteTask, NextTime: nextTaskTime})
 	}
 
 	return result
@@ -1624,6 +1653,217 @@ func (s *Server) refreshScheduler(reason string) {
 	select {
 	case s.schedulerRefresh <- reason:
 	default:
+	}
+}
+
+// futureTasksPollInterval is how often runFutureTasksPass recomputes and admits every source's/repo's
+// natural due time into taskScheduler. Deliberately independent of, and much shorter than, the "refresh"
+// item's own RefreshInterval (default 4h, far too coarse to be the only thing that ever proposes new
+// work) -- both still flow through the one existing internal/scheduler.Scheduler instance via
+// getSchedulerItems, so this is not a second timer in the sense scheduler-design.md's invariant means:
+// taskScheduler itself still owns none.
+const futureTasksPollInterval = 2 * time.Minute
+
+// runFutureTasksPass is "tasks-future"'s own scheduler.Item Trigger: a lightweight, read-locked pass that
+// builds every local source's and every connected repo's taskScheduler.GetFutureTasks input and admits
+// whatever's naturally due. Re-arms itself to run again in futureTasksPollInterval.
+func (s *Server) runFutureTasksPass() {
+	s.nextFutureTasksTimeLock.Lock()
+	s.nextFutureTasksTime = clock.Now().Add(futureTasksPollInterval)
+	s.nextFutureTasksTimeLock.Unlock()
+
+	s.serverMutex.RLock()
+	defer s.serverMutex.RUnlock()
+
+	s.admitFutureTasksLocked(s.rootctx)
+}
+
+// admitFutureTasksLocked is runFutureTasksPass's body, factored out so refreshLocked and
+// setRepositoryLocked's connect path -- both already holding serverMutex as writer -- can call it
+// synchronously too, instead of waiting out futureTasksPollInterval. Without this, a caller that connects
+// a repo, adds a source, or changes a policy and then immediately asks "what's next" (Status(), the
+// upcoming-tasks API, a test) would race the periodic pass and see nothing admitted yet -- the old
+// findClosestNext*TimeReadLocked computed fresh on every single read, with no polling delay at all, so
+// this synchronous call at every state-changing site is what keeps that same no-delay guarantee instead of
+// trading it away for the periodic pass's simplicity.
+// +checklocksread:s.serverMutex
+func (s *Server) admitFutureTasksLocked(ctx context.Context) {
+	var sources []futureSourceInput
+
+	var maints []futureMaintenanceInput
+
+	for _, cr := range s.repos {
+		sources = append(sources, s.futureSourceInputsLocked(cr)...)
+
+		if m, ok := s.maintenanceInputFor(ctx, cr); ok {
+			maints = append(maints, m)
+		}
+	}
+
+	s.taskSched.GetFutureTasks(ctx, clock.Now(), s.retryTierSettings(), sources, maints)
+}
+
+// futureSourceInputsLocked builds cr's local sources' futureSourceInput slice. +checklocksread:s.serverMutex
+func (s *Server) futureSourceInputsLocked(cr *connectedRepo) []futureSourceInput {
+	var out []futureSourceInput
+
+	for _, sm := range cr.sourceManagers {
+		if !s.isLocal(sm.src, cr) {
+			continue
+		}
+
+		pol, verifyPol, paused := sm.schedulingInputs()
+		lastVerification, hasVerification := s.lastVerificationTime(cr.id, sm.src, verifyPol.EffectiveMode())
+
+		out = append(out, futureSourceInput{
+			repo: cr.id, source: sm.src.String(),
+			paused:               paused,
+			pol:                  pol,
+			verifyPol:            verifyPol,
+			lastVerificationTime: lastVerification,
+			hasVerification:      hasVerification,
+		})
+	}
+
+	return out
+}
+
+// maintenanceInputFor builds cr's futureMaintenanceInput, or ok=false when maintenance isn't eligible on
+// this repo connection -- not a DirectRepository, or read-only, the same eligibility
+// maybeStartMaintenanceManager used to check once at connect time, now checked fresh on every admission
+// pass instead (cheap; a connection's directness/read-only-ness doesn't change without a reconnect).
+func (s *Server) maintenanceInputFor(ctx context.Context, cr *connectedRepo) (futureMaintenanceInput, bool) {
+	dr, ok := cr.rep.(repo.DirectRepository)
+	if !ok || cr.rep.ClientOptions().ReadOnly {
+		return futureMaintenanceInput{}, false
+	}
+
+	return futureMaintenanceInput{
+		repo:                   cr.id,
+		minMaintenanceInterval: s.options.MinMaintenanceInterval,
+		nextTime: func(ctx context.Context) (time.Time, error) {
+			return maintenance.TimeToAttemptNextMaintenance(ctx, dr)
+		},
+		periodEstimate: func() (time.Duration, bool) {
+			mp, err := maintenance.GetParams(ctx, dr)
+			if err != nil {
+				return 0, false
+			}
+
+			if mp.QuickCycle.Enabled {
+				return mp.QuickCycle.Interval, true
+			}
+
+			if mp.FullCycle.Enabled {
+				return mp.FullCycle.Interval, true
+			}
+
+			return 0, false
+		},
+	}, true
+}
+
+// sourceManagerFor resolves repoID+source (SourceInfo.String() form) to its sourceManager.
+// +checklocksread:s.serverMutex
+func (s *Server) sourceManagerFor(repoID, source string) (*sourceManager, bool) {
+	cr := s.repos[repoID]
+	if cr == nil {
+		return nil, false
+	}
+
+	for _, sm := range cr.sourceManagers {
+		if sm.src.String() == source {
+			return sm, true
+		}
+	}
+
+	return nil, false
+}
+
+func (s *Server) lookupSourceManager(repoID, source string) (*sourceManager, bool) {
+	s.serverMutex.RLock()
+	defer s.serverMutex.RUnlock()
+
+	return s.sourceManagerFor(repoID, source)
+}
+
+// nextTaskTime implements sourceManagerServerInterface for Status()'s display.
+func (s *Server) nextTaskTime(repo, source string, typ TaskType) (time.Time, bool) {
+	return s.taskSched.NextTaskTime(repo, source, typ)
+}
+
+// requestManualSnapshot implements sourceManagerServerInterface's UI-triggered "Snapshot now" path.
+func (s *Server) requestManualSnapshot(id string, src snapshot.SourceInfo, paused bool) {
+	s.taskSched.RequestManual(id, src.String(), TaskSnapshot, nil, paused, s.retryTierSettings())
+}
+
+// runTask is taskScheduler's injected run dependency: the real dispatch from a Task to the existing,
+// unchanged attempt logic (runSnapshotTask/runVerifyTask/runMaintenanceTask), resolving whatever the Task
+// doesn't carry itself (the sourceManager, its repo.Repository, a fresh read of current policy/last-
+// complete-snapshot) at execution time, the same way getOrCreateSourceManager resolves a connectedRepo by
+// id.
+func (s *Server) runTask(ctx context.Context, t Task) (*snapshot.Manifest, error) {
+	willExhaust := t.WouldExhaustOnFailure()
+
+	switch t.Type {
+	case TaskSnapshot:
+		sm, ok := s.lookupSourceManager(t.Repo, t.Source)
+		if !ok {
+			return nil, errors.Errorf("source %q not found in repo %q", t.Source, t.Repo)
+		}
+
+		var result notifydata.ManifestWithError
+
+		err := s.runSnapshotTask(ctx, t.Repo, sm.src, sm.rep, willExhaust, func(ctx context.Context, ctrl uitask.Controller, r *notifydata.ManifestWithError) error {
+			innerErr := sm.snapshotInternal(ctx, ctrl, r)
+			result = *r
+
+			return innerErr
+		})
+
+		sm.setStatus("IDLE")
+
+		if err == nil {
+			sm.setLastRunAt(clock.Now())
+		}
+
+		if err != nil || result.Manifest.ID == "" {
+			return nil, err
+		}
+
+		return &result.Manifest, nil
+
+	case TaskVerify:
+		sm, ok := s.lookupSourceManager(t.Repo, t.Source)
+		if !ok {
+			return nil, errors.Errorf("source %q not found in repo %q", t.Source, t.Repo)
+		}
+
+		m, mode, percent, ok := sm.verifyInputs()
+		if !ok {
+			return nil, errors.New("nothing to verify yet")
+		}
+
+		return nil, s.runVerifyTask(ctx, t.Repo, sm.rep, m, mode, percent, sm.src.Path, willExhaust, func() {})
+
+	case TaskMaintenance:
+		s.serverMutex.RLock()
+		cr := s.repos[t.Repo]
+		s.serverMutex.RUnlock()
+
+		if cr == nil {
+			return nil, errors.Errorf("repo %q not connected", t.Repo)
+		}
+
+		dr, ok := cr.rep.(repo.DirectRepository)
+		if !ok || cr.rep.ClientOptions().ReadOnly {
+			return nil, errors.New("maintenance is not eligible on this repository connection")
+		}
+
+		return nil, s.runMaintenanceTask(ctx, t.Repo, dr, willExhaust)
+
+	default:
+		return nil, errors.Errorf("unknown task type %v", t.Type)
 	}
 }
 
@@ -1667,11 +1907,21 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 		authorizer:           options.Authorizer,
 		taskmgr:              uitask.NewManager(options.PersistentLogs),
 		authCookieSigningKey: []byte(options.AuthCookieSigningKey),
-		nextRefreshTime:      clock.Now().Add(options.RefreshInterval),
+		nextRefreshTime:      clock.Now().Add(max(options.RefreshInterval, defaultRefreshInterval)), // see refreshInterval's doc comment
+		nextFutureTasksTime:  clock.Now(),
 		schedulerRefresh:     make(chan string, 1),
 	}
 
 	s.taskmgr.StallTimeout = s.storageStallTimeout
+
+	s.taskSched = newTaskScheduler(context.WithoutCancel(ctx), taskSchedulerDeps{
+		pokeTimer:            func() { s.refreshScheduler("task admitted") },
+		run:                  s.runTask,
+		verifyNewDataEnabled: func(string, string) bool { return false }, // AfterSnapshotVerify already handles this, via verifyNewData's own quiet, non-alerting path -- see Execute's follow-up-verify doc comment
+		classifyTask:         func(t *Task) { classify(t, s.retryTierSettings(), func() (time.Duration, bool) { return 0, false }) },
+		stableDeferralReason: s.stableDeferralReason,
+		deferralReason:       s.deferralReason,
+	})
 
 	s.parallelSnapshotsChanged = sync.NewCond(&s.parallelSnapshotsMutex)
 
@@ -1713,6 +1963,7 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 // after every repo has been disconnected.
 func (s *Server) Close(ctx context.Context) error {
 	s.sched.Stop()
+	s.taskSched.Stop()
 
 	return nil
 }

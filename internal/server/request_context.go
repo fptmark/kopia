@@ -37,6 +37,9 @@ type serverInterface interface {
 	ConnectRepo(ctx context.Context, id string, rep repo.Repository) error
 	InitRepositoryAsync(ctx context.Context, id string, mode string, initializer InitRepositoryFunc, wait bool) (string, error)
 	rootContext() context.Context
+	// nextTaskTime returns repo+source+typ's next-execution time from taskScheduler's own queue -- see
+	// taskScheduler.NextTaskTime's doc comment.
+	nextTaskTime(repo, source string, typ TaskType) (time.Time, bool)
 }
 
 type requestContext struct {

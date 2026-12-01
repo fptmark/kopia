@@ -27,7 +27,7 @@ func handleTasksUpcoming(ctx context.Context, rc requestContext) (any, *apiError
 
 	out := []serverapi.UpcomingTask{}
 
-	for src, sm := range rc.srv.snapshotAllSourceManagers(rc.repoID) {
+	for src := range rc.srv.snapshotAllSourceManagers(rc.repoID) {
 		policies, err := policy.GetPolicyHierarchy(ctx, rc.rep, src, nil)
 		if err != nil {
 			continue
@@ -49,7 +49,7 @@ func handleTasksUpcoming(ctx context.Context, rc requestContext) (any, *apiError
 		// this one entry can be made honest this way: the source manager tracks just the one next target,
 		// not a run of future ones, so everything after it necessarily falls back to projecting the policy
 		// forward in time, same as before.
-		if st, ok := sm.getNextSnapshotTime(); ok {
+		if st, ok := rc.srv.nextTaskTime(rc.repoID, src.String(), TaskSnapshot); ok {
 			now := appendTask("Snapshot", st)
 
 			for range limit - 1 {
@@ -62,7 +62,7 @@ func handleTasksUpcoming(ctx context.Context, rc requestContext) (any, *apiError
 			}
 		}
 
-		if vt, ok := sm.getNextVerifyTime(); ok {
+		if vt, ok := rc.srv.nextTaskTime(rc.repoID, src.String(), TaskVerify); ok {
 			now := appendTask("Verify", vt)
 
 			for range limit - 1 {
