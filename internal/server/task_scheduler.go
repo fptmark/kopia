@@ -215,6 +215,18 @@ type taskSchedulerDeps struct {
 	// used by GetFutureTasks to push an already-due admission out by deferredRecheckAt rather than admit it
 	// -- see GetFutureTasks's own doc comment for why the real 30-second recheck belongs in Execute instead.
 	deferralReason func() string
+
+	// onTaskFinished is called synchronously by Execute after every attempt finishes -- success, a retry
+	// re-admission, or exhausted -- to narrowly re-admit just this one Repo+Source+Type's natural next
+	// occurrence immediately, the same way the old runAttempt's refreshScheduler(kind+" finished") call
+	// triggered an immediate, always-fresh due-time recompute in the old architecture. Without this, a
+	// recurring schedule's next cycle wouldn't be proposed until the next periodic GetFutureTasks pass
+	// (which exists for picking up policy changes/newly-eligible repos, not for driving every cycle) --
+	// meaning any interval shorter than that poll period could never actually keep repeating on time.
+	// Confirmed live: a 1-second test schedule produced one snapshot total in 10 seconds without this.
+	// Safe to call even when a retry backoff is pending for this key: admitLocked's IsRetryBackoff rule
+	// means the natural proposal this computes simply loses the merge and nothing changes.
+	onTaskFinished func(repo, source string, typ TaskType)
 }
 
 func (d *taskSchedulerDeps) setDefaults() {
@@ -240,6 +252,10 @@ func (d *taskSchedulerDeps) setDefaults() {
 
 	if d.deferralReason == nil {
 		d.deferralReason = func() string { return "" }
+	}
+
+	if d.onTaskFinished == nil {
+		d.onTaskFinished = func(string, string, TaskType) {}
 	}
 }
 
@@ -563,6 +579,11 @@ func (s *taskScheduler) Execute() {
 		s.deps.classifyTask(&verifyTask)
 		s.Admit([]Task{verifyTask}) // a DIFFERENT key than the one just removed above -- never shares a slot with it
 	}
+
+	// Re-propose this key's natural next occurrence right away -- see onTaskFinished's own doc comment
+	// for why waiting out the periodic GetFutureTasks pass instead would break any recurring schedule
+	// faster than that pass's own interval.
+	s.deps.onTaskFinished(task.Repo, task.Source, task.Type)
 }
 
 // buildFollowupVerify builds the automatic post-snapshot Verify admitted after a successful TaskSnapshot
@@ -631,6 +652,33 @@ func (s *taskScheduler) deferIfDue(now, t time.Time) time.Time {
 	return t
 }
 
+// minScheduledCadence is a hard floor on how soon an automatic (OriginScheduled) Snapshot or Verify can be
+// proposed again after its own previous attempt/completion, no matter how short the configured policy
+// interval is -- a user-configured 1-second interval is still never allowed to fire more than once every
+// minScheduledCadence. This is deliberately independent of, and in addition to, rt.floor's own
+// occasional-class floor (which only protects a completed cycle from being re-proposed too soon, and does
+// nothing for "often"-class schedules at all): without this, a fast schedule serializes every attempt
+// behind stableDeferralReason's own ~30-second stability wait (Execute, power.go) for no benefit, since
+// nothing with a real backup to do ever legitimately needs to re-run that often. RequestManual's path
+// never calls naturalSnapshotTask/naturalVerifyTask at all, so a manual trigger is never floored by this --
+// only the existing paused-check/Conflict() dedup ever applies to it.
+const minScheduledCadence = 5 * time.Minute
+
+// floorScheduledCadence pulls natural forward to at least previous+minScheduledCadence, unless previous is
+// zero (nothing has ever been attempted/completed for this cadence key yet, so there's nothing to floor
+// against -- the very first automatic run is never delayed by this).
+func floorScheduledCadence(natural, previous time.Time) time.Time {
+	if previous.IsZero() {
+		return natural
+	}
+
+	if floor := previous.Add(minScheduledCadence); floor.After(natural) {
+		return floor
+	}
+
+	return natural
+}
+
 // naturalSnapshotTask computes src's natural next Snapshot due time, ported from the old
 // findClosestNextSnapshotTimeReadLocked minus its retryDueTime branch: an active retry's own due time
 // already sits in queue, correctly, from Execute's own re-admission (see admitLocked's doc comment), and
@@ -666,7 +714,8 @@ func (s *taskScheduler) naturalSnapshotTask(now time.Time, rt retryTierSettings,
 	period, periodOK := periodEstimate()
 	often := !periodOK || rt.isOften(period)
 
-	t := s.deferIfDue(now, rt.floor(policyT, complete.at, hasCompletion, often))
+	natural := floorScheduledCadence(rt.floor(policyT, complete.at, hasCompletion, often), previous)
+	t := s.deferIfDue(now, natural)
 
 	task := Task{Repo: src.repo, Source: src.source, Type: TaskSnapshot, Origin: OriginScheduled, NextExecutionTime: t}
 	classify(&task, rt, periodEstimate)
@@ -715,7 +764,8 @@ func (s *taskScheduler) naturalVerifyTask(now time.Time, rt retryTierSettings, s
 	period, periodOK := periodEstimate()
 	often := !periodOK || rt.isOften(period)
 
-	t := s.deferIfDue(now, rt.floor(policyT, src.lastVerificationTime, src.hasVerification, often))
+	natural := floorScheduledCadence(rt.floor(policyT, src.lastVerificationTime, src.hasVerification, often), previous)
+	t := s.deferIfDue(now, natural)
 
 	task := Task{
 		Repo: src.repo, Source: src.source, Type: TaskVerify, Origin: OriginScheduled, NextExecutionTime: t,

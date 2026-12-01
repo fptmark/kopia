@@ -645,6 +645,67 @@ func TestGetFutureTasksVerifyWaitsForTheFirstSnapshot(t *testing.T) {
 	require.Equal(t, "snap-1", s.queue[verifyKey].Param["snapshotID"])
 }
 
+// TestGetFutureTasksFloorsAFastSnapshotScheduleToMinScheduledCadence is the regression test for a real
+// bug found integrating this with a live server: a short policy interval (seconds, not hours) made every
+// scheduled attempt immediately due again as soon as the previous one finished, serializing each attempt
+// behind stableDeferralReason's own ~30-second real stability wait (Execute, power.go) for no benefit --
+// nothing with real backup work to do ever legitimately needs to re-run that often. minScheduledCadence
+// exists so a scheduled (OriginScheduled) Snapshot is never proposed less than minScheduledCadence after
+// its own previous completion, no matter how short the configured interval is.
+func TestGetFutureTasksFloorsAFastSnapshotScheduleToMinScheduledCadence(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	cKey := cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}
+	lastComplete := now.Add(-time.Second)
+	s.lastComplete[cKey] = completionInfo{at: lastComplete}
+
+	src := futureSourceInput{repo: "r", source: "s", pol: policy.SchedulingPolicy{IntervalSeconds: 1}}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	key := taskKey{repo: "r", source: "s", typ: TaskSnapshot}
+	require.Equal(t, lastComplete.Add(minScheduledCadence), s.queue[key].NextExecutionTime,
+		"floored to the last completion plus minScheduledCadence, not the policy's own 1-second interval")
+}
+
+// TestGetFutureTasksDoesNotFloorTheVeryFirstSnapshot confirms minScheduledCadence's floor has nothing to
+// measure from -- and so does nothing at all -- the first time a source is ever proposed.
+func TestGetFutureTasksDoesNotFloorTheVeryFirstSnapshot(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	src := futureSourceInput{repo: "r", source: "s", pol: policy.SchedulingPolicy{IntervalSeconds: 1}}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	key := taskKey{repo: "r", source: "s", typ: TaskSnapshot}
+	require.True(t, now.Equal(s.queue[key].NextExecutionTime), "nothing has ever run for this source, so the floor has nothing to measure from")
+}
+
+// TestGetFutureTasksFloorsAFastVerifyScheduleToMinScheduledCadence is naturalSnapshotTask's floor test
+// above, ported to Verify's own cadence key.
+func TestGetFutureTasksFloorsAFastVerifyScheduleToMinScheduledCadence(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	m := &snapshot.Manifest{}
+	m.ID = "snap-1"
+	s.lastComplete[cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}] = completionInfo{at: now.Add(-time.Hour), manifest: m}
+
+	lastVerifyAttempt := now.Add(-time.Second)
+	s.lastAttempted[cadenceKey{repo: "r", source: "s", typ: TaskVerify}] = lastVerifyAttempt
+
+	src := futureSourceInput{
+		repo: "r", source: "s",
+		pol:       policy.SchedulingPolicy{IntervalSeconds: 3600},
+		verifyPol: policy.VerifySchedulingPolicy{SchedulingPolicy: policy.SchedulingPolicy{IntervalSeconds: 1}},
+	}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	key := taskKey{repo: "r", source: "s", typ: TaskVerify, target: "snap-1"}
+	require.Equal(t, lastVerifyAttempt.Add(minScheduledCadence), s.queue[key].NextExecutionTime,
+		"floored to the last Verify attempt plus minScheduledCadence, not the policy's own 1-second interval")
+}
+
 func TestGetFutureTasksDeferIfDuePushesOutAnAlreadyDueAdmission(t *testing.T) {
 	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{deferralReason: func() string { return "lid closed on battery" }})
 	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)

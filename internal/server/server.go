@@ -1797,6 +1797,50 @@ func (s *Server) requestManualSnapshot(id string, src snapshot.SourceInfo, pause
 	s.taskSched.RequestManual(id, src.String(), TaskSnapshot, nil, paused, s.retryTierSettings())
 }
 
+// onTaskFinished implements taskSchedulerDeps.onTaskFinished: narrowly re-admits just this one
+// repo+source+type's natural next occurrence immediately after Execute finishes, instead of waiting out
+// the periodic tasks-future pass -- see that field's own doc comment in task_scheduler.go for why a
+// recurring schedule needs this. For TaskMaintenance, source is the repo id itself (matching how
+// naturalMaintenanceTask builds the Task); for Snapshot/Verify it resolves the real sourceManager and
+// reuses the exact same input-building GetFutureTasks already does for the periodic pass, just scoped to
+// one source instead of every connected repo's.
+func (s *Server) onTaskFinished(repo, source string, typ TaskType) {
+	if typ == TaskMaintenance {
+		s.serverMutex.RLock()
+		cr := s.repos[repo]
+		s.serverMutex.RUnlock()
+
+		if cr == nil {
+			return
+		}
+
+		if m, ok := s.maintenanceInputFor(s.rootctx, cr); ok {
+			s.taskSched.GetFutureTasks(s.rootctx, clock.Now(), s.retryTierSettings(), nil, []futureMaintenanceInput{m})
+		}
+
+		return
+	}
+
+	sm, ok := s.lookupSourceManager(repo, source)
+	if !ok {
+		return
+	}
+
+	pol, verifyPol, paused := sm.schedulingInputs()
+	lastVerification, hasVerification := s.lastVerificationTime(repo, sm.src, verifyPol.EffectiveMode())
+
+	src := futureSourceInput{
+		repo: repo, source: source,
+		paused:               paused,
+		pol:                  pol,
+		verifyPol:            verifyPol,
+		lastVerificationTime: lastVerification,
+		hasVerification:      hasVerification,
+	}
+
+	s.taskSched.GetFutureTasks(s.rootctx, clock.Now(), s.retryTierSettings(), []futureSourceInput{src}, nil)
+}
+
 // runTask is taskScheduler's injected run dependency: the real dispatch from a Task to the existing,
 // unchanged attempt logic (runSnapshotTask/runVerifyTask/runMaintenanceTask), resolving whatever the Task
 // doesn't carry itself (the sourceManager, its repo.Repository, a fresh read of current policy/last-
@@ -1921,6 +1965,7 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 		classifyTask:         func(t *Task) { classify(t, s.retryTierSettings(), func() (time.Duration, bool) { return 0, false }) },
 		stableDeferralReason: s.stableDeferralReason,
 		deferralReason:       s.deferralReason,
+		onTaskFinished:       s.onTaskFinished,
 	})
 
 	s.parallelSnapshotsChanged = sync.NewCond(&s.parallelSnapshotsMutex)

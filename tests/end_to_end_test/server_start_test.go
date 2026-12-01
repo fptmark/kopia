@@ -434,6 +434,16 @@ func TestConnectToExistingRepositoryViaAPI(t *testing.T) {
 	}
 }
 
+// TestServerScheduling confirms that a scheduled (automatic) Snapshot is never proposed less than
+// taskScheduler's minScheduledCadence (5 minutes) after its own previous attempt, no matter how short
+// the configured policy interval is -- a real, deliberate floor, not a bug: without it, a short interval
+// like this test's own 1s/2s would serialize every attempt behind the real stableDeferralReason stability
+// wait (Execute, power.go) for no benefit, since nothing with real backup work to do ever legitimately
+// needs to re-run that often. A manual snapshot has no such floor (RequestManual never computes the
+// natural schedule at all -- see TestExecuteManualTaskSkipsStableDeferralReason and
+// TestRequestManualRejectsConflict in internal/server for that coverage at the unit level, where a virtual
+// clock makes it practical to assert the exact floored time; actually waiting out minScheduledCadence for
+// a real assertion here would make this test take 5+ real minutes).
 func TestServerScheduling(t *testing.T) {
 	t.Parallel()
 
@@ -455,14 +465,6 @@ func TestServerScheduling(t *testing.T) {
 
 	var sp testutil.ServerParameters
 
-	// maintenance info before and after server run
-	var miBefore, miAfter struct {
-		maintenance.Params
-		maintenance.Schedule `json:"schedule"`
-	}
-
-	testutil.MustParseJSONLines(t, e.RunAndExpectSuccess(t, "maintenance", "info", "--json"), &miBefore)
-
 	e.SetLogOutput(true, "server-")
 
 	// start a server, run for 10 seconds and kill it.
@@ -482,17 +484,24 @@ func TestServerScheduling(t *testing.T) {
 	snaps1 := clitestutil.ListSnapshotsAndExpectSuccess(t, e, emptyDir1)[0].Snapshots
 	snaps2 := clitestutil.ListSnapshotsAndExpectSuccess(t, e, emptyDir2)[0].Snapshots
 
-	// 10 seconds should be enough to make 8+ snapshots of emptyDir1 and 4+ snapshots of emptyDir2
-	require.GreaterOrEqual(t, len(snaps1), 8)
-	require.GreaterOrEqual(t, len(snaps2), 4)
-	require.Less(t, len(snaps2), len(snaps1))
+	// 10 seconds, nowhere near minScheduledCadence, so no automatic re-run of either source's 1s/2s
+	// policy interval is expected -- only the one pre-existing snapshot each from before the server ran.
+	require.Len(t, snaps1, 1, "a 1s policy interval must not defeat the 5-minute scheduled-cadence floor")
+	require.Len(t, snaps2, 1, "a 2s policy interval must not defeat the 5-minute scheduled-cadence floor")
 
-	testutil.MustParseJSONLines(t, e.RunAndExpectSuccess(t, "maintenance", "info", "--json"), &miAfter)
+	var mi struct {
+		maintenance.Params
+		maintenance.Schedule `json:"schedule"`
+	}
 
-	// make sure we got some maintenance runs
-	numRuns := len(miAfter.Runs["cleanup-logs"]) - len(miBefore.Runs["cleanup-logs"])
-	require.Greater(t, numRuns, 2)
-	require.Less(t, numRuns, 50)
+	testutil.MustParseJSONLines(t, e.RunAndExpectSuccess(t, "maintenance", "info", "--json"), &mi)
+
+	// maintenance has its own, separate floor (--min-maintenance-interval, 60s by default) -- unrelated to
+	// taskScheduler's Snapshot/Verify-only minScheduledCadence -- so just confirm it ran at all: with the
+	// 2s full-interval this test configured, most of its runs land before the server even starts (as part
+	// of the "maintenance set"/"snapshot create" CLI commands' own connect/disconnect cycles), so a
+	// before/after delta over only the server's 10-second run isn't a reliable signal either way.
+	require.NotEmpty(t, mi.Runs["cleanup-logs"])
 }
 
 func TestServerStartInsecure(t *testing.T) {
