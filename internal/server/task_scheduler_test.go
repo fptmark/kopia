@@ -10,6 +10,7 @@ import (
 
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/snapshot"
+	"github.com/kopia/kopia/snapshot/policy"
 )
 
 func TestTaskKeyDistinguishesVerifyTargets(t *testing.T) {
@@ -507,6 +508,138 @@ func TestExecuteRetryReAdmissionSurvivesConcurrentAdmit(t *testing.T) {
 	re, ok := s.queue[task.key()]
 	require.True(t, ok)
 	require.Equal(t, now.Add(10*time.Minute), re.NextExecutionTime, "the backoff must win -- the natural schedule's 24h-out time must never have landed in the empty slot")
+}
+
+func TestGetFutureTasksAdmitsASnapshotAtTheNaturalTime(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	src := futureSourceInput{repo: "r", source: "s", pol: policy.SchedulingPolicy{IntervalSeconds: 3600}}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	key := taskKey{repo: "r", source: "s", typ: TaskSnapshot}
+	require.Contains(t, s.queue, key, "never attempted before: due immediately")
+}
+
+func TestGetFutureTasksSkipsPausedSources(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	src := futureSourceInput{repo: "r", source: "s", paused: true, pol: policy.SchedulingPolicy{IntervalSeconds: 3600}}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	require.Empty(t, s.queue, "a paused source must build no Task at all")
+}
+
+func TestGetFutureTasksSkipsSnapshotInProgress(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	src := futureSourceInput{repo: "r", source: "s", snapshotInProgress: true, pol: policy.SchedulingPolicy{IntervalSeconds: 3600}}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	require.Empty(t, s.queue)
+}
+
+func TestGetFutureTasksVerifyWaitsForTheFirstSnapshot(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	src := futureSourceInput{
+		repo: "r", source: "s",
+		pol:       policy.SchedulingPolicy{IntervalSeconds: 3600},
+		verifyPol: policy.VerifySchedulingPolicy{SchedulingPolicy: policy.SchedulingPolicy{IntervalSeconds: 1800}},
+	}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	require.NotContains(t, s.queue, taskKey{repo: "r", source: "s", typ: TaskVerify}, "nothing to verify before the first snapshot ever completes")
+
+	// now a snapshot has completed -- recorded directly in taskScheduler's own map, the way Execute would.
+	snapKey := cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}
+	m := &snapshot.Manifest{}
+	m.ID = "snap-1"
+	s.lastComplete[snapKey] = completionInfo{at: now, manifest: m}
+
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	verifyKey := taskKey{repo: "r", source: "s", typ: TaskVerify, target: "snap-1"}
+	require.Contains(t, s.queue, verifyKey, "now that a snapshot has completed, verify is schedulable")
+	require.Equal(t, "snap-1", s.queue[verifyKey].Param["snapshotID"])
+}
+
+func TestGetFutureTasksDeferIfDuePushesOutAnAlreadyDueAdmission(t *testing.T) {
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{deferralReason: func() string { return "lid closed on battery" }})
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	src := futureSourceInput{repo: "r", source: "s", pol: policy.SchedulingPolicy{IntervalSeconds: 3600}}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	key := taskKey{repo: "r", source: "s", typ: TaskSnapshot}
+	require.Equal(t, deferredRecheckAt(now), s.queue[key].NextExecutionTime, "an already-due admission must be pushed out, not admitted at its real due time")
+}
+
+func TestGetFutureTasksNeverOverridesAnActiveRetry(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	key := taskKey{repo: "r", source: "s", typ: TaskSnapshot}
+	retrySoon := now.Add(time.Minute)
+	s.queue[key] = Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: retrySoon, QuickRetries: RetryBudget{Remaining: 1, IntervalMinutes: 1}}
+
+	// a recent completion, so the natural schedule (recomputed with no knowledge of the retry) proposes
+	// something an hour out -- far later than the retry's one-minute-out backoff.
+	s.lastComplete[cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}] = completionInfo{at: now}
+
+	src := futureSourceInput{repo: "r", source: "s", pol: policy.SchedulingPolicy{IntervalSeconds: 3600}}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{src}, nil)
+
+	require.Equal(t, retrySoon, s.queue[key].NextExecutionTime, "the pending retry's sooner time must win")
+	require.Equal(t, 1, s.queue[key].QuickRetries.Remaining, "the retry's own budget must survive the natural recomputation too")
+}
+
+// TestGetFutureTasksCatchesUpOnceAfterBeingAsleepThroughSeveralScheduledTimes ports
+// scheduler_simulation_test.go's sleep-catch-up scenario to the GetFutureTasks level: a source that
+// missed several hourly slots while the machine slept must come back as exactly ONE due Task, not a
+// burst of several missed ones -- true almost by construction here (NextSnapshotTime always returns at
+// most one "due now" answer, and admitLocked's key-based dedup means a second GetFutureTasks call for the
+// same source while the first is still queued is a no-op), but worth asserting directly since it's
+// exactly the behavior the old architecture had to work to preserve and this one gets for free.
+func TestGetFutureTasksCatchesUpOnceAfterBeingAsleepThroughSeveralScheduledTimes(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	src := futureSourceInput{repo: "r", source: "s", pol: policy.SchedulingPolicy{IntervalSeconds: 3600}}
+
+	// a snapshot completed at t0; the machine then sleeps through 7 missed hourly slots.
+	s.lastComplete[cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}] = completionInfo{at: t0}
+	asleepUntil := t0.Add(7 * time.Hour)
+
+	s.GetFutureTasks(context.Background(), asleepUntil, testRetryTierSettings(), []futureSourceInput{src}, nil)
+	s.GetFutureTasks(context.Background(), asleepUntil, testRetryTierSettings(), []futureSourceInput{src}, nil) // a second pass before it ever runs
+
+	require.Len(t, s.queue, 1, "exactly one catch-up Task, never a burst of missed slots, and never duplicated by a second pass")
+
+	key := taskKey{repo: "r", source: "s", typ: TaskSnapshot}
+	require.False(t, s.queue[key].NextExecutionTime.After(asleepUntil), "the catch-up Task is due now, not queued for some future missed slot")
+}
+
+func TestGetFutureTasksAdmitsMaintenanceFlooredByMinInterval(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	cKey := cadenceKey{repo: "r", source: "r", typ: TaskMaintenance}
+	s.lastComplete[cKey] = completionInfo{at: now.Add(-5 * time.Minute)}
+
+	m := futureMaintenanceInput{
+		repo:                   "r",
+		minMaintenanceInterval: time.Hour,
+		nextTime:               func(context.Context) (time.Time, error) { return now.Add(-time.Hour), nil }, // "due" per maintenance's own math
+		periodEstimate:         func() (time.Duration, bool) { return time.Hour, true },
+	}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), nil, []futureMaintenanceInput{m})
+
+	key := taskKey{repo: "r", source: "r", typ: TaskMaintenance}
+	require.Equal(t, now.Add(55*time.Minute), s.queue[key].NextExecutionTime, "floored to lastComplete+minMaintenanceInterval, not maintenance's own (stale) due time")
 }
 
 func TestCadenceKeyNeverIncludesVerifyTarget(t *testing.T) {

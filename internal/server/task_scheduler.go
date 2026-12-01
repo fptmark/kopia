@@ -7,6 +7,7 @@ import (
 
 	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/snapshot"
+	"github.com/kopia/kopia/snapshot/policy"
 )
 
 // TaskType is which of the three kinds of work a Task represents.
@@ -185,6 +186,11 @@ type taskSchedulerDeps struct {
 	// keep running right now (lid closed on battery, etc.) -- don't start this attempt. See Execute's own
 	// doc comment for why this check lives here, immediately before run(), rather than in GetFutureTasks.
 	stableDeferralReason func() string
+
+	// deferralReason is Server.deferralReason: the cheap, uncached counterpart to stableDeferralReason,
+	// used by GetFutureTasks to push an already-due admission out by deferredRecheckAt rather than admit it
+	// -- see GetFutureTasks's own doc comment for why the real 30-second recheck belongs in Execute instead.
+	deferralReason func() string
 }
 
 func (d *taskSchedulerDeps) setDefaults() {
@@ -206,6 +212,10 @@ func (d *taskSchedulerDeps) setDefaults() {
 
 	if d.stableDeferralReason == nil {
 		d.stableDeferralReason = func() string { return "" }
+	}
+
+	if d.deferralReason == nil {
+		d.deferralReason = func() string { return "" }
 	}
 }
 
@@ -522,4 +532,215 @@ func buildFollowupVerify(completed Task, manifest *snapshot.Manifest) Task {
 		NextExecutionTime: clock.Now(),
 		Param:             map[string]string{"snapshotID": string(manifest.ID)},
 	}
+}
+
+// futureSourceInput is one source's policy/in-progress inputs to GetFutureTasks -- everything it needs
+// that taskScheduler doesn't already track itself. Deliberately does NOT include lastAttempted/
+// lastCompleteSnapshot: GetFutureTasks reads those from taskScheduler's own maps (see GetFutureTasks's own
+// doc comment), replacing sourceManager's in-memory fields of the same name, which this port deletes.
+//
+// lastVerificationTime/hasVerification is the one exception that stays an external input rather than
+// moving to taskScheduler's own lastComplete map: it's the last successful verification of this source AT
+// ITS CURRENT EFFECTIVE MODE (Server.lastVerificationTime, TaskHistory-backed), and taskScheduler's
+// lastComplete map has no per-mode fidelity (cadenceKey deliberately never distinguishes Verify's target,
+// let alone its mode) -- this was already a disk-backed, server-level lookup in the old code too, never a
+// sourceManager in-memory field, so nothing changes here.
+type futureSourceInput struct {
+	repo, source string
+
+	paused             bool
+	snapshotInProgress bool
+	verifyInProgress   bool
+
+	pol       policy.SchedulingPolicy
+	verifyPol policy.VerifySchedulingPolicy
+
+	lastVerificationTime time.Time
+	hasVerification      bool
+}
+
+// futureMaintenanceInput is one connected repo's inputs to GetFutureTasks's Maintenance due-time
+// computation. nextTime wraps maintenance.TimeToAttemptNextMaintenance against that repo's
+// DirectRepository; periodEstimate is maintenance's own cycle-spacing estimate, fed to classify the same
+// way a source's schedule feeds Snapshot/Verify's.
+type futureMaintenanceInput struct {
+	repo                   string
+	minMaintenanceInterval time.Duration
+	nextTime               func(ctx context.Context) (time.Time, error)
+	periodEstimate         func() (time.Duration, bool)
+}
+
+// deferIfDue pushes t out to deferredRecheckAt(now) when it's already due (t <= now) and deps.
+// deferralReason reports a reason -- the GetFutureTasks-side half of the admission-timing check; see
+// GetFutureTasks's own doc comment for why only the cheap, uncached deferralReason is used here.
+func (s *taskScheduler) deferIfDue(now, t time.Time) time.Time {
+	if t.After(now) {
+		return t
+	}
+
+	if reason := s.deps.deferralReason(); reason != "" {
+		return deferredRecheckAt(now)
+	}
+
+	return t
+}
+
+// naturalSnapshotTask computes src's natural next Snapshot due time, ported from the old
+// findClosestNextSnapshotTimeReadLocked minus its retryDueTime branch: an active retry's own due time
+// already sits in queue, correctly, from Execute's own re-admission (see admitLocked's doc comment), and
+// Admit's sooner-wins merge protects it from ever being overridden by this natural recomputation running
+// again -- so GetFutureTasks never needs to know whether a retry is in progress at all.
+func (s *taskScheduler) naturalSnapshotTask(now time.Time, rt retryTierSettings, src futureSourceInput) (Task, bool) {
+	if src.paused || src.snapshotInProgress {
+		return Task{}, false
+	}
+
+	cKey := cadenceKey{repo: src.repo, source: src.source, typ: TaskSnapshot}
+
+	s.mu.Lock()
+	lastAttempted := s.lastAttempted[cKey]
+	complete, hasCompletion := s.lastComplete[cKey]
+	s.mu.Unlock()
+
+	previous := complete.at
+	if lastAttempted.After(previous) {
+		previous = lastAttempted
+	}
+
+	policyT, ok := src.pol.NextSnapshotTime(previous, now)
+	if !ok {
+		return Task{}, false
+	}
+
+	periodEstimate := func() (time.Duration, bool) {
+		hasTimesOfDayOrCron := len(src.pol.TimesOfDay) > 0 || len(src.pol.Cron) > 0
+		return schedulePeriodEstimate(src.pol.IntervalSeconds, hasTimesOfDayOrCron, src.pol.NextSnapshotTime, now)
+	}
+
+	period, periodOK := periodEstimate()
+	often := !periodOK || rt.isOften(period)
+
+	t := s.deferIfDue(now, rt.floor(policyT, complete.at, hasCompletion, often))
+
+	task := Task{Repo: src.repo, Source: src.source, Type: TaskSnapshot, Origin: OriginScheduled, NextExecutionTime: t}
+	classify(&task, rt, periodEstimate)
+
+	return task, true
+}
+
+// naturalVerifyTask is naturalSnapshotTask's Verify counterpart, including the same busy-loop gate the
+// old findClosestNextVerifyTimeReadLocked had (a source with no complete snapshot must not offer a Verify
+// at all, or the scheduler would recompute "due now" forever with nothing ever advancing past it). Every
+// admission -- not just a follow-up -- sets Param["snapshotID"] from the source's current last-complete
+// snapshot, since that's part of this Task's identity (see Task.key()'s doc comment).
+func (s *taskScheduler) naturalVerifyTask(now time.Time, rt retryTierSettings, src futureSourceInput) (Task, bool) {
+	if src.verifyPol.SchedulingPolicy.Manual || src.paused || src.verifyInProgress {
+		return Task{}, false
+	}
+
+	snapKey := cadenceKey{repo: src.repo, source: src.source, typ: TaskSnapshot}
+	verifyAttemptKey := cadenceKey{repo: src.repo, source: src.source, typ: TaskVerify}
+
+	s.mu.Lock()
+	lastCompleteSnapshot, hasCompleteSnapshot := s.lastComplete[snapKey]
+	lastAttemptedVerify := s.lastAttempted[verifyAttemptKey]
+	s.mu.Unlock()
+
+	if !hasCompleteSnapshot || lastCompleteSnapshot.manifest == nil {
+		return Task{}, false // nothing to verify yet
+	}
+
+	previous := src.lastVerificationTime
+	if lastAttemptedVerify.After(previous) {
+		previous = lastAttemptedVerify
+	}
+
+	policyT, ok := src.verifyPol.NextVerifyTime(previous, now)
+	if !ok {
+		return Task{}, false
+	}
+
+	periodEstimate := func() (time.Duration, bool) {
+		sp := src.verifyPol.SchedulingPolicy
+		hasTimesOfDayOrCron := len(sp.TimesOfDay) > 0 || len(sp.Cron) > 0
+		return schedulePeriodEstimate(sp.IntervalSeconds, hasTimesOfDayOrCron, src.verifyPol.NextVerifyTime, now)
+	}
+
+	period, periodOK := periodEstimate()
+	often := !periodOK || rt.isOften(period)
+
+	t := s.deferIfDue(now, rt.floor(policyT, src.lastVerificationTime, src.hasVerification, often))
+
+	task := Task{
+		Repo: src.repo, Source: src.source, Type: TaskVerify, Origin: OriginScheduled, NextExecutionTime: t,
+		Param: map[string]string{"snapshotID": string(lastCompleteSnapshot.manifest.ID)},
+	}
+	classify(&task, rt, periodEstimate)
+
+	return task, true
+}
+
+// naturalMaintenanceTask computes repo's natural next Maintenance due time: maintenance's own
+// TimeToAttemptNextMaintenance, floored by minMaintenanceInterval since its last completion.
+// minMaintenanceInterval has no role in retry timing anymore -- unlike the old srvMaintenance, a failed
+// Maintenance task now goes through the same classify/TakeRetry tiers as everything else; this floor only
+// keeps a SUCCESSFUL cycle from being proposed again too soon, the same way rt.floor does for occasional-
+// class sources.
+func (s *taskScheduler) naturalMaintenanceTask(ctx context.Context, now time.Time, rt retryTierSettings, m futureMaintenanceInput) (Task, bool) {
+	nmt, err := m.nextTime(ctx)
+	if err != nil {
+		return Task{}, false
+	}
+
+	cKey := cadenceKey{repo: m.repo, source: m.repo, typ: TaskMaintenance}
+
+	s.mu.Lock()
+	complete, hasCompletion := s.lastComplete[cKey]
+	s.mu.Unlock()
+
+	if hasCompletion {
+		if floor := complete.at.Add(m.minMaintenanceInterval); floor.After(nmt) {
+			nmt = floor
+		}
+	}
+
+	t := s.deferIfDue(now, nmt)
+
+	task := Task{Repo: m.repo, Source: m.repo, Type: TaskMaintenance, Origin: OriginScheduled, NextExecutionTime: t}
+	classify(&task, rt, m.periodEstimate)
+
+	return task, true
+}
+
+// GetFutureTasks is the periodic admission pass: computes every source's natural Snapshot/Verify due time
+// and every connected repo's natural Maintenance due time, classifies each, and Admits them all in one
+// batch. Safe to call on a fixed period with no knowledge of any active retry -- Admit's sooner-wins merge
+// means a natural recomputation here can never override a pending backoff; it just loses that merge for
+// the affected key and nothing changes. A source skipped here entirely (paused, or an in-progress flag
+// set) builds no Task at all, matching the old sourceManager's own early returns.
+//
+// Uses only the cheap, uncached deferralReason to push an already-due admission out (deferIfDue) --
+// deliberately NOT the real 30-second stableDeferralReason double-check, which belongs in Execute instead
+// (see Execute's own doc comment): this pass runs on its own period, independent of when a task's timer
+// actually fires, so a deferral decided here could go stale by the time the task is actually popped.
+func (s *taskScheduler) GetFutureTasks(ctx context.Context, now time.Time, rt retryTierSettings, sources []futureSourceInput, maints []futureMaintenanceInput) {
+	var tasks []Task
+
+	for _, src := range sources {
+		if task, ok := s.naturalSnapshotTask(now, rt, src); ok {
+			tasks = append(tasks, task)
+		}
+
+		if task, ok := s.naturalVerifyTask(now, rt, src); ok {
+			tasks = append(tasks, task)
+		}
+	}
+
+	for _, m := range maints {
+		if task, ok := s.naturalMaintenanceTask(ctx, now, rt, m); ok {
+			tasks = append(tasks, task)
+		}
+	}
+
+	s.Admit(tasks)
 }
