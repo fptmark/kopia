@@ -114,3 +114,40 @@ func (t *Task) TakeRetry() (RetryBudget, bool) {
 func (t Task) WouldExhaustOnFailure() bool {
 	return t.QuickRetries.Remaining == 0 && t.OccasionalRetries.Remaining == 0
 }
+
+// classify sets t's retry budgets, the same way for every TaskType -- "a failure is a failure, regardless
+// of task type" (scheduler-design.md). Called exactly once, at build time, by every task-building caller
+// (GetFutureTasks, RequestManual, Execute's follow-up-verify build) -- never twice for the same Task value.
+//
+// periodEstimate estimates how far apart this task's own regular occurrences are (schedulePeriodEstimate,
+// reused unchanged from retry_tier.go); for TaskMaintenance the input is maintenance's own cycle spacing
+// instead of a source's schedule, but the same classification formula applies. ok==false (no estimate
+// available) is treated the same as isOften returning true, matching the old advanceRetryState's
+// `rs.often = !ok || rt.isOften(period)` fallback exactly.
+//
+// A manual task (Origin == OriginManual) gets zero budget in both tiers, so TakeRetry immediately reports
+// exhausted and WouldExhaustOnFailure immediately reports true -- manual attempts never auto-retry, the
+// same rule advanceRetryState enforced today (`if !scheduled { return rs }`). The design doc's own
+// Execute/TakeRetry pseudocode has no such check anywhere; without it, a failed manual snapshot would
+// silently gain automatic retries it never had before. OriginFollowup (the automatic post-snapshot Verify)
+// is NOT exempted -- nothing in the design or the old code suggests a follow-up verify shouldn't retry
+// like any other scheduled task.
+func classify(t *Task, rt retryTierSettings, periodEstimate func() (time.Duration, bool)) {
+	if t.Origin == OriginManual {
+		t.QuickRetries = RetryBudget{}
+		t.OccasionalRetries = RetryBudget{}
+
+		return
+	}
+
+	period, ok := periodEstimate()
+	often := !ok || rt.isOften(period)
+
+	t.QuickRetries = RetryBudget{Remaining: rt.OftenCount, IntervalMinutes: rt.OftenIntervalMinutes}
+
+	if often {
+		t.OccasionalRetries = RetryBudget{}
+	} else {
+		t.OccasionalRetries = RetryBudget{Remaining: rt.OccasionalCount, IntervalMinutes: rt.OccasionalIntervalMinutes}
+	}
+}

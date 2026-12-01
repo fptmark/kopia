@@ -2,8 +2,11 @@ package server
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/kopia/kopia/internal/serverapi"
 )
 
 func TestTaskKeyDistinguishesVerifyTargets(t *testing.T) {
@@ -80,6 +83,65 @@ func TestCompletionInfoCarriesManifestForSnapshotOnly(t *testing.T) {
 	var ci completionInfo
 	require.True(t, ci.at.IsZero())
 	require.Nil(t, ci.manifest)
+}
+
+func TestClassifyOftenGetsOnlyTheQuickBurst(t *testing.T) {
+	rt := retryTierSettingsFromPreferences(serverapi.UIPreferences{})
+	task := Task{Origin: OriginScheduled}
+
+	classify(&task, rt, func() (time.Duration, bool) { return time.Minute, true }) // well under the 1h threshold
+
+	require.Equal(t, rt.OftenCount, task.QuickRetries.Remaining)
+	require.Equal(t, rt.OftenIntervalMinutes, task.QuickRetries.IntervalMinutes)
+	require.Equal(t, RetryBudget{}, task.OccasionalRetries, "an often-class task gets no occasional escalation")
+}
+
+func TestClassifyOccasionalEscalatesAfterTheQuickBurst(t *testing.T) {
+	rt := retryTierSettingsFromPreferences(serverapi.UIPreferences{})
+	task := Task{Origin: OriginScheduled}
+
+	classify(&task, rt, func() (time.Duration, bool) { return 24 * time.Hour, true }) // well over the threshold
+
+	require.Equal(t, rt.OftenCount, task.QuickRetries.Remaining)
+	require.Equal(t, rt.OccasionalCount, task.OccasionalRetries.Remaining)
+	require.Equal(t, rt.OccasionalIntervalMinutes, task.OccasionalRetries.IntervalMinutes)
+}
+
+func TestClassifyNoEstimateFallsBackToOften(t *testing.T) {
+	rt := retryTierSettingsFromPreferences(serverapi.UIPreferences{})
+	task := Task{Origin: OriginScheduled}
+
+	classify(&task, rt, func() (time.Duration, bool) { return 0, false })
+
+	require.Equal(t, rt.OftenCount, task.QuickRetries.Remaining, "no estimate available falls back to often, same as the old advanceRetryState")
+	require.Equal(t, RetryBudget{}, task.OccasionalRetries)
+}
+
+func TestClassifyManualNeverGetsRetryBudget(t *testing.T) {
+	rt := retryTierSettingsFromPreferences(serverapi.UIPreferences{})
+	task := Task{Origin: OriginManual}
+
+	classify(&task, rt, func() (time.Duration, bool) { return 24 * time.Hour, true }) // would otherwise escalate
+
+	require.Equal(t, RetryBudget{}, task.QuickRetries, "manual attempts never auto-retry")
+	require.Equal(t, RetryBudget{}, task.OccasionalRetries)
+	_, ok := task.TakeRetry()
+	require.False(t, ok)
+	require.True(t, task.WouldExhaustOnFailure())
+}
+
+func TestClassifyMatchesRetryDelaysTotalBudget(t *testing.T) {
+	// classify's two-budget split must drain to exactly the same total attempt count as the old
+	// retryDelays([]time.Duration) slice it replaces, for both tiers.
+	rt := retryTierSettingsFromPreferences(serverapi.UIPreferences{})
+
+	oftenTask := Task{Origin: OriginScheduled}
+	classify(&oftenTask, rt, func() (time.Duration, bool) { return time.Minute, true })
+	require.Len(t, rt.retryDelays(true), oftenTask.QuickRetries.Remaining+oftenTask.OccasionalRetries.Remaining)
+
+	occasionalTask := Task{Origin: OriginScheduled}
+	classify(&occasionalTask, rt, func() (time.Duration, bool) { return 24 * time.Hour, true })
+	require.Len(t, rt.retryDelays(false), occasionalTask.QuickRetries.Remaining+occasionalTask.OccasionalRetries.Remaining)
 }
 
 func TestCadenceKeyNeverIncludesVerifyTarget(t *testing.T) {
