@@ -503,11 +503,20 @@ func (s *taskScheduler) Execute() {
 
 	delete(s.runningTasks, key)
 
-	if err == nil {
+	// A successful TaskSnapshot that saved nothing new (IgnoreIdenticalSnapshots) must NOT overwrite
+	// lastComplete with a nil manifest: the old findClosestNextSnapshotTimeReadLocked's occasional-class
+	// floor, and Verify's busy-loop gate and Param["snapshotID"] target, both anchor on the last REAL save,
+	// never on a merely-successful-but-empty attempt. lastAttempted (written above, unconditionally) is
+	// what correctly advances the natural-schedule anchor forward regardless -- same split the old
+	// lastAttemptedSnapshotTime/lastCompleteSnapshot fields made. TaskVerify/TaskMaintenance have no
+	// manifest at all and must always update on success.
+	if err == nil && (task.Type != TaskSnapshot || manifest != nil) {
 		s.lastComplete[cKey] = completionInfo{at: clock.Now(), manifest: manifest}
-	} else if budget, ok := task.TakeRetry(); ok {
-		task.NextExecutionTime = clock.Now().Add(time.Duration(budget.IntervalMinutes) * time.Minute)
-		s.admitLocked(task)
+	} else if err != nil {
+		if budget, ok := task.TakeRetry(); ok {
+			task.NextExecutionTime = clock.Now().Add(time.Duration(budget.IntervalMinutes) * time.Minute)
+			s.admitLocked(task)
+		}
 	}
 
 	s.mu.Unlock()

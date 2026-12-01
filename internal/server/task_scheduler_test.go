@@ -341,6 +341,38 @@ func TestExecuteSuccessRecordsCompletion(t *testing.T) {
 	require.False(t, s.lastComplete[cKey].at.IsZero())
 }
 
+func TestExecuteSnapshotSuccessWithNoNewManifestDoesNotClobberLastComplete(t *testing.T) {
+	existing := &snapshot.Manifest{}
+	existing.ID = "existing-snap"
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run: func(context.Context, Task) (*snapshot.Manifest, error) { return nil, nil }, // "nothing changed" -- succeeded, saved nothing new
+	})
+
+	cKey := cadenceKey{repo: "r", source: "s", typ: TaskSnapshot}
+	s.lastComplete[cKey] = completionInfo{at: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), manifest: existing}
+
+	task := Task{Repo: "r", Source: "s", Type: TaskSnapshot}
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	require.Same(t, existing, s.lastComplete[cKey].manifest, "an unchanged-but-successful Snapshot must not erase the last real manifest -- Verify's busy-loop gate and target depend on it surviving")
+}
+
+func TestExecuteVerifySuccessAlwaysUpdatesLastComplete(t *testing.T) {
+	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
+		run: func(context.Context, Task) (*snapshot.Manifest, error) { return nil, nil }, // Verify never produces a manifest, even on success
+	})
+
+	task := Task{Repo: "r", Source: "s", Type: TaskVerify, Param: map[string]string{"snapshotID": "x"}}
+	s.readyTasks = append(s.readyTasks, task)
+
+	s.Execute()
+
+	cKey := cadenceKey{repo: "r", source: "s", typ: TaskVerify}
+	require.False(t, s.lastComplete[cKey].at.IsZero(), "Verify has no manifest to gate on, so success must still update lastComplete's time")
+}
+
 func TestExecuteFailureWithBudgetReAdmitsWithBackoff(t *testing.T) {
 	s := newTestSchedulerWithDeps(t, taskSchedulerDeps{
 		run: func(context.Context, Task) (*snapshot.Manifest, error) { return nil, errors.New("boom") },
