@@ -733,6 +733,76 @@ func TestRequestManualVerifyWithNoCompleteSnapshotAdmitsWithEmptyTarget(t *testi
 	require.Contains(t, s.queue, taskKey{repo: "r", source: "s", typ: TaskVerify, target: ""})
 }
 
+func TestNextTaskTimeMatchesVerifyRegardlessOfTarget(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	s.Admit([]Task{
+		{Repo: "r", Source: "s", Type: TaskVerify, Param: map[string]string{"snapshotID": "a"}, NextExecutionTime: now.Add(2 * time.Hour)},
+		{Repo: "r", Source: "s", Type: TaskVerify, Param: map[string]string{"snapshotID": "b"}, NextExecutionTime: now.Add(time.Hour)},
+	})
+
+	got, ok := s.NextTaskTime("r", "s", TaskVerify)
+	require.True(t, ok)
+	require.Equal(t, now.Add(time.Hour), got, "the soonest of several differently-targeted Verifies")
+}
+
+func TestNextTaskTimeRunningReportsNow(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	setClock(t, now)
+
+	s.runningTasks[taskKey{repo: "r", source: "s", typ: TaskSnapshot}] = Task{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(-time.Hour)}
+
+	got, ok := s.NextTaskTime("r", "s", TaskSnapshot)
+	require.True(t, ok)
+	require.Equal(t, now, got)
+}
+
+func TestNextTaskTimeNoMatch(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	_, ok := s.NextTaskTime("r", "nothing-here", TaskSnapshot)
+	require.False(t, ok)
+}
+
+func TestEarliestQueueTime(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	_, ok := s.EarliestQueueTime()
+	require.False(t, ok, "an empty queue has no earliest time")
+
+	s.Admit([]Task{
+		{Repo: "r", Source: "a", Type: TaskSnapshot, NextExecutionTime: now.Add(2 * time.Hour)},
+		{Repo: "r", Source: "b", Type: TaskSnapshot, NextExecutionTime: now.Add(time.Hour)},
+	})
+
+	got, ok := s.EarliestQueueTime()
+	require.True(t, ok)
+	require.Equal(t, now.Add(time.Hour), got)
+}
+
+func TestDropRepoRemovesQueuedAndReadyNotRunning(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	s.Admit([]Task{
+		{Repo: "gone", Source: "a", Type: TaskSnapshot, NextExecutionTime: now},
+		{Repo: "stays", Source: "b", Type: TaskSnapshot, NextExecutionTime: now},
+	})
+	s.readyTasks = append(s.readyTasks, Task{Repo: "gone", Source: "c", Type: TaskSnapshot})
+	s.runningTasks[taskKey{repo: "gone", source: "d", typ: TaskSnapshot}] = Task{Repo: "gone", Source: "d", Type: TaskSnapshot}
+	s.lastComplete[cadenceKey{repo: "gone", source: "a", typ: TaskSnapshot}] = completionInfo{at: now}
+
+	s.DropRepo("gone")
+
+	require.Len(t, s.queue, 1, "only the surviving repo's queued task remains")
+	require.Contains(t, s.queue, taskKey{repo: "stays", source: "b", typ: TaskSnapshot})
+	require.Empty(t, s.readyTasks, "readyTasks entries for the dropped repo must be removed")
+	require.Contains(t, s.runningTasks, taskKey{repo: "gone", source: "d", typ: TaskSnapshot}, "a task already running is left alone")
+	require.Empty(t, s.lastComplete, "cadence state for the dropped repo must be purged")
+}
+
 func TestCadenceKeyNeverIncludesVerifyTarget(t *testing.T) {
 	v1 := Task{Repo: "r", Source: "s", Type: TaskVerify, Param: map[string]string{"snapshotID": "a"}}
 	v2 := Task{Repo: "r", Source: "s", Type: TaskVerify, Param: map[string]string{"snapshotID": "b"}}

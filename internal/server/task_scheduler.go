@@ -805,3 +805,98 @@ func (s *taskScheduler) RequestManual(repo, source string, taskType TaskType, pa
 
 	return ManualAdmitted
 }
+
+// EarliestQueueTime returns the earliest NextExecutionTime across queue, for the one scheduler.Item this
+// taskScheduler registers with internal/scheduler (see Server.getSchedulerItems).
+func (s *taskScheduler) EarliestQueueTime() (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var (
+		earliest time.Time
+		found    bool
+	)
+
+	for _, t := range s.queue {
+		if !found || t.NextExecutionTime.Before(earliest) {
+			earliest, found = t.NextExecutionTime, true
+		}
+	}
+
+	return earliest, found
+}
+
+// NextTaskTime returns repo+source+typ's next-execution time, for sourceManager.Status() to surface --
+// a passive read of the one real queue, never a second computation of its own. A task already ready or
+// running reports "now" (it's as due as it can possibly be). For TaskVerify, matches regardless of
+// target, reporting whichever is soonest if more than one is queued.
+func (s *taskScheduler) NextTaskTime(repo, source string, typ TaskType) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, t := range s.runningTasks {
+		if t.Repo == repo && t.Source == source && t.Type == typ {
+			return clock.Now(), true
+		}
+	}
+
+	for _, t := range s.readyTasks {
+		if t.Repo == repo && t.Source == source && t.Type == typ {
+			return clock.Now(), true
+		}
+	}
+
+	var (
+		earliest time.Time
+		found    bool
+	)
+
+	for _, t := range s.queue {
+		if t.Repo == repo && t.Source == source && t.Type == typ {
+			if !found || t.NextExecutionTime.Before(earliest) {
+				earliest, found = t.NextExecutionTime, true
+			}
+		}
+	}
+
+	return earliest, found
+}
+
+// DropRepo removes every queue/readyTasks entry for repo, and every lastAttempted/lastComplete entry
+// keyed to it -- a disconnected repo's tasks must not linger waiting to run against a connectedRepo
+// that's about to be torn down (mirrors stopAllSourceManagersLocked's own "stop everything for this repo"
+// teardown). Entries already in runningTasks are left alone: they finish or fail on their own (run's own
+// repo lookup fails first for anything that tries), and any retry they attempt to re-admit afterward
+// simply never resolves this repo id again.
+func (s *taskScheduler) DropRepo(repo string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for k := range s.queue {
+		if k.repo == repo {
+			delete(s.queue, k)
+		}
+	}
+
+	kept := s.readyTasks[:0]
+
+	for _, t := range s.readyTasks {
+		if t.Repo != repo {
+			kept = append(kept, t)
+		}
+	}
+
+	s.readyTasks = kept
+
+	for k := range s.lastAttempted {
+		if k.repo == repo {
+			delete(s.lastAttempted, k)
+		}
+	}
+
+	for k := range s.lastComplete {
+		if k.repo == repo {
+			delete(s.lastComplete, k)
+		}
+	}
+}
