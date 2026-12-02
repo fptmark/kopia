@@ -7,7 +7,7 @@ import { RouterProvider, createMemoryRouter } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
 import { NextContext } from "../../../src/next/context";
 import { Repository } from "../../../src/next/pages/Repository";
-import { clock, repoFacts } from "../../../src/next/repository";
+import { repoFacts } from "../../../src/next/repository";
 
 vi.mock("axios");
 vi.mock("../../../src/components/SetupRepository", () => ({ SetupRepository: () => <div>setup wizard</div> }));
@@ -41,12 +41,7 @@ const renderPage = () => {
   );
 };
 
-const serve = (
-  status,
-  usage = { blobCount: 0, totalBytes: 0 },
-  health = { state: "ok", checks: [] },
-  failures = null,
-) =>
+const serve = (status, usage = { blobCount: 0, totalBytes: 0 }, health = { state: "ok", checks: [] }) =>
   axios.get.mockImplementation((url) =>
     Promise.resolve({
       data:
@@ -56,9 +51,7 @@ const serve = (
             ? usage
             : url === "/api/v1/verify/status"
               ? health
-              : failures && url.startsWith("/api/v1/snapshots/verifications/")
-                ? failures
-                : { logs: [] },
+              : { logs: [] },
     }),
   );
 
@@ -72,20 +65,22 @@ describe("Repository page", () => {
   it("shows how the repository is set up", async () => {
     serve(connected());
     renderPage();
-    await waitFor(() => expect(screen.getByText("Connected")).toBeInTheDocument());
-
-    expect(screen.getByLabelText("Description")).toHaveValue("Repository in SFTP");
+    await waitFor(() => expect(screen.getByText("Repository in SFTP")).toBeInTheDocument());
     expect(screen.getByText("me@mac")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("repository-row"));
+    expect(screen.getByLabelText("Description")).toHaveValue("Repository in SFTP");
     expect(screen.getByText("AES256-GCM-HMAC-SHA256")).toBeInTheDocument();
     expect(screen.getByText("/Users/me/repository.config")).toBeInTheDocument();
-    expect(screen.getByText("Not calculated yet.")).toBeInTheDocument();
   });
 
   it("saves a new description, but not an empty or unchanged one", async () => {
     serve(connected());
     axios.post.mockResolvedValue({ data: { description: "New" } });
     renderPage();
-    await waitFor(() => expect(screen.getByLabelText("Description")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("repository-row")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("repository-row"));
+
     expect(screen.getByTestId("update-description")).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "" } });
@@ -101,12 +96,10 @@ describe("Repository page", () => {
   it("shows the last storage size, and calculates a new one on request", async () => {
     serve(connected(), { blobCount: 1234, totalBytes: 148e9, computedAt: "2026-10-23T10:00:00Z", running: false });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId("storage-usage")).toHaveTextContent("148 GB in 1.2K blobs"));
+    await waitFor(() => expect(screen.getByTestId("size-on-disk")).toHaveTextContent("148 GB"));
 
-    fireEvent.click(screen.getByTestId("refresh-storage-usage"));
-    await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith("/api/v1/repo/storage-usage", { params: { refresh: "true" } }),
-    );
+    fireEvent.click(screen.getByTestId("rescan-storage"));
+    await waitFor(() => expect(axios.get).toHaveBeenCalledWith("/api/v1/repo/storage-usage?refresh=true"));
   });
 
   it("shows that a calculation is running", async () => {
@@ -117,8 +110,8 @@ describe("Repository page", () => {
       startedAt: new Date(Date.now() - 65000).toISOString(),
     });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId("storage-usage")).toHaveTextContent("Calculating"));
-    expect(screen.getByTestId("refresh-storage-usage")).toBeDisabled();
+    await waitFor(() => expect(screen.getByText("scanning…")).toBeInTheDocument());
+    expect(screen.getByTestId("rescan-storage")).toBeDisabled();
   });
 
   it("disconnects after confirming", async () => {
@@ -134,9 +127,11 @@ describe("Repository page", () => {
   it("warns about a read-only repository and shows a server repository's URL", async () => {
     serve(connected({ readonly: true, apiServerURL: "https://kopia.example:51515" }));
     renderPage();
-    await waitFor(() => expect(screen.getByText("The repository is read-only.")).toBeInTheDocument());
-    expect(screen.getByText("https://kopia.example:51515")).toBeInTheDocument();
-    expect(screen.queryByTestId("storage-usage")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("https://kopia.example:51515")).toBeInTheDocument());
+    expect(screen.getByTestId("rescan-storage")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("repository-row"));
+    expect(screen.getByText("The repository is read-only.")).toBeInTheDocument();
   });
 
   it("shows the connection while it is being made, and can cancel it", async () => {
@@ -191,11 +186,6 @@ describe("Repository page", () => {
 });
 
 describe("repository helpers", () => {
-  it("writes a clock", () => {
-    expect(clock(125)).toBe("2:05");
-    expect(clock(5)).toBe("0:05");
-  });
-
   it("lists the facts of a repository, or just the URL of a server", () => {
     expect(repoFacts({ apiServerURL: "https://x" })).toEqual([["Server URL", "https://x"]]);
     const f = Object.fromEntries(repoFacts(connected({ eccOverheadPercent: 2, ecc: "RS" })));
@@ -209,49 +199,22 @@ describe("repository helpers", () => {
       state: "failing",
       since: "2026-10-23T10:00:00Z",
       lastDeepRun: "2026-10-23T03:00:00Z",
-      lastDeepTaskId: "d1",
       checks: [
-        { name: "Snapshots are recent", ok: false, detail: "3 h old", checkedAt: "2026-10-23T11:00:00Z" },
+        { name: "Snapshots are recent", ok: false, detail: "3 h old" },
         { name: "Snapshots can be read", ok: true, detail: "40 snapshots" },
       ],
     });
     renderPage();
-    await waitFor(() => expect(screen.getByText("Problem")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("repository-row")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("repository-row"));
+
+    await waitFor(() => expect(screen.getByText("Problems found")).toBeInTheDocument());
+    expect(screen.getByText("Snapshots are recent")).toBeInTheDocument();
     expect(screen.getByText("3 h old")).toBeInTheDocument();
-    expect(screen.getByText("failed")).toBeInTheDocument();
-    expect(screen.getByText("log")).toHaveAttribute("href", "/tasks/d1");
+    expect(screen.queryByText("Snapshots can be read")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Run full check now"));
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/verify/run", {}));
     await waitFor(() => expect(screen.getByText("Check started.")).toBeInTheDocument());
-  });
-
-  it("names the files a failed data check could not read, and loads all of them on request", async () => {
-    const check = {
-      name: "Snapshot data verifies",
-      ok: false,
-      detail: "7 of 900 files failed to read back; first: /Applications/A.app/x: bad",
-      failureCount: 7,
-      verificationId: 42,
-      failures: [
-        { path: "/Applications/A.app/x", error: "bad" },
-        { path: "/Users/me/.npm/y", error: "invalid length" },
-      ],
-    };
-    serve(
-      connected(),
-      undefined,
-      { state: "failing", since: "2026-10-24T10:00:00Z", checks: [check] },
-      { failures: Array.from({ length: 7 }, (_, i) => ({ path: "/p/f" + i, error: "bad" })) },
-    );
-    renderPage();
-    await waitFor(() => expect(screen.getByTestId("check-failures")).toBeInTheDocument());
-    const list = screen.getByTestId("check-failures");
-    expect(list).toHaveTextContent("7 files failed");
-    expect(list).toHaveTextContent("/Users/me/.npm/y");
-    expect(screen.getByText("7 of 900 files failed to read back")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText("Show all 7"));
-    await waitFor(() => expect(screen.getByTestId("check-failures")).toHaveTextContent("/p/f6"));
   });
 });

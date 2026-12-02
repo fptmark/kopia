@@ -436,6 +436,15 @@
   min-width: 0;
 }
 
+/* the health detail's "since <date>" line and its list of failing checks */
+.nx-health-since {
+  margin-bottom: 0.4rem;
+}
+.nx-health-checks {
+  padding-left: 1.1rem;
+  margin: 0 0 0.6rem;
+}
+
 .nx-path {
   font-family: SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
   font-size: 0.85em;

@@ -148,7 +148,8 @@ describe("Notifications tab", () => {
     name: "iPhone",
     target: "+15550100",
     failures: ["health", "failed"],
-    success: { freq: "off" },
+    notifyOnSuccess: false,
+    digest: { freq: "off" },
     ...over,
   });
 
@@ -189,7 +190,7 @@ describe("Notifications tab", () => {
     );
 
     expect(screen.getByLabelText("Send to for iPhone")).toHaveValue("+15550100");
-    expect(screen.getByLabelText("Failures for iPhone")).toHaveTextContent("2 of 4 failures");
+    expect(screen.getByLabelText("Failures for iPhone")).toHaveTextContent("2 of 5 failures");
     await waitFor(() => expect(within(screen.getByTestId("recent-messages")).getByText("Sent")).toBeInTheDocument());
     expect(screen.getByText("no Messages")).toBeInTheDocument();
     expect(screen.getByText("2 tries")).toBeInTheDocument();
@@ -200,9 +201,9 @@ describe("Notifications tab", () => {
     renderPrefs("?tab=notifications");
     await waitFor(() => expect(screen.getByLabelText("Send to for iPhone")).toBeInTheDocument());
 
-    fireEvent.change(screen.getByLabelText("Success messages for iPhone"), { target: { value: "now" } });
+    fireEvent.click(screen.getByLabelText("Immediate success for iPhone"));
     await waitFor(() => expect(axios.put).toHaveBeenCalledTimes(1));
-    expect(axios.put.mock.calls[0][1].destinations[0].success.freq).toBe("now");
+    expect(axios.put.mock.calls[0][1].destinations[0].notifyOnSuccess).toBe(true);
     // shown in both the Destinations and Email server panel headers, so it's visible wherever you're looking
     await waitFor(() => expect(screen.getAllByText("Saved.")).toHaveLength(2));
 
@@ -251,8 +252,8 @@ describe("Notifications tab", () => {
     axios.put.mockRejectedValue({ message: "x", response: { data: { message: "disk full" } } });
     axios.post.mockRejectedValue({ message: "no Messages" });
     renderPrefs("?tab=notifications");
-    await waitFor(() => expect(screen.getByLabelText("Success messages for iPhone")).toBeInTheDocument());
-    fireEvent.change(screen.getByLabelText("Success messages for iPhone"), { target: { value: "now" } });
+    await waitFor(() => expect(screen.getByLabelText("Immediate success for iPhone")).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText("Immediate success for iPhone"));
     await waitFor(() => expect(screen.getAllByText("Not saved: disk full")).toHaveLength(2));
     fireEvent.click(screen.getByLabelText("Test iPhone"));
     await waitFor(() => expect(screen.getAllByText("Test to iPhone failed: no Messages")).toHaveLength(2));

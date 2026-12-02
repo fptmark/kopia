@@ -145,12 +145,10 @@ function HealthDetail({ health }) {
     <div data-testid="repo-health-detail">
       <div className="fw-semibold">{s === "failing" ? "Problems found" : s === "ok" ? "Healthy" : "Not checked yet"}</div>
       {(s === "ok" || s === "failing") && status.since && (
-        <div className="nx-muted" style={{ marginBottom: "0.4rem" }}>
-          since {formatDateTime(status.since)}
-        </div>
+        <div className="nx-muted nx-health-since">since {formatDateTime(status.since)}</div>
       )}
       {failing.length > 0 && (
-        <ul style={{ paddingLeft: "1.1rem", margin: "0 0 0.6rem" }}>
+        <ul className="nx-health-checks">
           {failing.map((c) => (
             <li key={c.name}>
               <strong>{c.name}</strong>
