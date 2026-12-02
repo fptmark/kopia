@@ -623,6 +623,10 @@ func TestDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec("DROP TABLE dismissed_verifications")
 	require.NoError(t, err)
+	_, err = db.Exec("DROP TABLE repos")
+	require.NoError(t, err)
+	_, err = db.Exec("DROP TABLE local_state")
+	require.NoError(t, err)
 	// schemaV9/V10 ALTER the v1 "tasks" table itself (the others above are all tables a later schema
 	// created outright), so undo those columns by hand to put "tasks" back the way v1 left it.
 	_, err = db.Exec("ALTER TABLE tasks DROP COLUMN cancel_reason")

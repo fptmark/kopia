@@ -27,18 +27,18 @@ type eventSink interface {
 	Emit(ctx context.Context, e notifyhub.Event)
 }
 
-func notificationDestinationsFile(prefsFile string) string {
-	if prefsFile == "" {
+func notificationDestinationsFile(dir string) string {
+	if dir == "" {
 		return ""
 	}
 
-	return filepath.Join(filepath.Dir(prefsFile), "notification-destinations.json")
+	return filepath.Join(dir, "notification-destinations.json")
 }
 
-// setupNotifications creates the hub that delivers events. Without a preferences file there is nowhere to
-// keep destinations, so nothing is sent.
+// setupNotifications creates the hub that delivers events. Without a local state directory there is
+// nowhere to keep destinations, so nothing is sent.
 func (s *Server) setupNotifications(ctx context.Context) {
-	file := notificationDestinationsFile(s.options.UIPreferencesFile)
+	file := notificationDestinationsFile(s.options.LocalStateDir)
 	if file == "" {
 		return
 	}

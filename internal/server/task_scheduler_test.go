@@ -317,10 +317,10 @@ func TestConflictWithinWindow(t *testing.T) {
 
 	s.Admit([]Task{{Repo: "r", Source: "s", Type: TaskSnapshot, NextExecutionTime: now.Add(10 * time.Minute)}})
 
-	require.True(t, s.Conflict("s", TaskSnapshot, 15), "within the 15-minute window")
-	require.False(t, s.Conflict("s", TaskSnapshot, 5), "outside a tighter window")
-	require.False(t, s.Conflict("other-source", TaskSnapshot, 15))
-	require.False(t, s.Conflict("s", TaskVerify, 15), "a different TaskType is not a conflict")
+	require.True(t, s.Conflict("r", "s", TaskSnapshot, 15), "within the 15-minute window")
+	require.False(t, s.Conflict("r", "s", TaskSnapshot, 5), "outside a tighter window")
+	require.False(t, s.Conflict("r", "other-source", TaskSnapshot, 15))
+	require.False(t, s.Conflict("r", "s", TaskVerify, 15), "a different TaskType is not a conflict")
 }
 
 func TestConflictIgnoresVerifyTarget(t *testing.T) {
@@ -330,7 +330,7 @@ func TestConflictIgnoresVerifyTarget(t *testing.T) {
 
 	s.Admit([]Task{{Repo: "r", Source: "s", Type: TaskVerify, Param: map[string]string{"snapshotID": "a"}, NextExecutionTime: now}})
 
-	require.True(t, s.Conflict("s", TaskVerify, 0), "a manual Verify click should see 'already in progress' regardless of exact target")
+	require.True(t, s.Conflict("r", "s", TaskVerify, 0), "a manual Verify click should see 'already in progress' regardless of exact target")
 }
 
 func TestConflictRunningAndReadyAlwaysCount(t *testing.T) {
@@ -339,11 +339,26 @@ func TestConflictRunningAndReadyAlwaysCount(t *testing.T) {
 
 	running := Task{Repo: "r", Source: "running-src", Type: TaskSnapshot}
 	s.runningTasks[running.key()] = running
-	require.True(t, s.Conflict("running-src", TaskSnapshot, 0))
+	require.True(t, s.Conflict("r", "running-src", TaskSnapshot, 0))
 
 	ready := Task{Repo: "r", Source: "ready-src", Type: TaskSnapshot}
 	s.readyTasks = append(s.readyTasks, ready)
-	require.True(t, s.Conflict("ready-src", TaskSnapshot, 0))
+	require.True(t, s.Conflict("r", "ready-src", TaskSnapshot, 0))
+}
+
+// TestConflictIsScopedPerRepo is the regression test for a real gap found reviewing the multi-repo design
+// against the shipped scheduler: Conflict used to match on source+taskType alone, so the same path backed
+// up to two different repos would see a running task in one repo as "conflicting" with a manual trigger on
+// the other -- even though they're two completely independent tasks. Repo must be part of the match.
+func TestConflictIsScopedPerRepo(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	setClock(t, time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC))
+
+	running := Task{Repo: "repo-a", Source: "same-path", Type: TaskSnapshot}
+	s.runningTasks[running.key()] = running
+
+	require.True(t, s.Conflict("repo-a", "same-path", TaskSnapshot, 0), "the same repo sees its own running task")
+	require.False(t, s.Conflict("repo-b", "same-path", TaskSnapshot, 0), "a different repo's identical path must not be blocked by repo-a's running task")
 }
 
 func TestNoteExternalCompletionNewestWins(t *testing.T) {

@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"path/filepath"
 	"syscall"
 	"testing"
 
@@ -19,7 +20,8 @@ func TestTerminate(t *testing.T) {
 
 	wait, interrupt := env.RunAndProcessStderrInt(t, sp.ProcessOutput, nil, "server", "start",
 		"--address=localhost:0",
-		"--insecure")
+		"--insecure",
+		"--task-history-file", filepath.Join(env.ConfigDir, "kopia-server.db"))
 
 	interrupt(syscall.SIGTERM)
 

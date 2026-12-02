@@ -217,10 +217,13 @@ func TestRepositoryOpenIsReportedOnlyWhenItStaysDown(t *testing.T) {
 
 func TestSetupNotificationsCarriesOverTheIMessageRecipient(t *testing.T) {
 	dir := t.TempDir()
-	prefs := filepath.Join(dir, "ui-preferences.json")
-	require.NoError(t, os.WriteFile(prefs, []byte(`{"verifierIMessageTo":"+1 555 0100"}`), 0o600))
 
-	s := &Server{options: Options{UIPreferencesFile: prefs}}
+	db, err := taskstore.Open(filepath.Join(dir, "kopia-server.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.SetState(uiPreferencesStateKey, []byte(`{"verifierIMessageTo":"+1 555 0100"}`)))
+
+	s := &Server{options: Options{LocalDB: db, LocalStateDir: dir}}
 	s.setupNotifications(context.Background())
 	require.NotNil(t, s.notifyHub)
 
@@ -242,7 +245,7 @@ func TestSetupNotificationsUpgradesAFileFromTheFirstVersion(t *testing.T) {
 	file := filepath.Join(dir, "notification-destinations.json")
 	require.NoError(t, os.WriteFile(file, []byte(`{"destinations":[{"id":"mac","type":"mac","name":"This Mac","events":{"failed":"now"}}]}`), 0o600))
 
-	s := &Server{options: Options{UIPreferencesFile: filepath.Join(dir, "ui-preferences.json")}}
+	s := &Server{options: Options{LocalStateDir: dir}}
 	s.setupNotifications(context.Background())
 
 	b, err := os.ReadFile(file)

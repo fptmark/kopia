@@ -1,0 +1,77 @@
+package taskstore_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/kopia/kopia/internal/taskstore"
+)
+
+func TestReposStartsEmpty(t *testing.T) {
+	s, _ := openStore(t)
+
+	repos, err := s.Repos()
+	require.NoError(t, err)
+	require.Empty(t, repos)
+
+	_, ok, err := s.GetRepo("default")
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+func TestAddRepoThenListAndGet(t *testing.T) {
+	s, _ := openStore(t)
+
+	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
+	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "s3-offsite", DisplayName: "S3", ConfigFile: "/b/s3.config"}))
+
+	repos, err := s.Repos()
+	require.NoError(t, err)
+	require.Equal(t, []taskstore.RegisteredRepo{
+		{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"},
+		{ID: "s3-offsite", DisplayName: "S3", ConfigFile: "/b/s3.config"},
+	}, repos, "ordered by id")
+
+	r, ok, err := s.GetRepo("s3-offsite")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "S3", r.DisplayName)
+}
+
+func TestAddRepoRejectsDuplicateID(t *testing.T) {
+	s, _ := openStore(t)
+
+	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", ConfigFile: "/a/repository.config"}))
+	require.ErrorIs(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", ConfigFile: "/b/other.config"}), taskstore.ErrRepoAlreadyRegistered)
+
+	repos, err := s.Repos()
+	require.NoError(t, err)
+	require.Len(t, repos, 1, "the rejected duplicate must not have been inserted")
+}
+
+func TestAddRepoRejectsInvalidID(t *testing.T) {
+	s, _ := openStore(t)
+
+	for _, id := range []string{"", "has space", "has/slash", "has.dot"} {
+		require.ErrorIsf(t, s.AddRepo(taskstore.RegisteredRepo{ID: id, ConfigFile: "/a/repository.config"}), taskstore.ErrInvalidRepoID, "id %q", id)
+	}
+
+	repos, err := s.Repos()
+	require.NoError(t, err)
+	require.Empty(t, repos)
+}
+
+func TestRemoveRepo(t *testing.T) {
+	s, _ := openStore(t)
+
+	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", ConfigFile: "/a/repository.config"}))
+	require.NoError(t, s.RemoveRepo("default"))
+
+	repos, err := s.Repos()
+	require.NoError(t, err)
+	require.Empty(t, repos)
+
+	// removing something already absent is a no-op, not an error
+	require.NoError(t, s.RemoveRepo("never-existed"))
+}

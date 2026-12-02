@@ -14,6 +14,7 @@ type commandServer struct {
 	flush    commandServerFlush
 	pause    commandServerPause
 	refresh  commandServerRefresh
+	repo     commandServerRepo
 	resume   commandServerResume
 	start    commandServerStart
 	status   commandServerStatus
@@ -64,6 +65,7 @@ func (c *commandServer) setup(svc advancedAppServices, parent commandParent) {
 
 	c.status.setup(svc, cmd)
 	c.refresh.setup(svc, cmd)
+	c.repo.setup(svc, cmd)
 	c.flush.setup(svc, cmd)
 	c.shutdown.setup(svc, cmd)
 

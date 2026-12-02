@@ -25,18 +25,18 @@ import (
 //   - a source with its own rules gets a list of the global set plus its own;
 //   - if a policy in between still hides the result, the source gets the full list.
 
-func exclusionsFile(prefsFile string) string {
-	if prefsFile == "" {
+func exclusionsFile(dir string) string {
+	if dir == "" {
 		return ""
 	}
 
-	return filepath.Join(filepath.Dir(prefsFile), "exclusion-rules.json")
+	return filepath.Join(dir, "exclusion-rules.json")
 }
 
 // setupExclusions opens the exclusion rules. Without them the server runs as before: the rules pages report
 // that they are not set up, and policies are not touched.
 func (s *Server) setupExclusions(ctx context.Context) {
-	file := exclusionsFile(s.options.UIPreferencesFile)
+	file := exclusionsFile(s.options.LocalStateDir)
 	if file == "" {
 		return
 	}

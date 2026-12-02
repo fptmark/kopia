@@ -17,6 +17,7 @@ import (
 	"github.com/kopia/kopia/internal/passwordpersist"
 	"github.com/kopia/kopia/internal/repotesting"
 	"github.com/kopia/kopia/internal/server"
+	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/testlogging"
 	"github.com/kopia/kopia/internal/testutil"
 	"github.com/kopia/kopia/repo"
@@ -43,6 +44,12 @@ func StartServer(t *testing.T, env *repotesting.Environment, tls bool) *repo.API
 func StartServerContext(ctx context.Context, t *testing.T, env *repotesting.Environment, tls bool) *repo.APIServerInfo {
 	t.Helper()
 
+	dir := testutil.TempDirectory(t)
+
+	db, err := taskstore.Open(filepath.Join(dir, "kopia-server.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
 	s, err := server.New(ctx, &server.Options{
 		ConfigFile:      env.ConfigFile(),
 		PasswordPersist: passwordpersist.File(),
@@ -51,9 +58,10 @@ func StartServerContext(ctx context.Context, t *testing.T, env *repotesting.Envi
 			auth.AuthenticateSingleUser(TestUsername+"@"+TestHostname, TestPassword),
 			auth.AuthenticateSingleUser(TestUIUsername, TestUIPassword),
 		),
-		RefreshInterval:   1 * time.Minute,
-		UIUser:            TestUIUsername,
-		UIPreferencesFile: filepath.Join(testutil.TempDirectory(t), "ui-pref.json"),
+		RefreshInterval: 1 * time.Minute,
+		UIUser:          TestUIUsername,
+		LocalDB:         db,
+		LocalStateDir:   dir,
 	})
 
 	require.NoError(t, err)

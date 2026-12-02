@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,7 +17,7 @@ func rulesStatusServer(t *testing.T) *Server {
 	t.Helper()
 
 	s, _, dir := newHistoryServer(t)
-	s.options.UIPreferencesFile = filepath.Join(dir, "ui-preferences.json")
+	s.options.LocalStateDir = dir
 	s.setupExclusions(context.Background())
 	s.setupIgnoredErrors(context.Background())
 	require.NotNil(t, s.exclusions)

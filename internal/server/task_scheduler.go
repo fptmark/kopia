@@ -434,13 +434,17 @@ func (s *taskScheduler) readyTasksHasLocked(key taskKey) bool {
 	return false
 }
 
-// Conflict reports whether a task for source+taskType already exists in queue, readyTasks, or
+// Conflict reports whether a task for repo+source+taskType already exists in queue, readyTasks, or
 // runningTasks whose time falls within withinMinutes of now, in either direction (withinMinutes==0 means
-// "exists right now, no window"). Deliberately ignores a Verify's target snapshot -- a user clicking
-// "Verify" should see "already in progress" regardless of exactly which snapshot is being checked. A task
-// in runningTasks or readyTasks always counts, regardless of window, since both represent "happening now"
-// for this purpose. Used only by RequestManual, as a pre-admission gate.
-func (s *taskScheduler) Conflict(source string, taskType TaskType, withinMinutes int) bool {
+// "exists right now, no window"). Matches on repo too, not just source+taskType: the same path backed up
+// to two different repos is two independent tasks, and a manual trigger on one must never be blocked by
+// the other merely in flight -- the Source string (user@host:/path) is identical in both, so repo is what
+// actually distinguishes them once a source can be assigned to more than one repo. Deliberately ignores a
+// Verify's target snapshot -- a user clicking "Verify" should see "already in progress" regardless of
+// exactly which snapshot is being checked. A task in runningTasks or readyTasks always counts, regardless
+// of window, since both represent "happening now" for this purpose. Used only by RequestManual, as a
+// pre-admission gate.
+func (s *taskScheduler) Conflict(repo, source string, taskType TaskType, withinMinutes int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -448,7 +452,7 @@ func (s *taskScheduler) Conflict(source string, taskType TaskType, withinMinutes
 	window := time.Duration(withinMinutes) * time.Minute
 
 	for _, t := range s.queue {
-		if t.Source != source || t.Type != taskType {
+		if t.Repo != repo || t.Source != source || t.Type != taskType {
 			continue
 		}
 
@@ -463,13 +467,13 @@ func (s *taskScheduler) Conflict(source string, taskType TaskType, withinMinutes
 	}
 
 	for _, t := range s.readyTasks {
-		if t.Source == source && t.Type == taskType {
+		if t.Repo == repo && t.Source == source && t.Type == taskType {
 			return true
 		}
 	}
 
 	for _, t := range s.runningTasks {
-		if t.Source == source && t.Type == taskType {
+		if t.Repo == repo && t.Source == source && t.Type == taskType {
 			return true
 		}
 	}
@@ -902,7 +906,7 @@ func (s *taskScheduler) RequestManual(repo, source string, taskType TaskType, pa
 		return ManualPaused
 	}
 
-	if s.Conflict(source, taskType, manualConflictToleranceMinutes) {
+	if s.Conflict(repo, source, taskType, manualConflictToleranceMinutes) {
 		return ManualConflict
 	}
 

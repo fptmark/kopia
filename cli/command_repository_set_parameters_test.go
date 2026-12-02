@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -271,7 +272,8 @@ func (s *formatSpecificTestSuite) TestRepositorySetParametersRequiredFeatures_Se
 		"--address=localhost:0",
 		"--server-control-password=admin-pwd",
 		"--tls-generate-cert",
-		"--tls-generate-rsa-key-size=2048", // use shorter key size to speed up generation
+		"--tls-generate-rsa-key-size=2048",                                     // use shorter key size to speed up generation
+		"--task-history-file", filepath.Join(env.ConfigDir, "kopia-server.db"), // avoid touching the real config dir
 	)
 
 	// now introduce required parameters while the server is running

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/internal/notifyhub"
+	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/uitask"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
@@ -198,8 +198,8 @@ func newStubCancelController() *stubCancelController {
 	return &stubCancelController{registered: make(chan func(), 1)}
 }
 
-func (s *stubCancelController) CurrentTaskID() string                        { return "t1" }
-func (s *stubCancelController) OnCancel(f context.CancelFunc)                { s.registered <- func() { f() } }
+func (s *stubCancelController) CurrentTaskID() string                         { return "t1" }
+func (s *stubCancelController) OnCancel(f context.CancelFunc)                 { s.registered <- func() { f() } }
 func (s *stubCancelController) ReportCounters(map[string]uitask.CounterValue) {}
 func (s *stubCancelController) ReportProgressInfo(string)                     {}
 
@@ -349,19 +349,21 @@ func TestVerifierKeepsOptionalCheckResultsBetweenRuns(t *testing.T) {
 }
 
 func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
-	prefs := filepath.Join(t.TempDir(), "ui-preferences.json")
+	db, err := taskstore.Open(filepath.Join(t.TempDir(), "kopia-server.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
 
 	n1 := &recordingNotifier{}
-	v1 := &verifier{srv: &Server{options: Options{UIPreferencesFile: prefs}, notifier: n1}, known: map[string]verifyCheck{}}
+	v1 := &verifier{srv: &Server{options: Options{LocalDB: db}, notifier: n1}, known: map[string]verifyCheck{}}
 	v1.status.State = "unknown"
 
 	v1.finish(ctx, []verifyCheck{passed(checkExclusions, "3 rules, all in force"), failed(checkVerified, "differs")}, true)
 	require.Len(t, n1.got, 1)
 
-	// the server restarts
+	// the server restarts, same db, fresh Server/verifier
 	n2 := &recordingNotifier{}
-	v2 := &verifier{srv: &Server{options: Options{UIPreferencesFile: prefs}, notifier: n2}, known: map[string]verifyCheck{}}
+	v2 := &verifier{srv: &Server{options: Options{LocalDB: db}, notifier: n2}, known: map[string]verifyCheck{}}
 	v2.status.State = "unknown"
 	v2.loadState(ctx)
 
@@ -375,10 +377,10 @@ func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
 	require.Len(t, n2.got, 1)
 	require.Contains(t, n2.got[0], "stored data failed verification")
 
-	// a damaged state file is ignored
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(prefs), "verifier-state.json"), []byte("{broken"), 0o600))
+	// damaged stored state is ignored
+	require.NoError(t, db.SetState(verifierStateKey, []byte("{broken")))
 
-	v3 := &verifier{srv: &Server{options: Options{UIPreferencesFile: prefs}, notifier: &recordingNotifier{}}, known: map[string]verifyCheck{}}
+	v3 := &verifier{srv: &Server{options: Options{LocalDB: db}, notifier: &recordingNotifier{}}, known: map[string]verifyCheck{}}
 	v3.loadState(ctx)
 	require.Empty(t, v3.getStatus().Checks)
 }
@@ -387,7 +389,9 @@ func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
 // (like checkNewData/checkSample/checkRestore merging into checkVerified): a persisted entry under the old
 // name must not sit in v.known forever showing an ever-staler result nothing will ever refresh or clear.
 func TestLoadStateDropsCheckNamesThisBuildNoLongerComputes(t *testing.T) {
-	prefs := filepath.Join(t.TempDir(), "ui-preferences.json")
+	db, err := taskstore.Open(filepath.Join(t.TempDir(), "kopia-server.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
 
 	raw, err := json.Marshal(persistedVerifier{
@@ -398,9 +402,9 @@ func TestLoadStateDropsCheckNamesThisBuildNoLongerComputes(t *testing.T) {
 		State: "ok",
 	})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(prefs), "verifier-state.json"), raw, 0o600))
+	require.NoError(t, db.SetState(verifierStateKey, raw))
 
-	v := &verifier{srv: &Server{options: Options{UIPreferencesFile: prefs}}, known: map[string]verifyCheck{}}
+	v := &verifier{srv: &Server{options: Options{LocalDB: db}}, known: map[string]verifyCheck{}}
 	v.loadState(ctx)
 
 	names := make([]string, 0, len(v.getStatus().Checks))

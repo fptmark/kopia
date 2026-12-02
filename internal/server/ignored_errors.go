@@ -8,18 +8,18 @@ import (
 	"github.com/kopia/kopia/internal/ignoreerr"
 )
 
-func ignoredErrorsFile(prefsFile string) string {
-	if prefsFile == "" {
+func ignoredErrorsFile(dir string) string {
+	if dir == "" {
 		return ""
 	}
 
-	return filepath.Join(filepath.Dir(prefsFile), "ignored-errors.json")
+	return filepath.Join(dir, "ignored-errors.json")
 }
 
 // setupIgnoredErrors opens the rules for errors that are not reported. A rules file that cannot be read
 // leaves every error reported, which is the safe way to fail.
 func (s *Server) setupIgnoredErrors(ctx context.Context) {
-	file := ignoredErrorsFile(s.options.UIPreferencesFile)
+	file := ignoredErrorsFile(s.options.LocalStateDir)
 	if file == "" {
 		return
 	}

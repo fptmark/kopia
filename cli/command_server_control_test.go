@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
@@ -35,7 +36,8 @@ func TestServerControl(t *testing.T) {
 
 	go func() {
 		wait, _ := env.RunAndProcessStderr(t, sp.ProcessOutput,
-			"server", "start", "--insecure", "--random-server-control-password", "--address=127.0.0.1:0")
+			"server", "start", "--insecure", "--random-server-control-password", "--address=127.0.0.1:0",
+			"--task-history-file", filepath.Join(env.ConfigDir, "kopia-server.db"))
 
 		close(serverStarted)
 
@@ -189,7 +191,8 @@ func TestServerControlUDS(t *testing.T) {
 
 	go func() {
 		wait, _ := env.RunAndProcessStderr(t, sp.ProcessOutput,
-			"server", "start", "--insecure", "--random-server-control-password", "--address="+"unix:"+dir1+"/sock")
+			"server", "start", "--insecure", "--random-server-control-password", "--address="+"unix:"+dir1+"/sock",
+			"--task-history-file", filepath.Join(env.ConfigDir, "kopia-server.db"))
 
 		close(serverStarted)
 

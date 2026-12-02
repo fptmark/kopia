@@ -189,6 +189,30 @@ type ConnectRepositoryRequest struct {
 	SyncWaitTimeSeconds int                 `json:"syncWaitTime"` // if non-zero, force particular wait time, negative == forever
 }
 
+// RegisteredRepoStatus is one entry in the multi-repo registry, plus whether it's currently connected.
+type RegisteredRepoStatus struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	ConfigFile  string `json:"configFile"`
+	Connected   bool   `json:"connected"`
+}
+
+// ReposResponse lists every repo the server knows about.
+type ReposResponse struct {
+	Repos []RegisteredRepoStatus `json:"repos"`
+}
+
+// AddRepoRequest registers an already-existing repository.config with the server and connects it.
+// Password is optional: if the server can't resolve id's password from its own keychain (e.g. this repo
+// was never connected from this machine before), Password is used once and persisted the same way the
+// legacy repo's own password is.
+type AddRepoRequest struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	ConfigFile  string `json:"configFile"`
+	Password    string `json:"password,omitempty"`
+}
+
 // AlgorithmInfo is an information about a single algorithm.
 type AlgorithmInfo struct {
 	ID         string `json:"id"`
@@ -437,16 +461,16 @@ type CLIInfo struct {
 
 // UIPreferences represents JSON object storing UI preferences.
 type UIPreferences struct {
-	BytesStringBase2       bool    `json:"bytesStringBase2"`       // If `true`, display storage values in base-2 (default is base-10)
-	DefaultSnapshotViewAll bool    `json:"defaultSnapshotViewAll"` // If `true` default to showing all snapshots (default is local snapshots)
-	Theme                  string  `json:"theme"`                  // Specifies the theme used by the UI
-	FontSize               string  `json:"fontSize"`               // Specifies the font size used by the UI
-	PageSize               int     `json:"pageSize"`               // A page size; the actual possible values will only be provided by the frontend
-	Language               string  `json:"language"`               // Specifies the language used by the UI
-	Locale                 string  `json:"locale"`                 // Specifies the locale used by the UI for formatting numbers and dates
-	KeepAwake              string  `json:"keepAwake"`              // Prevent macOS sleep while snapshots run: "" or "never", "idle" (any power source), "ac" (only on AC power)
-	VerifierIMessageTo     string  `json:"verifierIMessageTo"`     // Phone number or Apple ID that receives an iMessage when the backup health check fails ("" sends none)
-	DateFormat             string  `json:"dateFormat"`             // How summary pages write dates: "medium" (Oct 26, 2026, 7:00 AM), "numeric" (10/26/2026, 7:00 AM) or "iso" (2026-10-26 07:00)
+	BytesStringBase2       bool   `json:"bytesStringBase2"`       // If `true`, display storage values in base-2 (default is base-10)
+	DefaultSnapshotViewAll bool   `json:"defaultSnapshotViewAll"` // If `true` default to showing all snapshots (default is local snapshots)
+	Theme                  string `json:"theme"`                  // Specifies the theme used by the UI
+	FontSize               string `json:"fontSize"`               // Specifies the font size used by the UI
+	PageSize               int    `json:"pageSize"`               // A page size; the actual possible values will only be provided by the frontend
+	Language               string `json:"language"`               // Specifies the language used by the UI
+	Locale                 string `json:"locale"`                 // Specifies the locale used by the UI for formatting numbers and dates
+	KeepAwake              string `json:"keepAwake"`              // Prevent macOS sleep while snapshots run: "" or "never", "idle" (any power source), "ac" (only on AC power)
+	VerifierIMessageTo     string `json:"verifierIMessageTo"`     // Phone number or Apple ID that receives an iMessage when the backup health check fails ("" sends none)
+	DateFormat             string `json:"dateFormat"`             // How summary pages write dates: "medium" (Oct 26, 2026, 7:00 AM), "numeric" (10/26/2026, 7:00 AM) or "iso" (2026-10-26 07:00)
 	// StorageStallTimeoutSeconds quits a Snapshot/Verify/Maintenance task if a single storage operation
 	// (listing, reading, writing) goes this long with no response -- a dead/unreachable NAS otherwise just
 	// looks like a task that is still quietly running. 0 (unset) uses the default, 30s.

@@ -1,20 +1,16 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/natefinch/atomic"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -365,33 +361,29 @@ type persistedVerifier struct {
 	Dismissed     map[string]string `json:"dismissed,omitempty"`
 }
 
-func (v *verifier) stateFile() string {
-	f := v.srv.options.UIPreferencesFile
-	if f == "" {
-		return ""
-	}
-
-	return filepath.Join(filepath.Dir(f), "verifier-state.json")
-}
+// verifierStateKey is this blob's key in Options.LocalDB's local_state table. One key shared by every
+// connected repo, same as before the db migration -- stateFile() never scoped this by repo id either.
+const verifierStateKey = "verifier_state"
 
 func (v *verifier) loadState(ctx context.Context) {
-	f := v.stateFile()
-	if f == "" {
+	db := v.srv.options.LocalDB
+	if db == nil {
 		return
 	}
 
-	b, err := os.ReadFile(f) //nolint:gosec
+	b, ok, err := db.GetState(verifierStateKey)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			userLog(ctx).Errorf("unable to read the health check state: %v", err)
-		}
+		userLog(ctx).Errorf("unable to read the health check state: %v", err)
+		return
+	}
 
+	if !ok {
 		return
 	}
 
 	var p persistedVerifier
 	if err := json.Unmarshal(b, &p); err != nil {
-		userLog(ctx).Errorf("ignoring a damaged health check state file: %v", err)
+		userLog(ctx).Errorf("ignoring damaged health check state: %v", err)
 		return
 	}
 
@@ -413,17 +405,17 @@ func (v *verifier) loadState(ctx context.Context) {
 }
 
 func (v *verifier) saveState(ctx context.Context, p persistedVerifier) {
-	f := v.stateFile()
-	if f == "" {
+	db := v.srv.options.LocalDB
+	if db == nil {
 		return
 	}
 
-	b, err := json.MarshalIndent(p, "", "  ")
+	b, err := json.Marshal(p)
 	if err != nil {
 		return
 	}
 
-	if err := atomic.WriteFile(f, bytes.NewReader(b)); err != nil {
+	if err := db.SetState(verifierStateKey, b); err != nil {
 		userLog(ctx).Errorf("unable to save the health check state: %v", err)
 	}
 }

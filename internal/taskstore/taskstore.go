@@ -255,8 +255,31 @@ const schemaV11 = `
 ALTER TABLE notification_log ADD COLUMN repo_id TEXT NOT NULL DEFAULT 'default';
 `
 
+// schemaV12 adds the repo registry: which repos the server knows about and where each one's
+// repository.config lives. This is what cli/command_server_start.go's startup loop reads instead of a
+// single hardcoded --config-file, once a server manages more than one repo (multi-repo Stage 4).
+const schemaV12 = `
+CREATE TABLE repos (
+	id           TEXT PRIMARY KEY,
+	display_name TEXT NOT NULL DEFAULT '',
+	config_file  TEXT NOT NULL
+);
+`
+
+// schemaV13 adds a generic key/value table for small, whole-blob local server state -- UI preferences
+// today, a natural home for similar small JSON blobs later. One more table in the same db instead of one
+// more file with its own independently-computed default path: that sprawl (five separate files, each
+// deriving its own default) is exactly what let the "checked, unchanged" test-isolation bug slip through
+// a cli test that forgot to redirect one of them.
+const schemaV13 = `
+CREATE TABLE local_state (
+	key   TEXT PRIMARY KEY,
+	value BLOB NOT NULL
+);
+`
+
 // migrations are applied in order; the database version is the number applied.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11} //nolint:gochecknoglobals
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13} //nolint:gochecknoglobals
 
 func (s *Store) migrate() error {
 	var v int

@@ -23,7 +23,7 @@ func notificationServer(t *testing.T) *Server {
 	require.NoError(t, err)
 	t.Cleanup(func() { hist.Close() }) //nolint:errcheck
 
-	s := &Server{options: Options{UIPreferencesFile: filepath.Join(t.TempDir(), "ui-preferences.json"), TaskHistory: hist}}
+	s := &Server{options: Options{LocalStateDir: t.TempDir(), TaskHistory: hist}}
 	s.setupNotifications(context.Background())
 	require.NotNil(t, s.notifyHub)
 

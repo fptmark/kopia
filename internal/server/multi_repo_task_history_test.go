@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,7 +23,7 @@ import (
 // must see only its own id's rows.
 func TestRepoScopedTaskHistoryEndToEnd(t *testing.T) {
 	s, h, dir := newHistoryServer(t)
-	s.options.UIPreferencesFile = filepath.Join(dir, "ui-preferences.json")
+	s.options.LocalStateDir = dir
 	s.setupIgnoredErrors(context.Background())
 	require.NotNil(t, s.ignored)
 

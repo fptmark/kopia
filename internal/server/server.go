@@ -326,6 +326,11 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/repo/create", s.handleUIPossiblyNotConnected(handleRepoCreate), http.MethodPost)
 	registerAPI(m, "/api/v1/repo/description", s.handleUI(handleRepoSetDescription), http.MethodPost)
 	registerAPI(m, "/api/v1/repo/disconnect", s.handleUI(handleRepoDisconnect), http.MethodPost)
+	registerAPI(m, "/api/v1/repos", s.handleUIPossiblyNotConnected(handleReposList), http.MethodGet)
+	registerAPI(m, "/api/v1/repos", s.handleUIPossiblyNotConnected(handleReposAdd), http.MethodPost)
+	// Not registerAPI: its own path already contains {repoID} as the registry entry being removed, and
+	// registerAPI's own nested-alias form would otherwise duplicate that same variable name in one route.
+	m.HandleFunc("/api/v1/repos/{repoID}", s.handleUIPossiblyNotConnected(handleReposRemove)).Methods(http.MethodDelete)
 	registerAPI(m, "/api/v1/repo/algorithms", s.handleUIPossiblyNotConnected(handleRepoSupportedAlgorithms), http.MethodGet)
 	registerAPI(m, "/api/v1/repo/throttle", s.handleUI(handleRepoGetThrottle), http.MethodGet)
 	registerAPI(m, "/api/v1/repo/throttle", s.handleUI(handleRepoSetThrottle), http.MethodPut)
@@ -370,6 +375,10 @@ func (s *Server) SetupControlAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/control/resume-source", s.handleServerControlAPI(handleResume), http.MethodPost)
 	registerAPI(m, "/api/v1/control/throttle", s.handleServerControlAPI(handleRepoGetThrottle), http.MethodGet)
 	registerAPI(m, "/api/v1/control/throttle", s.handleServerControlAPI(handleRepoSetThrottle), http.MethodPut)
+	registerAPI(m, "/api/v1/control/repos", s.handleServerControlAPIPossiblyNotConnected(handleReposList), http.MethodGet)
+	registerAPI(m, "/api/v1/control/repos", s.handleServerControlAPIPossiblyNotConnected(handleReposAdd), http.MethodPost)
+	// Not registerAPI -- see the matching UI route's own comment above.
+	m.HandleFunc("/api/v1/control/repos/{repoID}", s.handleServerControlAPIPossiblyNotConnected(handleReposRemove)).Methods(http.MethodDelete)
 }
 
 func (s *Server) rootContext() context.Context {
@@ -1148,7 +1157,6 @@ type Options struct {
 	AuthCookieSigningKey     string
 	LogRequests              bool
 	UIUser                   string // name of the user allowed to access the UI API
-	UIPreferencesFile        string // name of the JSON file storing UI preferences
 	ServerControlUser        string // name of the user allowed to access the server control API
 	DisableCSRFTokenChecks   bool
 	PersistentLogs           bool
@@ -1167,6 +1175,17 @@ type Options struct {
 	TaskHistoryRetention time.Duration
 	// TaskHistoryBackupFile, when set, receives a consistent copy of the history database regularly.
 	TaskHistoryBackupFile string
+	// LocalDB is the server's local SQLite database -- the multi-repo registry, and (local_state table) UI
+	// preferences and the verifier's own persisted state. Always set by the CLI regardless of --task-history,
+	// since the registry and these small blobs are load-bearing (the startup loop and the /api/v1/repos and
+	// /api/v1/ui-preferences endpoints all need them), unlike task history recording itself. Deliberately a
+	// separate field from TaskHistory, even though both are backed by the same underlying *taskstore.Store
+	// today: TaskHistory being nil must keep meaning "don't record", never "there is no local database."
+	LocalDB *taskstore.Store
+	// LocalStateDir holds the few remaining small JSON files a server keeps locally and that are each owned
+	// by their own package's file-based persistence (notification destinations, exclusion rules, ignored
+	// errors) rather than simple blobs internal/server can put straight into LocalDB's local_state table.
+	LocalStateDir string
 }
 
 // InitRepositoryFunc is a function that attempts to connect to/open repository.

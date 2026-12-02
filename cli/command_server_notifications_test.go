@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,7 @@ func TestServerNotifications(t *testing.T) {
 		"--random-server-control-password",
 		"--kopiaui-notifications",
 		"--shutdown-grace-period", "100ms",
+		"--task-history-file", filepath.Join(env.ConfigDir, "kopia-server.db"),
 	)
 
 	defer func() {

@@ -377,22 +377,168 @@ func handleRepoDisconnect(ctx context.Context, rc requestContext) (any, *apiErro
 	return &serverapi.Empty{}, nil
 }
 
+// configFileFor resolves id's own repository.config path via the multi-repo registry, falling back to
+// s.options.ConfigFile (the legacy, single-repo default) when the registry doesn't have it -- LocalDB
+// is nil in some tests that never set up a local database, and a repo connected outside the registry
+// (shouldn't happen via any real code path, but defensively) should still resolve to something sane for
+// id == LegacyRepoID specifically.
+func (s *Server) configFileFor(id string) string {
+	if s.options.LocalDB != nil {
+		if r, ok, err := s.options.LocalDB.GetRepo(id); err == nil && ok {
+			return r.ConfigFile
+		}
+	}
+
+	return s.options.ConfigFile
+}
+
+// disconnect tears down id's connection and its on-disk credentials/config -- never its repository data.
+// Resolves id's own config file via the registry: before multi-repo Stage 4, this always used
+// s.options.ConfigFile unconditionally, which was correct with exactly one repo ever connected but would
+// have torn down the WRONG repo's config/password once a second one existed.
 func (s *Server) disconnect(ctx context.Context, id string) error {
+	configFile := s.configFileFor(id)
+
 	if err := s.DisconnectRepo(ctx, id); err != nil {
 		return err
 	}
 
-	if err := repo.Disconnect(ctx, s.options.ConfigFile); err != nil {
+	if err := repo.Disconnect(ctx, configFile); err != nil {
 		//nolint:wrapcheck
 		return err
 	}
 
-	if err := s.options.PasswordPersist.DeletePassword(ctx, s.options.ConfigFile); err != nil {
+	if err := s.options.PasswordPersist.DeletePassword(ctx, configFile); err != nil {
 		//nolint:wrapcheck
 		return err
 	}
 
 	return nil
+}
+
+// handleReposList lists every repo the server knows about (multi-repo Stage 4's registry), plus whether
+// each one is currently connected. Repo-agnostic -- not wrapped with a {repoID} route, since it's not
+// about any one repo.
+func handleReposList(_ context.Context, rc requestContext) (any, *apiError) {
+	srv, ok := rc.srv.(*Server)
+	if !ok {
+		return nil, internalServerError(errors.New("not a *Server"))
+	}
+
+	resp := &serverapi.ReposResponse{Repos: []serverapi.RegisteredRepoStatus{}}
+
+	if srv.options.LocalDB == nil {
+		return resp, nil
+	}
+
+	entries, err := srv.options.LocalDB.Repos()
+	if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	srv.serverMutex.RLock()
+	defer srv.serverMutex.RUnlock()
+
+	for _, e := range entries {
+		resp.Repos = append(resp.Repos, serverapi.RegisteredRepoStatus{
+			ID:          e.ID,
+			DisplayName: e.DisplayName,
+			ConfigFile:  e.ConfigFile,
+			Connected:   srv.repos[e.ID] != nil,
+		})
+	}
+
+	return resp, nil
+}
+
+// openRegisteredRepo opens an already-existing repository.config at configFile for registration (multi-repo
+// Stage 4's "repo add"): resolves the password from the server's own keychain first, same as the legacy
+// repo, falling back to explicitPassword if provided -- persisted on success so a future server restart
+// resolves it from the keychain too, exactly like any other repo.
+func openRegisteredRepo(ctx context.Context, configFile, explicitPassword string, opts *Options) (repo.Repository, error) {
+	pass, err := opts.PasswordPersist.GetPassword(ctx, configFile)
+	if err != nil {
+		if explicitPassword == "" {
+			return nil, errors.Wrap(err, "unable to resolve password; pass one explicitly to register this repo")
+		}
+
+		pass = explicitPassword
+	}
+
+	r, openErr := repo.Open(ctx, configFile, pass, nil)
+
+	if explicitPassword != "" {
+		if perr := passwordpersist.OnSuccess(ctx, openErr, opts.PasswordPersist, configFile, pass); perr != nil {
+			userLog(ctx).Infof("unable to persist password for %v: %v", configFile, perr)
+		}
+	}
+
+	//nolint:wrapcheck
+	return r, openErr
+}
+
+// handleReposAdd registers an already-existing repository.config with the server and connects it
+// (multi-repo Stage 4's "repo add"). The repo's own storage/credentials must already be set up --
+// this does not create new storage, only opens and registers it, mirroring the CLI's own
+// `kopia repository connect` + `kopia server repo add` two-step flow.
+func handleReposAdd(ctx context.Context, rc requestContext) (any, *apiError) {
+	srv, ok := rc.srv.(*Server)
+	if !ok {
+		return nil, internalServerError(errors.New("not a *Server"))
+	}
+
+	if srv.options.LocalDB == nil {
+		return nil, internalServerError(errors.New("repo registry not available"))
+	}
+
+	var req serverapi.AddRepoRequest
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, unableToDecodeRequest(err)
+	}
+
+	rep, err := openRegisteredRepo(ctx, req.ConfigFile, req.Password, srv.getOptions())
+	if err != nil {
+		return nil, repoErrorToAPIError(err)
+	}
+
+	entry := taskstore.RegisteredRepo{ID: req.ID, DisplayName: req.DisplayName, ConfigFile: req.ConfigFile}
+
+	if err := srv.options.LocalDB.AddRepo(entry); err != nil {
+		rep.Close(ctx) //nolint:errcheck
+
+		if errors.Is(err, taskstore.ErrInvalidRepoID) || errors.Is(err, taskstore.ErrRepoAlreadyRegistered) {
+			return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
+		}
+
+		return nil, internalServerError(err)
+	}
+
+	if err := srv.ConnectRepo(ctx, req.ID, rep); err != nil {
+		return nil, internalServerError(err)
+	}
+
+	return &serverapi.Empty{}, nil
+}
+
+// handleReposRemove unregisters rc.repoID and disconnects it (multi-repo Stage 4's "repo remove"). Never
+// touches that repo's data -- same "disconnect never deletes" principle as the legacy repo's disconnect.
+func handleReposRemove(ctx context.Context, rc requestContext) (any, *apiError) {
+	srv, ok := rc.srv.(*Server)
+	if !ok {
+		return nil, internalServerError(errors.New("not a *Server"))
+	}
+
+	if err := srv.disconnect(ctx, rc.repoID); err != nil {
+		return nil, internalServerError(err)
+	}
+
+	if srv.options.LocalDB != nil {
+		if err := srv.options.LocalDB.RemoveRepo(rc.repoID); err != nil {
+			return nil, internalServerError(err)
+		}
+	}
+
+	return &serverapi.Empty{}, nil
 }
 
 func handleRepoSync(_ context.Context, rc requestContext) (any, *apiError) {

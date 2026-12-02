@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/kopia/kopia/internal/auth"
 	"github.com/kopia/kopia/internal/insecureserverbind"
+	"github.com/kopia/kopia/internal/ospath"
 	"github.com/kopia/kopia/internal/server"
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/notification"
@@ -66,7 +68,6 @@ type commandServerStart struct {
 	serverStartTLSGenerateCertNames     []string
 	serverStartTLSPrintFullServerCert   bool
 	uiTitlePrefix                       string
-	uiPreferencesFile                   string
 	taskHistory                         bool
 	verifier                            bool
 	taskHistoryFile                     string
@@ -131,10 +132,9 @@ func (c *commandServerStart) setup(svc advancedAppServices, parent commandParent
 	cmd.Flag("async-repo-connect", "Connect to repository asynchronously").Hidden().BoolVar(&c.asyncRepoConnect)
 	cmd.Flag("persistent-logs", "Persist logs in a file").Default("true").BoolVar(&c.persistentLogs)
 	cmd.Flag("ui-title-prefix", "UI title prefix").Hidden().Envar(svc.EnvName("KOPIA_UI_TITLE_PREFIX")).StringVar(&c.uiTitlePrefix)
-	cmd.Flag("ui-preferences-file", "Path to JSON file storing UI preferences").StringVar(&c.uiPreferencesFile)
 	cmd.Flag("verifier", "Run backup health checks (recent snapshots, failed files, sample verification, restore of a random file) and notify about failures").Default("true").BoolVar(&c.verifier)
 	cmd.Flag("task-history", "Keep a permanent history of tasks, their logs and snapshot errors in a SQLite database").Default("true").BoolVar(&c.taskHistory)
-	cmd.Flag("task-history-file", "Path to the SQLite task history database (default: next to the repository config file)").StringVar(&c.taskHistoryFile)
+	cmd.Flag("task-history-file", "Path to the server's local SQLite database (task history, notification log, repo registry, UI preferences; default: kopia-server.db in the Kopia config directory)").StringVar(&c.taskHistoryFile)
 	cmd.Flag("task-history-days", "Keep finished tasks this many days (0 keeps them forever)").Default("730").IntVar(&c.taskHistoryDays)
 
 	cmd.Flag("log-server-requests", "Log server requests").Hidden().BoolVar(&c.logServerRequests)
@@ -152,34 +152,73 @@ func (c *commandServerStart) setup(svc advancedAppServices, parent commandParent
 	cmd.Action(svc.baseActionWithContext(c.run))
 }
 
-func (c *commandServerStart) serverStartOptions(ctx context.Context) (*server.Options, error) {
+// openLocalServerDB opens (creating if needed) the server's local SQLite database -- task history,
+// notification log, storage-usage history, the repo registry, and (local_state table) UI preferences and
+// verifier state all live in this one file, rather than each being its own file with its own independently
+// computed default path. Opened unconditionally, regardless of --task-history: the registry and local_state
+// are load-bearing (the startup loop below needs the registry to know which repos to connect, and the UI
+// needs its preferences), not optional features the way task history recording itself still is.
+// --task-history=false means "don't wire this into the task manager for recording" (see
+// serverStartOptions), not "don't create this file at all" -- a real, minor behavior change from before the
+// registry existed, when that flag skipped opening any local database. Returns the resolved path alongside
+// the store so callers that need the directory (LocalStateDir, for the few remaining files owned by other
+// packages) don't have to re-derive the default themselves.
+func (c *commandServerStart) openLocalServerDB() (*taskstore.Store, string, error) {
+	dbFile := c.taskHistoryFile
+	if dbFile == "" {
+		dbFile = filepath.Join(ospath.ConfigDir(), "kopia-server.db")
+	}
+
+	db, err := taskstore.Open(dbFile)
+
+	return db, dbFile, errors.Wrap(err, "unable to open local server database")
+}
+
+// seedRepoRegistry returns every registered repo, seeding the registry with one entry for today's
+// single-repo setup if it's empty (first start after upgrading to a registry-aware build, or a fresh
+// install) -- nothing moves, no repository I/O, so this is trivially correct even before any repo has
+// ever been connected. Deliberately doesn't read the repo's own description for a nicer display name:
+// that needs the repo already open, which this runs before; renaming is a cheap follow-up later.
+func (c *commandServerStart) seedRepoRegistry(db *taskstore.Store) ([]taskstore.RegisteredRepo, error) {
+	repos, err := db.Repos()
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to read repo registry")
+	}
+
+	if len(repos) > 0 {
+		return repos, nil
+	}
+
+	seed := taskstore.RegisteredRepo{
+		ID:          server.LegacyRepoID,
+		DisplayName: "Default",
+		ConfigFile:  c.svc.repositoryConfigFileName(),
+	}
+
+	if err := db.AddRepo(seed); err != nil {
+		return nil, errors.Wrap(err, "unable to seed repo registry")
+	}
+
+	return []taskstore.RegisteredRepo{seed}, nil
+}
+
+func (c *commandServerStart) serverStartOptions(ctx context.Context, db *taskstore.Store, dbFile string) (*server.Options, error) {
 	authn, err := c.getAuthenticator(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to initialize authentication")
 	}
 
-	uiPreferencesFile := c.uiPreferencesFile
-	if uiPreferencesFile == "" {
-		uiPreferencesFile = filepath.Join(filepath.Dir(c.svc.repositoryConfigFileName()), "ui-preferences.json")
-	}
-
+	// --task-history still controls whether task/notification/verification recording is wired in, even
+	// though the underlying database (and the registry inside it) is now always open -- see
+	// openLocalServerDB's own doc comment.
 	var (
 		history       *taskstore.Store
 		historyBackup string
 	)
 
 	if c.taskHistory {
-		historyFile := c.taskHistoryFile
-		if historyFile == "" {
-			historyFile = filepath.Join(filepath.Dir(c.svc.repositoryConfigFileName()), "task-history.db")
-		}
-
-		history, err = taskstore.Open(historyFile)
-		if err != nil {
-			return nil, errors.Wrap(err, "unable to open task history")
-		}
-
-		historyBackup = filepath.Join(filepath.Dir(historyFile), "task-history.backup.sqlite")
+		history = db
+		historyBackup = filepath.Join(ospath.ConfigDir(), "task-history.backup.sqlite")
 	}
 
 	return &server.Options{
@@ -187,6 +226,8 @@ func (c *commandServerStart) serverStartOptions(ctx context.Context) (*server.Op
 		TaskHistory:           history,
 		TaskHistoryRetention:  time.Duration(c.taskHistoryDays) * 24 * time.Hour, //nolint:mnd
 		TaskHistoryBackupFile: historyBackup,
+		LocalDB:               db,                   // always set, independent of --task-history -- see openLocalServerDB
+		LocalStateDir:         filepath.Dir(dbFile), // notification-destinations.json, exclusion-rules.json, ignored-errors.json
 
 		ConfigFile:           c.svc.repositoryConfigFileName(),
 		ConnectOptions:       c.co.toRepoConnectOptions(),
@@ -199,7 +240,6 @@ func (c *commandServerStart) serverStartOptions(ctx context.Context) (*server.Op
 		ServerControlUser:    c.serverControlUsername,
 		LogRequests:          c.logServerRequests,
 		PasswordPersist:      c.svc.passwordPersistenceStrategy(),
-		UIPreferencesFile:    uiPreferencesFile,
 		UITitlePrefix:        c.uiTitlePrefix,
 		PersistentLogs:       c.persistentLogs,
 
@@ -212,21 +252,78 @@ func (c *commandServerStart) serverStartOptions(ctx context.Context) (*server.Op
 	}, nil
 }
 
-func (c *commandServerStart) initRepositoryPossiblyAsync(ctx context.Context, srv *server.Server) error {
-	initialize := func(ctx context.Context) (repo.Repository, error) {
-		return c.svc.openRepository(ctx, false)
+// repoInitializer returns entry's InitRepositoryFunc. server.LegacyRepoID keeps using
+// c.svc.openRepository's exact existing semantics (in particular, required=false's tolerance of "no
+// repository.config yet" on a brand first run -- the registry seeds an entry pointing at that path before
+// it necessarily exists). Every other registered repo was only ever added after its config file was
+// already validated once (see the new "repo add" API/CLI), so openRepositoryAt's plain "open or error" is
+// the right behavior for those.
+func (c *commandServerStart) repoInitializer(entry taskstore.RegisteredRepo) server.InitRepositoryFunc {
+	if entry.ID == server.LegacyRepoID {
+		return func(ctx context.Context) (repo.Repository, error) {
+			return c.svc.openRepository(ctx, false)
+		}
 	}
 
-	if c.asyncRepoConnect {
-		// retry initialization indefinitely
-		initialize = server.RetryInitRepository(initialize)
+	return func(ctx context.Context) (repo.Repository, error) {
+		return c.svc.openRepositoryAt(ctx, entry.ConfigFile)
+	}
+}
+
+// initRepositoriesPossiblyAsync connects every registered repo concurrently -- one goroutine each, so a
+// slow or unreachable repo never delays another's connection -- and, in the default synchronous mode
+// (!c.asyncRepoConnect), waits for all of them before returning. Only server.LegacyRepoID's own failure
+// aborts server startup, preserving today's exact single-repo behavior; a non-legacy repo's failure is
+// logged and leaves it simply not connected (visible as such via GET /api/v1/repos), the same way a
+// repo-add gone wrong would show up later.
+func (c *commandServerStart) initRepositoriesPossiblyAsync(ctx context.Context, srv *server.Server, repos []taskstore.RegisteredRepo) error {
+	var (
+		wg        sync.WaitGroup
+		legacyErr error
+	)
+
+	for _, entry := range repos {
+		initialize := c.repoInitializer(entry)
+		if c.asyncRepoConnect {
+			// retry initialization indefinitely
+			initialize = server.RetryInitRepository(initialize)
+		}
+
+		wg.Add(1)
+
+		go func(entry taskstore.RegisteredRepo) {
+			defer wg.Done()
+
+			_, err := srv.InitRepositoryAsync(ctx, entry.ID, "Open", initialize, !c.asyncRepoConnect)
+			if err == nil {
+				return
+			}
+
+			if entry.ID == server.LegacyRepoID {
+				legacyErr = err
+				return
+			}
+
+			log(ctx).Errorf("unable to initialize repository %q: %v", entry.ID, err)
+		}(entry)
 	}
 
-	if _, err := srv.InitRepositoryAsync(ctx, server.LegacyRepoID, "Open", initialize, !c.asyncRepoConnect); err != nil {
-		return errors.Wrap(err, "unable to initialize repository")
+	wg.Wait()
+
+	return errors.Wrap(legacyErr, "unable to initialize repository")
+}
+
+// currentRepos re-reads the registry for shutdown's disconnect loop -- a read error here must not stop
+// the server from shutting down, so it's logged and treated as "nothing to disconnect" rather than
+// propagated.
+func (c *commandServerStart) currentRepos(ctx context.Context, db *taskstore.Store) []taskstore.RegisteredRepo {
+	repos, err := db.Repos()
+	if err != nil {
+		log(ctx).Errorf("unable to read repo registry for shutdown: %v", err)
+		return nil
 	}
 
-	return nil
+	return repos
 }
 
 func (c *commandServerStart) run(ctx context.Context) (reterr error) {
@@ -239,13 +336,20 @@ func (c *commandServerStart) run(ctx context.Context) (reterr error) {
 		return errors.Wrap(err, "listen address not allowed for insecure server without password")
 	}
 
-	opts, err := c.serverStartOptions(ctx)
+	db, dbFile, err := c.openLocalServerDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close() //nolint:errcheck
+
+	repos, err := c.seedRepoRegistry(db)
 	if err != nil {
 		return err
 	}
 
-	if opts.TaskHistory != nil {
-		defer opts.TaskHistory.Close() //nolint:errcheck
+	opts, err := c.serverStartOptions(ctx, db, dbFile)
+	if err != nil {
+		return err
 	}
 
 	srv, err := server.New(ctx, opts)
@@ -253,14 +357,18 @@ func (c *commandServerStart) run(ctx context.Context) (reterr error) {
 		return errors.Wrap(err, "unable to initialize server")
 	}
 
-	if err = c.initRepositoryPossiblyAsync(ctx, srv); err != nil {
+	if err = c.initRepositoriesPossiblyAsync(ctx, srv, repos); err != nil {
 		return errors.Wrap(err, "unable to initialize repository")
 	}
 
 	defer func() {
-		// cleanup: disconnect repository, then stop the scheduler and release process-lifetime resources.
-		if err := srv.DisconnectRepo(ctx, server.LegacyRepoID); err != nil {
-			reterr = stderrors.Join(reterr, errors.Wrap(err, "error disconnecting repository"))
+		// cleanup: disconnect every registered repo, then stop the scheduler and release process-lifetime
+		// resources. Re-reads the registry rather than reusing the startup-time `repos` slice, in case
+		// "repo add"/"repo remove" changed it while the server was running.
+		for _, entry := range c.currentRepos(ctx, db) {
+			if err := srv.DisconnectRepo(ctx, entry.ID); err != nil {
+				reterr = stderrors.Join(reterr, errors.Wrapf(err, "error disconnecting repository %q", entry.ID))
+			}
 		}
 
 		if err := srv.Close(ctx); err != nil {

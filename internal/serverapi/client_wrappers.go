@@ -3,6 +3,7 @@ package serverapi
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -74,6 +75,31 @@ func CancelUpload(ctx context.Context, c *apiclient.KopiaAPIClient, match *snaps
 	}
 
 	return resp, nil
+}
+
+// ListRepos invokes the 'control/repos' API, listing every repo the server knows about. Uses the
+// server-control auth scheme, like every other `kopia server ...` CLI command (status, pause, throttle).
+func ListRepos(ctx context.Context, c *apiclient.KopiaAPIClient) (*ReposResponse, error) {
+	resp := &ReposResponse{}
+	if err := c.Get(ctx, "control/repos", nil, resp); err != nil {
+		return nil, errors.Wrap(err, "ListRepos")
+	}
+
+	return resp, nil
+}
+
+// AddRepo invokes the 'control/repos' API, registering an already-existing repository.config with the
+// server and connecting it.
+func AddRepo(ctx context.Context, c *apiclient.KopiaAPIClient, req *AddRepoRequest) error {
+	//nolint:wrapcheck
+	return c.Post(ctx, "control/repos", req, &Empty{})
+}
+
+// RemoveRepo invokes the 'control/repos/{id}' DELETE API, unregistering and disconnecting a repo. Never
+// touches that repo's data.
+func RemoveRepo(ctx context.Context, c *apiclient.KopiaAPIClient, id string) error {
+	//nolint:wrapcheck
+	return c.Delete(ctx, "control/repos/"+url.PathEscape(id), nil, &Empty{}, &Empty{})
 }
 
 // CreateRepository invokes the 'repo/create' API.

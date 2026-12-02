@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"math/rand"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -51,6 +52,7 @@ func TestServerUserHashPassword(t *testing.T) {
 		"--tls-generate-cert",
 		"--random-server-control-password",
 		"--shutdown-grace-period", "100ms",
+		"--task-history-file", filepath.Join(e.ConfigDir, "kopia-server.db"),
 	)
 
 	t.Cleanup(func() {

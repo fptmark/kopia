@@ -63,6 +63,27 @@ func (c *App) openRepository(ctx context.Context, required bool) (repo.Repositor
 	return r, errors.Wrap(err, "unable to open repository")
 }
 
+// openRepositoryAt opens the repository at configFile, independent of c.repositoryConfigFileName() --
+// used for every repo but the legacy single one (multi-repo Stage 4's registry, CLI server startup loop
+// and "repo add"). Modeled on commandSnapshotMigrate.openSourceRepo, the one place that already opened a
+// second, explicitly-pathed repo with its own password resolution. Unlike openRepository, a missing
+// configFile is always an error here -- every registered repo (other than the legacy one, which goes
+// through openRepository instead) was only ever added after its config file was already validated once.
+func (c *App) openRepositoryAt(ctx context.Context, configFile string) (repo.Repository, error) {
+	pass, err := c.passwordPersistenceStrategy().GetPassword(ctx, configFile)
+	if err != nil {
+		pass, err = c.getPasswordFromFlags(ctx, false, false)
+	}
+
+	if err != nil {
+		return nil, errors.Wrap(err, "repository password")
+	}
+
+	r, err := repo.Open(ctx, configFile, pass, c.optionsFromFlags(ctx))
+
+	return r, errors.Wrap(err, "unable to open repository")
+}
+
 func (c *App) optionsFromFlags(ctx context.Context) *repo.Options {
 	return &repo.Options{
 		TraceStorage:         c.traceStorage,

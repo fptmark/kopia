@@ -1,37 +1,36 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 
-	"github.com/natefinch/atomic"
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/internal/serverapi"
 )
 
+// uiPreferencesStateKey is this blob's key in Options.LocalDB's local_state table.
+const uiPreferencesStateKey = "ui_preferences"
+
 func getUIPreferencesOrEmpty(s serverInterface) (serverapi.UIPreferences, error) {
 	p := serverapi.UIPreferences{}
 
-	if s.getOptions().UIPreferencesFile == "" {
+	db := s.getOptions().LocalDB
+	if db == nil {
 		return p, nil
 	}
 
-	f, err := os.Open(s.getOptions().UIPreferencesFile)
-	if os.IsNotExist(err) {
-		return p, nil
-	}
-
+	stored, ok, err := db.GetState(uiPreferencesStateKey)
 	if err != nil {
-		return p, errors.Wrap(err, "unable to open UI preferences file")
+		return p, errors.Wrap(err, "unable to read UI preferences")
 	}
 
-	defer f.Close() //nolint:errcheck
+	if !ok {
+		return p, nil
+	}
 
-	if err := json.NewDecoder(f).Decode(&p); err != nil {
-		return p, errors.Wrap(err, "invalid UI preferences file")
+	if err := json.Unmarshal(stored, &p); err != nil {
+		return p, errors.Wrap(err, "invalid UI preferences")
 	}
 
 	return p, nil
@@ -82,10 +81,13 @@ func handleSetUIPreferences(_ context.Context, rc requestContext) (any, *apiErro
 		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request")
 	}
 
-	file := rc.srv.getOptions().UIPreferencesFile
+	db := rc.srv.getOptions().LocalDB
+	if db == nil {
+		return nil, internalServerError(errors.New("no local database configured"))
+	}
 
-	stored, err := os.ReadFile(file) //nolint:gosec
-	if err != nil && !os.IsNotExist(err) {
+	stored, _, err := db.GetState(uiPreferencesStateKey)
+	if err != nil {
 		return nil, internalServerError(err)
 	}
 
@@ -94,7 +96,7 @@ func handleSetUIPreferences(_ context.Context, rc requestContext) (any, *apiErro
 		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request")
 	}
 
-	if err := atomic.WriteFile(file, bytes.NewReader(merged)); err != nil {
+	if err := db.SetState(uiPreferencesStateKey, merged); err != nil {
 		return nil, internalServerError(err)
 	}
 
