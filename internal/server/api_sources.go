@@ -30,11 +30,12 @@ func handleSourcesList(_ context.Context, rc requestContext) (any, *apiError) {
 	for src, v := range rc.srv.snapshotAllSourceManagers(rc.repoID) {
 		if sourceMatchesURLFilter(src, rc.req.URL.Query()) {
 			st := v.Status()
-			lastRun := v.lastRun()
+			lastRun, lastRunUnchanged := v.lastRun()
 			st.Overdue = sourceOverdue(st, lastRun, clock.Now())
 
 			if !lastRun.IsZero() {
 				st.LastRun = &lastRun
+				st.LastRunUnchanged = lastRunUnchanged
 			}
 
 			markSourceIgnoredFailures(rc, st)

@@ -100,11 +100,17 @@ type SourceStatus struct {
 	// health check uses); paused sources are never overdue.
 	Overdue bool `json:"overdue,omitempty"`
 	// LastRun is when a snapshot attempt last finished successfully, whether or not it saved a new manifest --
-	// RetentionPolicy.IgnoreIdenticalSnapshots can finish a run with nothing to save. It is after LastSnapshot's
-	// own StartTime exactly when the most recent attempt found nothing changed and skipped saving: LastSnapshot
-	// then still shows the last time anything actually changed, which is correct, but on its own looks like the
-	// source stopped being backed up when it was in fact checked and found unchanged more recently.
+	// RetentionPolicy.IgnoreIdenticalSnapshots can finish a run with nothing to save. LastSnapshot alone then
+	// still shows the last time anything actually changed, which is correct, but looks like the source stopped
+	// being backed up when it was in fact checked more recently and found unchanged. LastRun is stamped after
+	// EVERY successful attempt, including ones that did save a new manifest -- comparing it to LastSnapshot's
+	// own StartTime can't tell the two cases apart, since LastRun is always after StartTime either way. Use
+	// LastRunUnchanged for that instead.
 	LastRun *time.Time `json:"lastRun,omitempty"`
+	// LastRunUnchanged is true when the attempt LastRun refers to found nothing new to save (so LastSnapshot
+	// is from an earlier, unrelated attempt), false when LastRun refers to the same attempt that produced the
+	// current LastSnapshot. Only meaningful when LastRun is set.
+	LastRunUnchanged bool `json:"lastRunUnchanged,omitempty"`
 	// DeferredReason is set when a scheduled snapshot that would otherwise be due right now is instead
 	// being held back -- currently only a lid-closed power state keepAwake can't override (see
 	// internal/server/power.go) -- naming why, for display. LastSnapshot/LastRun are untouched: a

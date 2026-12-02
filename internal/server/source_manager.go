@@ -87,26 +87,34 @@ type sourceManager struct {
 	// Server.runTask after a successful TaskSnapshot -- the one place that still advances it now that
 	// runAttempt (which used to) is gone.
 	lastRunAt time.Time
+	// +checklocks:sourceMutex
+	// lastRunUnchanged records whether THAT run (lastRunAt) finished without saving a new manifest. It is
+	// the only reliable way to tell "ran again, found nothing new" from "this is the same run that just
+	// produced the current LastSnapshot" -- lastRunAt is stamped at clock.Now() after every successful run
+	// including ones that DID save, so comparing timestamps alone (lastRunAt vs LastSnapshot.StartTime) is
+	// always true right after any snapshot and can't distinguish the two cases.
+	lastRunUnchanged bool
 
 	progress *upload.CountingUploadProgress
 }
 
-// lastRun is when a snapshot attempt for this source last finished successfully (saved or not). Zero if none
-// has yet.
-func (s *sourceManager) lastRun() time.Time {
+// lastRun is when a snapshot attempt for this source last finished successfully (saved or not), and whether
+// that attempt found nothing new to save. Zero/false if no attempt has finished yet.
+func (s *sourceManager) lastRun() (time.Time, bool) {
 	s.sourceMutex.RLock()
 	defer s.sourceMutex.RUnlock()
 
-	return s.lastRunAt
+	return s.lastRunAt, s.lastRunUnchanged
 }
 
-// setLastRunAt records that a snapshot attempt for this source just finished successfully -- see
-// lastRunAt's own doc comment. Called by Server.runTask.
-func (s *sourceManager) setLastRunAt(t time.Time) {
+// setLastRunAt records that a snapshot attempt for this source just finished successfully, and whether it
+// found nothing new to save -- see lastRunAt's own doc comment. Called by Server.runTask.
+func (s *sourceManager) setLastRunAt(t time.Time, unchanged bool) {
 	s.sourceMutex.Lock()
 	defer s.sourceMutex.Unlock()
 
 	s.lastRunAt = t
+	s.lastRunUnchanged = unchanged
 }
 
 // Status reports this source's current state. NextSnapshotTime/DeferredReason are a passive read of

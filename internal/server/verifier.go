@@ -164,7 +164,8 @@ func (v *verifier) limitFor(src snapshot.SourceInfo) time.Duration {
 // -- IgnoreIdenticalSnapshots can finish a run without saving a new manifest. Zero when unknown.
 func (v *verifier) lastRunFor(src snapshot.SourceInfo) time.Time {
 	if sm, ok := v.srv.snapshotAllSourceManagers(v.id)[src]; ok {
-		return sm.lastRun()
+		t, _ := sm.lastRun()
+		return t
 	}
 
 	return time.Time{}

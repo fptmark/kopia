@@ -1877,7 +1877,7 @@ func (s *Server) runTask(ctx context.Context, t Task) (*snapshot.Manifest, error
 		sm.setStatus("IDLE")
 
 		if err == nil {
-			sm.setLastRunAt(clock.Now())
+			sm.setLastRunAt(clock.Now(), result.Manifest.ID == "")
 		}
 
 		if err != nil || result.Manifest.ID == "" {
