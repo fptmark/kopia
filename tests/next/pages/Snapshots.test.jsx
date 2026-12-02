@@ -108,6 +108,7 @@ describe("Snapshots page", () => {
             status: "IDLE",
             lastSnapshot: { startTime: new Date(Date.now() - 48 * 3600e3).toISOString(), stats: { totalSize: 1e6 } },
             lastRun: new Date(Date.now() - 3600e3).toISOString(),
+            lastRunUnchanged: true,
             schedule: { intervalSeconds: 3600 },
           },
         ],
@@ -117,6 +118,29 @@ describe("Snapshots page", () => {
     await waitFor(() => expect(screen.getByText("/var/log")).toBeInTheDocument());
     expect(screen.getByText("checked, unchanged")).toBeInTheDocument();
     expect(screen.queryByText("overdue")).not.toBeInTheDocument();
+  });
+
+  it("does not show unchanged for a source that just backed up new data, even though lastRun is later than lastSnapshot's own start time", async () => {
+    axios.get.mockResolvedValue({
+      data: sources({
+        sources: [
+          {
+            source: src("/Users/me"),
+            status: "IDLE",
+            // lastRun is stamped at the END of the very run that produced lastSnapshot, so it's always
+            // later than lastSnapshot.startTime -- lastRunUnchanged (not a timestamp compare) is what
+            // actually says whether this is the same run or a later, separate one that found nothing new.
+            lastSnapshot: { startTime: new Date(Date.now() - 60e3).toISOString(), stats: { totalSize: 128e9 } },
+            lastRun: new Date(Date.now() - 59e3).toISOString(),
+            lastRunUnchanged: false,
+            schedule: { intervalSeconds: 3600 },
+          },
+        ],
+      }),
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+    expect(screen.queryByText("checked, unchanged")).not.toBeInTheDocument();
   });
 
   it("shows other owners when asked, and remembers the choice", async () => {
