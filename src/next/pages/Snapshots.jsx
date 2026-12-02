@@ -230,9 +230,10 @@ export function Snapshots() {
                 const paused = r.status === "PAUSED";
                 // IgnoreIdenticalSnapshots can finish a run without saving a manifest: lastSnapshot then still
                 // shows the last time anything actually changed (correct), but alone looks like backups
-                // stopped. lastRun moves on every successful attempt, saved or not, so a later lastRun than
-                // lastSnapshot means it was checked more recently and found nothing to back up.
-                const checkedSinceUnchanged = !!(t && r.lastRun && new Date(r.lastRun) > new Date(t));
+                // stopped. lastRun moves on every successful attempt, saved or not -- including the one that
+                // just saved the current lastSnapshot -- so only lastRunUnchanged (not a timestamp compare)
+                // tells us this lastRun belongs to a later, separate attempt that found nothing to back up.
+                const checkedSinceUnchanged = !!(t && r.lastRun && r.lastRunUnchanged);
                 return (
                   <span className="nx-inline">
                     {t ? <DateTimeText value={t} ago /> : <span className="nx-muted">none yet</span>}
