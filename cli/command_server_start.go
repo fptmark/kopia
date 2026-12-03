@@ -195,6 +195,13 @@ func (c *commandServerStart) seedRepoRegistry(db *taskstore.Store) ([]taskstore.
 		ConfigFile:  c.svc.repositoryConfigFileName(),
 	}
 
+	// Back up the config file now if it already exists (the common upgrade case: a pre-registry install
+	// with an existing repository.config) -- not required=false's "no repo yet" case on a brand first
+	// run, where there's nothing to back up yet and the first successful connect will populate it.
+	if data, err := os.ReadFile(seed.ConfigFile); err == nil {
+		seed.ConfigData = data
+	}
+
 	if err := db.AddRepo(seed); err != nil {
 		return nil, errors.Wrap(err, "unable to seed repo registry")
 	}
@@ -252,21 +259,76 @@ func (c *commandServerStart) serverStartOptions(ctx context.Context, db *tasksto
 	}, nil
 }
 
+// restoreConfigFileIfMissing writes entry's backed-up config bytes to disk if the file itself is
+// missing but a backup exists. The registry keeps that backup specifically so a config file lost
+// outside our own control (a stray disconnect/remove call, accidental deletion, disk corruption) is
+// self-healing instead of requiring the original connect parameters to be reconstructed by hand -- see
+// the incident this was built for in multi-repo/incident-default-repo-config-loss.md. A no-op when the
+// file is already there, or when there's no backup yet (never connected successfully, or pre-dates this
+// schema version).
+func restoreConfigFileIfMissing(ctx context.Context, entry taskstore.RegisteredRepo) {
+	if len(entry.ConfigData) == 0 {
+		return
+	}
+
+	if _, err := os.Stat(entry.ConfigFile); err == nil || !os.IsNotExist(err) {
+		return // already there, or some other stat error -- let the normal open path surface that
+	}
+
+	if err := os.MkdirAll(filepath.Dir(entry.ConfigFile), 0o700); err != nil { //nolint:mnd
+		log(ctx).Errorf("unable to restore repository config for %q: %v", entry.ID, err)
+		return
+	}
+
+	if err := os.WriteFile(entry.ConfigFile, entry.ConfigData, 0o600); err != nil { //nolint:mnd
+		log(ctx).Errorf("unable to restore repository config for %q: %v", entry.ID, err)
+		return
+	}
+
+	log(ctx).Infof("restored repository config for %q from the registry backup", entry.ID)
+}
+
+// refreshRepoConfigBackup re-reads entry's config file after a successful connect and updates the
+// registry's backup copy -- keeps the backup from going stale, since kopia's own code periodically
+// rewrites the file in place (format-blob cache refresh). Logged, not fatal, on failure: the repo is
+// already connected either way.
+func refreshRepoConfigBackup(ctx context.Context, db *taskstore.Store, entry taskstore.RegisteredRepo) {
+	data, err := os.ReadFile(entry.ConfigFile)
+	if err != nil {
+		log(ctx).Errorf("unable to back up repository config for %q: %v", entry.ID, err)
+		return
+	}
+
+	if err := db.SetRepoConfigData(entry.ID, data); err != nil {
+		log(ctx).Errorf("unable to back up repository config for %q: %v", entry.ID, err)
+	}
+}
+
 // repoInitializer returns entry's InitRepositoryFunc. server.LegacyRepoID keeps using
 // c.svc.openRepository's exact existing semantics (in particular, required=false's tolerance of "no
 // repository.config yet" on a brand first run -- the registry seeds an entry pointing at that path before
 // it necessarily exists). Every other registered repo was only ever added after its config file was
 // already validated once (see the new "repo add" API/CLI), so openRepositoryAt's plain "open or error" is
-// the right behavior for those.
-func (c *commandServerStart) repoInitializer(entry taskstore.RegisteredRepo) server.InitRepositoryFunc {
-	if entry.ID == server.LegacyRepoID {
-		return func(ctx context.Context) (repo.Repository, error) {
+// the right behavior for those. Either way, a missing-but-backed-up config file is restored first, and a
+// successful open refreshes that backup in turn.
+func (c *commandServerStart) repoInitializer(db *taskstore.Store, entry taskstore.RegisteredRepo) server.InitRepositoryFunc {
+	open := func(ctx context.Context) (repo.Repository, error) {
+		if entry.ID == server.LegacyRepoID {
 			return c.svc.openRepository(ctx, false)
 		}
+
+		return c.svc.openRepositoryAt(ctx, entry.ConfigFile)
 	}
 
 	return func(ctx context.Context) (repo.Repository, error) {
-		return c.svc.openRepositoryAt(ctx, entry.ConfigFile)
+		restoreConfigFileIfMissing(ctx, entry)
+
+		rep, err := open(ctx)
+		if err == nil {
+			refreshRepoConfigBackup(ctx, db, entry)
+		}
+
+		return rep, err
 	}
 }
 
@@ -276,14 +338,14 @@ func (c *commandServerStart) repoInitializer(entry taskstore.RegisteredRepo) ser
 // aborts server startup, preserving today's exact single-repo behavior; a non-legacy repo's failure is
 // logged and leaves it simply not connected (visible as such via GET /api/v1/repos), the same way a
 // repo-add gone wrong would show up later.
-func (c *commandServerStart) initRepositoriesPossiblyAsync(ctx context.Context, srv *server.Server, repos []taskstore.RegisteredRepo) error {
+func (c *commandServerStart) initRepositoriesPossiblyAsync(ctx context.Context, srv *server.Server, db *taskstore.Store, repos []taskstore.RegisteredRepo) error {
 	var (
 		wg        sync.WaitGroup
 		legacyErr error
 	)
 
 	for _, entry := range repos {
-		initialize := c.repoInitializer(entry)
+		initialize := c.repoInitializer(db, entry)
 		if c.asyncRepoConnect {
 			// retry initialization indefinitely
 			initialize = server.RetryInitRepository(initialize)
@@ -357,7 +419,7 @@ func (c *commandServerStart) run(ctx context.Context) (reterr error) {
 		return errors.Wrap(err, "unable to initialize server")
 	}
 
-	if err = c.initRepositoriesPossiblyAsync(ctx, srv, repos); err != nil {
+	if err = c.initRepositoriesPossiblyAsync(ctx, srv, db, repos); err != nil {
 		return errors.Wrap(err, "unable to initialize repository")
 	}
 

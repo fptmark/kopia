@@ -75,3 +75,24 @@ func TestRemoveRepo(t *testing.T) {
 	// removing something already absent is a no-op, not an error
 	require.NoError(t, s.RemoveRepo("never-existed"))
 }
+
+func TestSetRepoConfigData(t *testing.T) {
+	s, _ := openStore(t)
+
+	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", ConfigFile: "/a/repository.config"}))
+
+	r, ok, err := s.GetRepo("default")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Nil(t, r.ConfigData, "nothing backed up yet")
+
+	require.NoError(t, s.SetRepoConfigData("default", []byte(`{"storage":"sftp"}`)))
+
+	r, ok, err = s.GetRepo("default")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, []byte(`{"storage":"sftp"}`), r.ConfigData)
+
+	// a no-op (not an error) for an id that isn't registered
+	require.NoError(t, s.SetRepoConfigData("never-existed", []byte("x")))
+}

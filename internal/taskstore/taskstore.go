@@ -290,8 +290,18 @@ CREATE TABLE retired_sources (
 );
 `
 
+// schemaV15 backs up each registered repo's own repository.config bytes in the registry itself: before
+// this, config_file only ever stored a path, so a config file lost outside our own control (a stray
+// disconnect/remove call, accidental deletion, disk corruption) had no recovery path except the user's
+// own memory of their original connect command -- confirmed the hard way in a real incident. config_data
+// mirrors that file's bytes, refreshed on every successful connect, so a missing file can be
+// regenerated from the registry instead of requiring the repo to be reconnected from scratch.
+const schemaV15 = `
+ALTER TABLE repos ADD COLUMN config_data BLOB;
+`
+
 // migrations are applied in order; the database version is the number applied.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14} //nolint:gochecknoglobals
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15} //nolint:gochecknoglobals
 
 func (s *Store) migrate() error {
 	var v int

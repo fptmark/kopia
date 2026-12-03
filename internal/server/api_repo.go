@@ -503,6 +503,15 @@ func handleReposAdd(ctx context.Context, rc requestContext) (any, *apiError) {
 
 	entry := taskstore.RegisteredRepo{ID: req.ID, DisplayName: req.DisplayName, ConfigFile: req.ConfigFile}
 
+	// Back up the config file's bytes immediately -- it just opened successfully, so the file is known
+	// good right now. A read failure here is logged, not fatal: the repo already connected fine, and the
+	// next successful connect (e.g. after a server restart) will populate the backup anyway.
+	if data, rerr := os.ReadFile(req.ConfigFile); rerr != nil {
+		userLog(ctx).Errorf("unable to back up repository config for %q: %v", req.ID, rerr)
+	} else {
+		entry.ConfigData = data
+	}
+
 	if err := srv.options.LocalDB.AddRepo(entry); err != nil {
 		rep.Close(ctx) //nolint:errcheck
 
