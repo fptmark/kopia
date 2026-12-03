@@ -28,11 +28,14 @@ for (const p of pages) {
   vi.doMock(`../../src/next/pages/${p}`, () => ({ [p]: () => <div data-testid={"page-" + p}>{p} page</div> }));
 }
 
-async function renderAt(path, { connected = true, theme = "dark", running = 0 } = {}) {
+async function renderAt(path, { connected = true, theme = "dark", running = 0, repos = [] } = {}) {
   window.history.pushState({}, "", path);
   axios.get.mockReset().mockImplementation((url) => {
     if (url === "/api/v1/repo/status") {
       return Promise.resolve({ data: { connected, description: "Repository in SFTP" } });
+    }
+    if (url === "/api/v1/repos") {
+      return Promise.resolve({ data: { repos } });
     }
     if (url === "/api/v1/tasks-summary") {
       return Promise.resolve({ data: { RUNNING: running } });
@@ -102,6 +105,13 @@ describe("NextApp", () => {
     expect(screen.getByTestId("tab-tasks")).toHaveClass("disabled");
     expect(screen.getByTestId("tab-repo")).not.toHaveClass("disabled");
     expect(screen.getByTestId("tab-preferences")).not.toHaveClass("disabled");
+  });
+
+  it("keeps the tabs live when the legacy repo is disconnected but another registered repo is connected", async () => {
+    await renderAt("/repo", { connected: false, repos: [{ id: "repo2", displayName: "Second", connected: true }] });
+    await waitFor(() => expect(screen.getByTestId("page-Repository")).toBeInTheDocument());
+    expect(screen.getByTestId("tab-snapshots")).not.toHaveClass("disabled");
+    expect(screen.getByTestId("tab-tasks")).not.toHaveClass("disabled");
   });
 
   it("shows how many tasks are running", async () => {

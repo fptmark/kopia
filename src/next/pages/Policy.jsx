@@ -9,6 +9,7 @@ import { cleanPolicy, setPath } from "../policy/helpers";
 import { PolicyFields } from "../policy/PolicyFields";
 import { PolicyTargetPicker, sourceRelationship } from "../policy/PolicyTargetPicker";
 import { usePolicy } from "../policy/usePolicy";
+import { repoPath } from "../repository";
 import { sourceString } from "../snapshots";
 import { CliCommand, ConfirmDialog, Loading, Notice, Page } from "../ui";
 
@@ -22,7 +23,7 @@ function targetFromSearch(search) {
  * segment -- every ancestor a link back to its own policy, the last one the current page. A path that is a
  * source's own root, or isn't under any known source, gets just itself after Policies.
  */
-function pathTrail(base, target, owner, isSourceRoot) {
+function pathTrail(base, target, owner, isSourceRoot, repoID) {
   if (isSourceRoot || !owner) {
     return [...base, { label: target.path }];
   }
@@ -31,11 +32,11 @@ function pathTrail(base, target, owner, isSourceRoot) {
     .replace(/^\/+/, "")
     .split("/")
     .filter(Boolean);
-  const crumbs = [{ label: owner.path, to: policyEditorURL(owner) }];
+  const crumbs = [{ label: owner.path, to: policyEditorURL(owner, undefined, repoID) }];
   rest.forEach((seg, i) => {
     const last = i === rest.length - 1;
     const path = owner.path + "/" + rest.slice(0, i + 1).join("/");
-    crumbs.push(last ? { label: seg } : { label: seg, to: policyEditorURL({ ...owner, path }) });
+    crumbs.push(last ? { label: seg } : { label: seg, to: policyEditorURL({ ...owner, path }, undefined, repoID) });
   });
   return [...base, ...crumbs];
 }
@@ -51,12 +52,16 @@ export function Policy() {
   const navigate = useNavigate();
   const target = targetFromSearch(location.search);
   const requestedSection = new URLSearchParams(location.search).get("section") || undefined;
+  // Which repo this policy belongs to -- unambiguous for a single-repo setup (undefined, unscoped), but a
+  // source assigned to several repos needs it: the merged Sources page's per-repo sub-row always links
+  // here with it (policyEditorURL's third argument).
+  const repoID = new URLSearchParams(location.search).get("repo") || undefined;
   // No query string at all (as opposed to one with every part empty, which is the global policy on purpose):
   // no source picked yet.
   const isNewPick = location.search === "";
-  const state = usePolicy(target, { enabled: !isNewPick });
-  const sourcesState = useLoad(() => api.get("/api/v1/sources").then((r) => r.data), []);
-  const algorithmsState = useLoad(() => api.get("/api/v1/repo/algorithms").then((r) => r.data), [], {
+  const state = usePolicy(target, { enabled: !isNewPick, repoID });
+  const sourcesState = useLoad(() => api.get(repoPath(repoID, "/api/v1/sources")).then((r) => r.data), [repoID]);
+  const algorithmsState = useLoad(() => api.get(repoPath(repoID, "/api/v1/repo/algorithms")).then((r) => r.data), [repoID], {
     enabled: isNewPick,
   });
 
@@ -86,7 +91,11 @@ export function Policy() {
   const hideSourceOnly = !!target.path && !isSourceRoot;
 
   const base = [{ label: "Policies", to: "/policies" }];
-  const trail = isNewPick ? [...base, { label: "New policy" }] : target.path ? pathTrail(base, target, owner, isSourceRoot) : base;
+  const trail = isNewPick
+    ? [...base, { label: "New policy" }]
+    : target.path
+      ? pathTrail(base, target, owner, isSourceRoot, repoID)
+      : base;
 
   // dirty stays false while there is no target to save against yet -- the "Add policy" draft before a source
   // is picked has nothing Page can save, and saveDisabledReason explains the disabled button instead.
@@ -143,7 +152,9 @@ export function Policy() {
           target={target}
           sources={sources}
           showCombo={isNewPick}
-          onPick={(t) => navigate(policyEditorURL(t), isNewPick ? { state: { fromAdd: true } } : undefined)}
+          onPick={(t) =>
+            navigate(policyEditorURL(t, undefined, repoID), isNewPick ? { state: { fromAdd: true } } : undefined)
+          }
         />
       )}
       {!isNewPick && state.error && <Notice kind="error">{state.error}</Notice>}

@@ -6,9 +6,12 @@ import InputGroup from "react-bootstrap/InputGroup";
 import Spinner from "react-bootstrap/Spinner";
 import { useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
-import { useDebounced } from "../hooks";
+import { useDebounced, useLoad } from "../hooks";
 import { PolicyFields } from "../policy/PolicyFields";
 import { usePolicy } from "../policy/usePolicy";
+import { repoPath } from "../repository";
+import { loadRepos } from "../repos";
+import { createSource } from "../snapshots";
 import { cancelTask, isRunning, loadTask } from "../tasks";
 import { CliCommand, Field, Notice, Page, Panel, SizeText, Stat, Stats } from "../ui";
 
@@ -87,6 +90,22 @@ export function SnapshotCreate() {
   const [estimate, setEstimate] = useState(null);
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
+  const repos = useLoad(loadRepos, []);
+  // which repos to assign this source to -- defaults to the legacy/default repo only, so a single-repo
+  // setup behaves exactly as before; the user opts in to additional repos explicitly.
+  const [selectedRepoIds, setSelectedRepoIds] = useState(null);
+  useEffect(() => {
+    if (repos.data && selectedRepoIds === null) {
+      setSelectedRepoIds(repos.data.some((r) => r.id === "default") ? ["default"] : repos.data.slice(0, 1).map((r) => r.id));
+    }
+  }, [repos.data, selectedRepoIds]);
+  const toggleRepo = (id) =>
+    setSelectedRepoIds((sel) => (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]));
+
+  // Path resolution and estimation are local-filesystem operations with no repo-specific answer, but their
+  // routes still need SOME connected repo bound to the request -- the legacy/default one may not be
+  // connected while another registered repo is (multi-repo Stage 6), so pick any repo that is.
+  const connectedRepoId = (repos.data || []).find((r) => r.connected)?.id;
 
   // what the server makes of the typed path: the source it belongs to
   useEffect(() => {
@@ -96,16 +115,16 @@ export function SnapshotCreate() {
       return undefined;
     }
     api
-      .post("/api/v1/paths/resolve", { path: typed })
+      .post(repoPath(connectedRepoId, "/api/v1/paths/resolve"), { path: typed })
       .then((r) => live && setSource(r.data.source))
       .catch(() => live && setSource(null));
     return () => {
       live = false;
     };
-  }, [typed]);
+  }, [typed, connectedRepoId]);
 
   const target = source ?? { host: "", userName: "", path: "" };
-  const policyState = usePolicy(target, { enabled: !!source?.path });
+  const policyState = usePolicy(target, { enabled: !!source?.path, repoID: connectedRepoId });
 
   const withPolicy = (action) => {
     try {
@@ -119,7 +138,7 @@ export function SnapshotCreate() {
   const doEstimate = () =>
     withPolicy((policy) =>
       api
-        .post("/api/v1/estimate", { root: source.path, maxExamplesPerBucket: 10, policyOverride: policy })
+        .post(repoPath(connectedRepoId, "/api/v1/estimate"), { root: source.path, maxExamplesPerBucket: 10, policyOverride: policy })
         .then((r) => setEstimate({ id: r.data.id, path: source.path }))
         .catch((e) => setMessage({ kind: "error", text: "Estimate not started: " + errorMessage(e) })),
     );
@@ -127,16 +146,29 @@ export function SnapshotCreate() {
   const snapshotNow = () =>
     withPolicy((policy) => {
       setBusy(true);
-      return api
-        .post("/api/v1/sources", { path: source.path, createSnapshot: true, policy })
-        .then(() => navigate(-1))
-        .catch((e) => {
-          setBusy(false);
-          setMessage({ kind: "error", text: "Not started: " + errorMessage(e) });
+      const targets = selectedRepoIds?.length ? selectedRepoIds : ["default"];
+      return Promise.allSettled(
+        targets.map((repoID) => createSource(repoID, { path: source.path, createSnapshot: true, policy })),
+      ).then((results) => {
+        const failed = results.filter((r) => r.status === "rejected");
+        if (failed.length === 0) {
+          navigate(-1);
+          return;
+        }
+        setBusy(false);
+        const names = targets.filter((_, i) => results[i].status === "rejected");
+        setMessage({
+          kind: "error",
+          text:
+            failed.length === targets.length
+              ? "Not started: " + errorMessage(failed[0].reason)
+              : `Started in ${targets.length - failed.length} of ${targets.length} repositories. Failed: ${names.join(", ")} (${errorMessage(failed[0].reason)})`,
         });
+      });
     });
 
   const ready = !!source?.path;
+  const showRepoChecklist = (repos.data?.length ?? 0) > 1 && selectedRepoIds !== null;
 
   return (
     <Page title="New source" trail={[{ label: "Sources", to: "/snapshots" }]}>
@@ -172,11 +204,36 @@ export function SnapshotCreate() {
           <Button variant="secondary" disabled={!ready} onClick={doEstimate} data-testid="estimate-now">
             Estimate
           </Button>
-          <Button variant="primary" disabled={!ready || busy} onClick={snapshotNow} data-testid="snapshot-now">
+          <Button
+            variant="primary"
+            disabled={!ready || busy || (showRepoChecklist && selectedRepoIds.length === 0)}
+            onClick={snapshotNow}
+            data-testid="snapshot-now"
+          >
             Snapshot now
           </Button>
         </div>
       </Panel>
+      {ready && showRepoChecklist && (
+        <Panel title="Repositories">
+          <Field label="Assign this source to">
+            {() => (
+              <div className="nx-stack">
+                {repos.data.map((r) => (
+                  <Form.Check
+                    key={r.id}
+                    id={"repo-" + r.id}
+                    label={r.displayName || r.id}
+                    checked={selectedRepoIds.includes(r.id)}
+                    onChange={() => toggleRepo(r.id)}
+                    data-testid={"repo-check-" + r.id}
+                  />
+                ))}
+              </div>
+            )}
+          </Field>
+        </Panel>
+      )}
       {estimate && estimate.path === source?.path && <Estimate taskId={estimate.id} />}
       {ready && policyState.loaded && (
         <>

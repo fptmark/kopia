@@ -621,7 +621,7 @@ describe("SnapshotCreate page", () => {
     await waitFor(() => expect(screen.getByTestId("policy-fields")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("snapshot-now"));
     await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/sources", {
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/default/sources", {
         path: "/Users/me/Docs",
         createSnapshot: true,
         policy: {},

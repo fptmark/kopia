@@ -25,6 +25,11 @@ export function sourceQueryStringParams(src) {
   );
 }
 
-export function policyEditorURL(s, section) {
-  return "/policies/edit?" + sourceQueryStringParams(s) + (section ? "&section=" + encodeURIComponent(section) : "");
+export function policyEditorURL(s, section, repoID) {
+  return (
+    "/policies/edit?" +
+    sourceQueryStringParams(s) +
+    (section ? "&section=" + encodeURIComponent(section) : "") +
+    (repoID ? "&repo=" + encodeURIComponent(repoID) : "")
+  );
 }

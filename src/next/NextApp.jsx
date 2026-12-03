@@ -2,7 +2,8 @@ import "bootstrap/dist/css/bootstrap.min.css";
 import "./next.css";
 import React, { use, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, RouterProvider, createBrowserRouter } from "react-router";
-import { api, setupApi } from "./api";
+import { api, setAnyRepoConnected, setupApi } from "./api";
+import { loadRepos } from "./repos";
 import { NextContext } from "./context";
 import { TaskStatus } from "./tasks";
 import { HealthBanner } from "./ui";
@@ -55,11 +56,17 @@ function Shell() {
     return () => document.documentElement.removeAttribute("data-bs-theme");
   }, [theme]);
 
+  // The nav needs to know whether ANY registered repo is connected -- not just the legacy one -- so that
+  // a multi-repo server whose only connected repo is a non-default one still shows Sources/Files/etc.
   const refreshRepo = useCallback(() => {
-    api
-      .get("/api/v1/repo/status")
-      .then((r) => setRepo({ connected: !!r.data.connected, description: r.data.description || "" }))
-      .catch(() => {});
+    Promise.all([
+      api.get("/api/v1/repo/status").catch(() => ({ data: {} })),
+      loadRepos().catch(() => []),
+    ]).then(([status, repos]) => {
+      const anyConnected = !!status.data.connected || repos.some((r) => r.connected);
+      setAnyRepoConnected(anyConnected);
+      setRepo({ connected: anyConnected, description: status.data.description || "" });
+    });
   }, []);
 
   const refreshTasks = useCallback(() => {

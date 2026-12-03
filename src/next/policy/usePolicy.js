@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "../api";
 import { useDebounced } from "../hooks";
+import { repoPath } from "../repository";
 import { sourceQueryStringParams } from "../snapshots";
 import { cleanPolicy, setPath } from "./helpers";
 
-const url = (target) => "/api/v1/policy?" + sourceQueryStringParams(target);
+const url = (target, repoID) => repoPath(repoID, "/api/v1/policy") + "?" + sourceQueryStringParams(target);
 
 /**
  * Loads the policy of a target ({host, userName, path}), keeps the edits, asks the server what is in effect
- * for them, and saves or deletes. Returns {policy, loaded, error, isNew, change, resolved, algorithms,
- * valid, save, remove, dirty}. valid() returns the policy to save or throws an Error saying what is wrong.
+ * for them, and saves or deletes. repoID scopes every call to one repo -- which repo a multi-repo source's
+ * policy belongs to is otherwise ambiguous. Returns {policy, loaded, error, isNew, change, resolved,
+ * algorithms, valid, save, remove, dirty}. valid() returns the policy to save or throws an Error saying
+ * what is wrong.
  */
-export function usePolicy(target, { enabled = true } = {}) {
+export function usePolicy(target, { enabled = true, repoID } = {}) {
   const [policy, setPolicy] = useState(null);
   const [original, setOriginal] = useState("");
   const [isNew, setIsNew] = useState(false);
@@ -30,11 +33,11 @@ export function usePolicy(target, { enabled = true } = {}) {
     }
     let live = true;
     api
-      .get("/api/v1/repo/algorithms")
+      .get(repoPath(repoID, "/api/v1/repo/algorithms"))
       .then((r) => live && setAlgorithms(r.data))
       .catch(() => {});
     api
-      .get(url(target))
+      .get(url(target, repoID))
       .then((r) => {
         if (live) {
           setPolicy(r.data || {});
@@ -59,7 +62,7 @@ export function usePolicy(target, { enabled = true } = {}) {
     };
     // the target is its query string
     // eslint-disable-next-line @eslint-react/exhaustive-deps
-  }, [key, enabled]);
+  }, [key, enabled, repoID]);
 
   const draft = useMemo(() => {
     try {
@@ -76,7 +79,10 @@ export function usePolicy(target, { enabled = true } = {}) {
     }
     let live = true;
     api
-      .post("/api/v1/policy/resolve?" + key, { updates: JSON.parse(settled), numUpcomingSnapshotTimes: 5 })
+      .post(repoPath(repoID, "/api/v1/policy/resolve") + "?" + key, {
+        updates: JSON.parse(settled),
+        numUpcomingSnapshotTimes: 5,
+      })
       .then((r) => live && setResolved(r.data))
       .catch(() => {});
     return () => {
@@ -84,12 +90,12 @@ export function usePolicy(target, { enabled = true } = {}) {
     };
     // the policy itself is what settled is made from
     // eslint-disable-next-line @eslint-react/exhaustive-deps
-  }, [settled, key]);
+  }, [settled, key, repoID]);
 
   const change = useCallback((path, value) => setPolicy((p) => setPath(p, path, value)), []);
   const valid = useCallback(() => cleanPolicy(policy), [policy]);
-  const save = useCallback(() => api.put(url(target), cleanPolicy(policy)), [policy, target]);
-  const remove = useCallback(() => api.delete(url(target)), [target]);
+  const save = useCallback(() => api.put(url(target, repoID), cleanPolicy(policy)), [policy, target, repoID]);
+  const remove = useCallback(() => api.delete(url(target, repoID)), [target, repoID]);
 
   return {
     policy,

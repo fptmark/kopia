@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
-import { errorMessage, setupApi } from "../../src/next/api";
+import { errorMessage, setAnyRepoConnected, setupApi } from "../../src/next/api";
 
 describe("errorMessage", () => {
   it("prefers the server's message, then its error, then the request's own", () => {
@@ -38,6 +38,18 @@ describe("setupApi", () => {
 
     await expect(handlers[0]({ response: { status: 400, data: { code: "NOT_CONNECTED" } } })).rejects.toBeTruthy();
     expect(replace).toHaveBeenCalledWith("/repo");
+
+    // Multi-repo: a legacy-repo call failing this way must not bounce the page when some OTHER registered
+    // repo is connected -- only the true "nothing at all is connected" case should redirect.
+    replace.mockClear();
+    setAnyRepoConnected(true);
+    await expect(handlers[0]({ response: { status: 400, data: { code: "NOT_CONNECTED" } } })).rejects.toBeTruthy();
+    expect(replace).not.toHaveBeenCalled();
+
+    setAnyRepoConnected(false);
+    await expect(handlers[0]({ response: { status: 400, data: { code: "NOT_CONNECTED" } } })).rejects.toBeTruthy();
+    expect(replace).toHaveBeenCalledWith("/repo");
+
     spy.mockRestore();
   });
 });

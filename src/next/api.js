@@ -2,6 +2,16 @@ import axios from "axios";
 
 let configured = false;
 
+// Whether ANY registered repo is connected (not just the legacy one) -- NextApp's Shell keeps this current.
+// Multi-repo Stage 6: a page can be perfectly usable against a non-default repo while the legacy repo's own
+// unscoped calls (e.g. the Sources page's global "Snapshot every" widget) still 404/NOT_CONNECTED against it;
+// that alone must not bounce the whole page away.
+let anyRepoConnected = false;
+
+export function setAnyRepoConnected(connected) {
+  anyRepoConnected = connected;
+}
+
 /**
  * Sends the CSRF token the server put in the page with every request, and reloads once if the server was
  * restarted while the page was open (it issues a new token at each start, and the old one is refused).
@@ -21,9 +31,11 @@ export function setupApi() {
         window.location.reload();
       }
     }
-    // a page that needs the repository has nothing to show without one
+    // A page that needs a repository has nothing to show once NONE is connected -- but in multi-repo, a
+    // single unscoped (legacy-repo) call failing this way doesn't mean that: another repo may be fine.
     if (
       error?.response?.data?.code === "NOT_CONNECTED" &&
+      !anyRepoConnected &&
       !/^\/(repo|preferences|about)/.test(window.location.pathname)
     ) {
       window.location.replace("/repo");

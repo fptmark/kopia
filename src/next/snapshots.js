@@ -1,5 +1,6 @@
 import { api } from "./api";
 import { sizeDisplayName } from "./format";
+import { repoPath } from "./repository";
 import { sourceQueryStringParams } from "../utils/policyutil";
 
 export { sourceQueryStringParams };
@@ -25,12 +26,28 @@ export function loadSources() {
   return api.get("/api/v1/sources").then((r) => r.data);
 }
 
-export function startSnapshot(source) {
-  return api.post("/api/v1/sources/upload?" + sourceQueryStringParams(source), {});
+/** Every source across every connected repo, grouped by path: {sources: [{source, repos: [...]}], ...}. */
+export function loadAllSources() {
+  return api.get("/api/v1/sources-all").then((r) => r.data);
 }
 
-export function cancelSnapshot(source) {
-  return api.post("/api/v1/sources/cancel?" + sourceQueryStringParams(source), {});
+/** Assigns a source to one repo (New Source, or adding a repo to an already-created source). */
+export function createSource(repoID, req) {
+  return api.post(repoPath(repoID, "/api/v1/sources"), req).then((r) => r.data);
+}
+
+/** Removes a source from one repo. keepSnapshots leaves its manifests/policy (and retention) in place
+ * with no new snapshot ever scheduled there again; otherwise its data in that repo is deleted outright. */
+export function unassignSource(repoID, source, keepSnapshots) {
+  return api.post(repoPath(repoID, "/api/v1/sources/unassign"), { source, keepSnapshots });
+}
+
+export function startSnapshot(source, repoID) {
+  return api.post(repoPath(repoID, "/api/v1/sources/upload") + "?" + sourceQueryStringParams(source), {});
+}
+
+export function cancelSnapshot(source, repoID) {
+  return api.post(repoPath(repoID, "/api/v1/sources/cancel") + "?" + sourceQueryStringParams(source), {});
 }
 
 export function syncRepository() {

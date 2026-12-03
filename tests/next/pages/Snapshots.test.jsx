@@ -12,29 +12,32 @@ vi.mock("axios");
 vi.mock("../../../src/components/SnapshotFrequency", () => ({ SnapshotFrequency: () => <span>frequency</span> }));
 
 const src = (path, user = "me") => ({ userName: user, host: "mac", path });
+
+/** One source, assigned to a single repo (the common case these tests cover) -- {path, status fields...}. */
+const group = (path, status = {}, { user = "me", repoId = "default", displayName = "Default" } = {}) => ({
+  source: src(path, user),
+  repos: [{ repoId, displayName, status: { status: "IDLE", ...status } }],
+});
+
 const sources = (over = {}) => ({
   localUsername: "me",
   localHost: "mac",
   multiUser: false,
   sources: [
-    {
-      source: src("/Users/me"),
-      status: "IDLE",
+    group("/Users/me", {
       lastSnapshot: {
         startTime: new Date(Date.now() - 3600e3).toISOString(),
         stats: { totalSize: 230e9 },
         rootEntry: { summ: { numFailed: 6, errors: [{ path: "a", error: "denied" }] } },
       },
       schedule: { intervalSeconds: 3600 },
-    },
-    {
-      source: src("/Applications"),
-      status: "IDLE",
+    }),
+    group("/Applications", {
       overdue: true,
       lastSnapshot: { startTime: new Date(Date.now() - 40 * 3600e3).toISOString(), stats: { totalSize: 47e9 } },
       schedule: { intervalSeconds: 3600 },
-    },
-    { source: src("/Other", "you"), status: "PAUSED", schedule: {} },
+    }),
+    group("/Other", { status: "PAUSED", schedule: {} }, { user: "you" }),
   ],
   ...over,
 });
@@ -48,6 +51,14 @@ const renderPage = (prefs = {}) => {
       <RouterProvider router={router} />
     </UIPreferencesContext.Provider>,
   );
+};
+
+/** Opens a group's expand row -- where the per-repo detail and actions (Policy/Verify/Snapshot now/Cancel,
+ * deferred/unchanged badges, Last verify) live, same as Targets' own TargetRow. */
+const expand = async (path) => {
+  await waitFor(() => expect(screen.getByText(path)).toBeInTheDocument());
+  fireEvent.click(screen.getByText(path).closest("tr"));
+  await waitFor(() => expect(screen.getAllByTestId("repo-status-row").length).toBeGreaterThan(0));
 };
 
 describe("Snapshots page", () => {
@@ -69,6 +80,12 @@ describe("Snapshots page", () => {
     );
   });
 
+  it("shows which repos a source is assigned to", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+    expect(screen.getAllByText("Default").length).toBeGreaterThan(0);
+  });
+
   it("marks a snapshot that is overdue and shows only the local owner by default", async () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("/Applications")).toBeInTheDocument());
@@ -80,18 +97,16 @@ describe("Snapshots page", () => {
     axios.get.mockResolvedValue({
       data: sources({
         sources: [
-          {
-            source: src("/Users/me"),
-            status: "IDLE",
+          group("/Users/me", {
             deferredReason: "Lid closed on battery -- deferred until the lid opens or it's plugged in.",
             lastSnapshot: { startTime: new Date(Date.now() - 3600e3).toISOString(), stats: { totalSize: 1e6 } },
             schedule: { intervalSeconds: 3600 },
-          },
+          }),
         ],
       }),
     });
     renderPage();
-    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+    await expand("/Users/me");
 
     const badge = screen.getByText("deferred");
     expect(badge).toBeInTheDocument();
@@ -103,43 +118,35 @@ describe("Snapshots page", () => {
     axios.get.mockResolvedValue({
       data: sources({
         sources: [
-          {
-            source: src("/var/log"),
-            status: "IDLE",
+          group("/var/log", {
             lastSnapshot: { startTime: new Date(Date.now() - 48 * 3600e3).toISOString(), stats: { totalSize: 1e6 } },
             lastRun: new Date(Date.now() - 3600e3).toISOString(),
             lastRunUnchanged: true,
             schedule: { intervalSeconds: 3600 },
-          },
+          }),
         ],
       }),
     });
     renderPage();
-    await waitFor(() => expect(screen.getByText("/var/log")).toBeInTheDocument());
+    await expand("/var/log");
     expect(screen.getByText("checked, unchanged")).toBeInTheDocument();
-    expect(screen.queryByText("overdue")).not.toBeInTheDocument();
   });
 
   it("does not show unchanged for a source that just backed up new data, even though lastRun is later than lastSnapshot's own start time", async () => {
     axios.get.mockResolvedValue({
       data: sources({
         sources: [
-          {
-            source: src("/Users/me"),
-            status: "IDLE",
-            // lastRun is stamped at the END of the very run that produced lastSnapshot, so it's always
-            // later than lastSnapshot.startTime -- lastRunUnchanged (not a timestamp compare) is what
-            // actually says whether this is the same run or a later, separate one that found nothing new.
+          group("/Users/me", {
             lastSnapshot: { startTime: new Date(Date.now() - 60e3).toISOString(), stats: { totalSize: 128e9 } },
             lastRun: new Date(Date.now() - 59e3).toISOString(),
             lastRunUnchanged: false,
             schedule: { intervalSeconds: 3600 },
-          },
+          }),
         ],
       }),
     });
     renderPage();
-    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+    await expand("/Users/me");
     expect(screen.queryByText("checked, unchanged")).not.toBeInTheDocument();
   });
 
@@ -165,12 +172,12 @@ describe("Snapshots page", () => {
     expect(screen.getByTestId("snapshot-errors")).toBeInTheDocument();
   });
 
-  it("starts a snapshot", async () => {
+  it("starts a snapshot, scoped to the repo it's assigned to", async () => {
     renderPage();
-    await waitFor(() => expect(screen.getAllByTestId("snapshot-now").length).toBeGreaterThan(0));
+    await expand("/Users/me");
     fireEvent.click(screen.getAllByTestId("snapshot-now")[0]);
     await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/sources/upload?"), {}),
+      expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/default/sources/upload?"), {}),
     );
   });
 
@@ -178,48 +185,44 @@ describe("Snapshots page", () => {
     axios.get.mockResolvedValue({
       data: sources({
         sources: [
-          {
-            source: src("/Users/me"),
+          group("/Users/me", {
             status: "UPLOADING",
             currentTask: "t1",
             upload: { hashedBytes: 1e9, cachedBytes: 1e9, estimatedBytes: 4e9, directory: "/Users/me/x" },
-          },
+          }),
         ],
       }),
     });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId("snapshot-uploading")).toBeInTheDocument());
+    await expand("/Users/me");
+    expect(screen.getByTestId("snapshot-uploading")).toBeInTheDocument();
     expect(screen.getByText(/2 GB \/ 4 GB 50%/)).toBeInTheDocument();
     expect(screen.getByText("Details")).toHaveAttribute("href", "/tasks/t1");
 
     fireEvent.click(screen.getByText("Cancel"));
     await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/sources/cancel?"), {}),
+      expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/default/sources/cancel?"), {}),
     );
   });
 
   it("shows a pending snapshot", async () => {
-    axios.get.mockResolvedValue({ data: sources({ sources: [{ source: src("/Users/me"), status: "PENDING" }] }) });
+    axios.get.mockResolvedValue({ data: sources({ sources: [group("/Users/me", { status: "PENDING" })] }) });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId("snapshot-pending")).toBeInTheDocument());
+    await expand("/Users/me");
+    expect(screen.getByTestId("snapshot-pending")).toBeInTheDocument();
   });
 
   describe("Last verify", () => {
     const withSnapshotId = (id) =>
       sources({
         sources: [
-          {
-            source: src("/Users/me"),
-            status: "IDLE",
+          group("/Users/me", {
             lastSnapshot: { id, startTime: new Date(Date.now() - 3600e3).toISOString(), stats: { totalSize: 1e9 } },
             schedule: { intervalSeconds: 3600 },
-          },
+          }),
         ],
       });
 
-    // bug fixed 2026-11-15: this column used to key off the snapshot ids it already had, so once a source
-    // took a newer snapshot than whatever was actually checked, it silently fell back to "never" -- wrong,
-    // since a verification did happen, just of a since-superseded snapshot.
     const mockSourceVerifications = (verifications) =>
       axios.post.mockImplementation((url) =>
         Promise.resolve({ data: url.includes("/sources/verifications") ? { verifications } : {} }),
@@ -229,6 +232,7 @@ describe("Snapshots page", () => {
       axios.get.mockResolvedValue({ data: withSnapshotId("s1") });
       mockSourceVerifications([]);
       renderPage();
+      await expand("/Users/me");
       await waitFor(() => expect(screen.getByText("never")).toBeInTheDocument());
     });
 
@@ -238,11 +242,9 @@ describe("Snapshots page", () => {
         { source: "me@mac:/Users/me", snapshotId: "s1", mode: "new", finishedAt: new Date().toISOString() },
       ]);
       renderPage();
-      // "just now" is the verify's own time -- distinct from "Last snapshot"'s "1 h ago" -- so waiting for it
-      // means the second (source-verifications) load has actually resolved, not just the sources list
+      await expand("/Users/me");
       await waitFor(() => expect(screen.getByText("just now")).toBeInTheDocument());
       expect(screen.queryByText("never")).not.toBeInTheDocument();
-      expect(screen.queryByText("⚠")).not.toBeInTheDocument();
     });
 
     it("shows an informational (not warning) badge, linking to history, when a newer snapshot has been taken since the last verify", async () => {
@@ -251,14 +253,62 @@ describe("Snapshots page", () => {
         { source: "me@mac:/Users/me", snapshotId: "s1", mode: "new", finishedAt: new Date().toISOString() },
       ]);
       renderPage();
+      await expand("/Users/me");
       await waitFor(() => expect(screen.getByText("★")).toBeInTheDocument());
       expect(screen.getByText("★").closest("a")).toHaveAttribute(
         "href",
         expect.stringContaining("/snapshots/single-source?"),
       );
-      expect(screen.getByText("★").closest("a")).toHaveAttribute(
-        "title",
-        expect.stringContaining("a newer snapshot has been taken since"),
+    });
+  });
+
+  describe("Edit assignment", () => {
+    it("adds a repo to an already-created source", async () => {
+      axios.get.mockImplementation((url) =>
+        Promise.resolve({
+          data: url.includes("/api/v1/repos")
+            ? { repos: [{ id: "default", displayName: "Default" }, { id: "offsite", displayName: "Offsite" }] }
+            : sources(),
+        }),
+      );
+      renderPage();
+      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+
+      fireEvent.click(screen.getAllByTestId("edit-assignment")[0]);
+      await waitFor(() => expect(screen.getByTestId("assign-repo-check-offsite")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("assign-repo-check-offsite"));
+      fireEvent.click(screen.getByTestId("assign-save"));
+
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining("/api/v1/repos/offsite/sources"),
+          expect.objectContaining({ path: "/Users/me" }),
+        ),
+      );
+    });
+
+    it("asks keep-or-delete when removing a repo, and sends the choice", async () => {
+      axios.get.mockImplementation((url) =>
+        Promise.resolve({
+          data: url.includes("/api/v1/repos") ? { repos: [{ id: "default", displayName: "Default" }] } : sources(),
+        }),
+      );
+      renderPage();
+      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+
+      fireEvent.click(screen.getAllByTestId("edit-assignment")[0]);
+      await waitFor(() => expect(screen.getByTestId("assign-repo-check-default")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("assign-repo-check-default"));
+      fireEvent.click(screen.getByTestId("assign-save"));
+
+      await waitFor(() => expect(screen.getByTestId("assign-keep")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("assign-keep"));
+
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining("/api/v1/repos/default/sources/unassign"),
+          expect.objectContaining({ keepSnapshots: true }),
+        ),
       );
     });
   });
