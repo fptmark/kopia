@@ -2,6 +2,7 @@ import React, { use, useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import InputGroup from "react-bootstrap/InputGroup";
+import Modal from "react-bootstrap/Modal";
 import Spinner from "react-bootstrap/Spinner";
 import { useLocation } from "react-router";
 import { SetupRepository } from "../../components/SetupRepository";
@@ -13,7 +14,6 @@ import { failingChecks, loadHealth, runHealthCheck } from "../health";
 import { useLoad } from "../hooks";
 import { cancelTask, loadTaskLogs } from "../tasks";
 import {
-  disconnectRepo,
   loadContentStats,
   loadPendingDelete,
   loadRepoStatus,
@@ -22,7 +22,21 @@ import {
   repoFacts,
   setRepoDescription,
 } from "../repository";
-import { ConfirmDialog, CountText, Field, Loaded, LogView, Notice, Page, Panel, SizeText, StatusBadge } from "../ui";
+import { addRepo, loadRepos, removeRepo } from "../repos";
+import {
+  ConfirmDialog,
+  CountText,
+  ErrorState,
+  Field,
+  Loaded,
+  Loading,
+  LogView,
+  Notice,
+  Page,
+  Panel,
+  SizeText,
+  StatusBadge,
+} from "../ui";
 
 function ClipboardGlyph() {
   return (
@@ -126,7 +140,7 @@ function healthBadgeKind(status) {
  * the Status column's own position in the expanded row below, instead of the floating popover this used to
  * be -- which, portaled to <body> for a Bootstrap Dropdown, had no reliable way to stay aligned under the
  * badge that opened it. */
-function HealthDetail({ health }) {
+function HealthDetail({ health, repoID }) {
   const [message, setMessage] = useState("");
 
   const status = health.data ?? {};
@@ -134,7 +148,7 @@ function HealthDetail({ health }) {
   const failing = failingChecks(status);
 
   const run = () =>
-    runHealthCheck()
+    runHealthCheck(repoID)
       .then(() => {
         setMessage("Check started.");
         health.refresh();
@@ -187,18 +201,21 @@ function Initializing({ taskId }) {
   );
 }
 
-export function Repository() {
+/** One row of the Targets table, plus its own expand row -- everything the single-repo page used to show,
+ * now scoped to repo.id so N of these can load and poll independently. */
+function TargetRow({ repo, expanded, onToggle, onRemove, removing }) {
   const shell = use(NextContext);
-  const location = useLocation();
-  const state = useLoad(loadRepoStatus, [], { refreshMs: 3000 });
+  const state = useLoad(() => loadRepoStatus(repo.id), [repo.id], { refreshMs: 3000 });
   // "Snapshot Size" is a synchronous read of the already-loaded content index, cheap enough to just show as
   // of page load -- no button, no poll.
-  const stats = useLoad(loadContentStats, [], { enabled: !!state.data?.connected && !state.data?.apiServerURL });
+  const stats = useLoad(() => loadContentStats(repo.id), [repo.id], {
+    enabled: !!state.data?.connected && !state.data?.apiServerURL,
+  });
   // "Disk Size" is a real blob-storage listing (slow), so it's cached and only ever recomputed on request
   // (the Rescan button). The only time this polls is while a scan it started is actually running, so the
   // page notices when a slow background scan finishes without the user needing to come back and click again.
   const [scanRunning, setScanRunning] = useState(false);
-  const storageUsage = useLoad(loadStorageUsage, [], {
+  const storageUsage = useLoad(() => loadStorageUsage(repo.id), [repo.id], {
     enabled: !!state.data?.connected && !state.data?.apiServerURL,
     refreshMs: scanRunning ? 3000 : 0,
   });
@@ -206,50 +223,33 @@ export function Repository() {
   // "Pending Deletes" is kopia's own figure, updated independently by its background maintenance/GC -- but
   // picking that up the moment it changes would need a push channel this app doesn't have, so it's just
   // re-read on page load and whenever Disk Size is (see rescanStorage below), not polled on its own.
-  const pendingDelete = useLoad(loadPendingDelete, [], {
+  const pendingDelete = useLoad(() => loadPendingDelete(repo.id), [repo.id], {
     enabled: !!state.data?.connected && !state.data?.apiServerURL,
   });
-  const health = useLoad(loadHealth, [], { refreshMs: 5000 });
+  const health = useLoad(() => loadHealth(repo.id), [repo.id], { refreshMs: 5000 });
   const { kind: healthKind, label: healthLabel } = healthBadgeKind(health.data ?? {});
   const [description, setDescription] = useState(null);
   const [message, setMessage] = useState(null);
-  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  // a link from the Tasks page (a health check row's error is too long to show there in full) opens the
-  // repository already expanded to its health detail, via ?health=1
-  const [expanded, setExpanded] = useState(() => new URLSearchParams(location.search).get("health") === "1");
 
   const status = state.data;
   const shown = description ?? status?.description ?? "";
 
   const saveDescription = () => {
     setBusy(true);
-    setRepoDescription(shown)
+    setRepoDescription(shown, repo.id)
       .then(() => {
         setMessage({ kind: "success", text: "Description saved." });
         setDescription(null);
+        state.reload();
         shell.refreshRepo();
       })
       .catch((e) => setMessage({ kind: "error", text: "Not saved: " + errorMessage(e) }))
       .finally(() => setBusy(false));
   };
 
-  const disconnect = () => {
-    setBusy(true);
-    disconnectRepo()
-      .then(() => {
-        shell.refreshRepo();
-        state.reload();
-      })
-      .catch((e) => setMessage({ kind: "error", text: "Not disconnected: " + errorMessage(e) }))
-      .finally(() => {
-        setBusy(false);
-        setConfirming(false);
-      });
-  };
-
   const rescanStorage = () =>
-    refreshStorageUsage().then(() => {
+    refreshStorageUsage(repo.id).then(() => {
       storageUsage.reload();
       pendingDelete.reload();
     });
@@ -285,7 +285,242 @@ export function Repository() {
   const snapshotAge = stats.data?.computedAt ? formatAgo(stats.data.computedAt) : "";
   const pendingAge = pendingNeverRecorded ? "no full run yet" : formatAgo(pendingDelete.data.computedAt);
 
-  // the old setup wizard calls this when it has connected
+  if (status === undefined) {
+    return (
+      <tr>
+        <td colSpan={6}>{state.error ? <ErrorState error={state.error} onRetry={state.reload} /> : <Loading />}</td>
+      </tr>
+    );
+  }
+
+  if (status?.initTaskID) {
+    return (
+      <tr className="nx-expand-row">
+        <td colSpan={6}>
+          <Initializing taskId={status.initTaskID} />
+        </td>
+      </tr>
+    );
+  }
+
+  if (!status?.connected) {
+    return (
+      <tr data-testid="repository-row">
+        <td>
+          <div className="fw-semibold">{repo.displayName || repo.id}</div>
+          <div className="nx-muted" style={{ fontSize: "0.82rem" }}>{repo.configFile}</div>
+        </td>
+        <td>
+          <span className="nx-badge error" data-testid="repo-health-badge">
+            not connected
+          </span>
+        </td>
+        <td className="end" colSpan={3} />
+        <td className="end" onClick={(e) => e.stopPropagation()}>
+          <Button size="sm" variant="danger" data-testid="remove-target" disabled={removing} onClick={onRemove}>
+            Remove
+          </Button>
+        </td>
+      </tr>
+    );
+  }
+
+  const s = status;
+
+  return (
+    <>
+      {message && (
+        <tr>
+          <td colSpan={6}>
+            <Notice kind={message.kind} onClose={() => setMessage(null)}>
+              {message.text}
+            </Notice>
+          </td>
+        </tr>
+      )}
+      <tr className={"nx-clickable" + (expanded ? " selected" : "")} onClick={onToggle} data-testid="repository-row">
+        <td>
+          <div className="fw-semibold">{s.description || repo.displayName || "(no description)"}</div>
+          <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
+            {s.apiServerURL || s.username + "@" + s.hostname}
+          </div>
+        </td>
+        <td>
+          <span className={"nx-badge " + healthKind} data-testid="repo-health-badge">
+            {healthLabel}
+          </span>
+        </td>
+        <td className="end">
+          <div className="nx-row" style={{ justifyContent: "flex-end", gap: "0.35rem", flexWrap: "nowrap" }}>
+            {unaccountedSignificant && (
+              <StatusBadge
+                kind="warning"
+                title={
+                  `${formatCount(unaccounted)} bytes on disk aren't explained by live content, ` +
+                  "content already marked deleted but not yet reclaimed, or kopia's own " +
+                  "last-reported pending delete figure -- possibly stray/orphaned data, or a " +
+                  "stale Disk Size scan (rescan for a current figure)."
+                }
+                data-testid="storage-unaccounted"
+              >
+                !
+              </StatusBadge>
+            )}
+            <SizeText bytes={sizeOnDisk} title={undefined} data-testid="size-on-disk" />
+          </div>
+          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{diskAge}</div>
+        </td>
+        <td className="end">
+          <SizeText bytes={stats.data?.totalBytes} title={undefined} />
+          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{snapshotAge}</div>
+        </td>
+        <td className="end">
+          <SizeText bytes={pendingBytes} title={undefined} />
+          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{pendingAge}</div>
+        </td>
+        <td className="end" onClick={(e) => e.stopPropagation()}>
+          <div className="nx-actions-row">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="nx-icon-btn"
+              aria-label={rescanTitle}
+              title={rescanTitle}
+              disabled={storageUsage.data?.running || !status.connected || !!status.apiServerURL}
+              onClick={rescanStorage}
+              data-testid="rescan-storage"
+            >
+              {storageUsage.data?.running ? <Spinner animation="border" size="sm" /> : <ScanGlyph />}
+            </Button>
+            <CliCopyButton command="repository status" />
+            <Button size="sm" variant="danger" data-testid="remove-target" disabled={removing} onClick={onRemove}>
+              Remove
+            </Button>
+          </div>
+        </td>
+      </tr>
+      {expanded && (
+        <tr className="nx-expand-row">
+          <td colSpan={6}>
+            <div className="nx-expand-columns">
+              <div>
+                {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
+                <Field label="Description" error={!shown ? "A description is required." : undefined}>
+                  {(id) => (
+                    <InputGroup style={{ maxWidth: "36rem" }}>
+                      <Form.Control
+                        id={id}
+                        value={shown}
+                        isInvalid={!shown}
+                        onChange={(e) => setDescription(e.target.value)}
+                      />
+                      <Button
+                        variant="primary"
+                        data-testid="update-description"
+                        disabled={busy || !shown || shown === s.description}
+                        onClick={saveDescription}
+                      >
+                        Update description
+                      </Button>
+                    </InputGroup>
+                  )}
+                </Field>
+                <table className="nx-table nx-table-compact" aria-label="repository details">
+                  <thead>
+                    <tr>
+                      <th>Setting</th>
+                      <th>Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {repoFacts(s).map(([k, v]) => (
+                      <tr key={k}>
+                        <td>{k}</td>
+                        <td>
+                          <span className={k === "Config file" ? "nx-path" : undefined}>{v}</span>
+                        </td>
+                      </tr>
+                    ))}
+                    {stats.data && (
+                      <>
+                        <tr>
+                          <td>Logical size</td>
+                          <td>
+                            <SizeText bytes={stats.data.logicalBytes} />
+                          </td>
+                        </tr>
+                        <tr>
+                          <td>Content blobs</td>
+                          <td>
+                            <CountText n={stats.data.contentCount} />
+                          </td>
+                        </tr>
+                      </>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div>
+                <HealthDetail health={health} repoID={repo.id} />
+              </div>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+export function Repository() {
+  const shell = use(NextContext);
+  const location = useLocation();
+  const repos = useLoad(loadRepos, [], { refreshMs: 10000 });
+  const [expandedId, setExpandedId] = useState(() =>
+    // a link from the Tasks page (a health check row's error is too long to show there in full) opens the
+    // default repository already expanded to its health detail, via ?health=1
+    new URLSearchParams(location.search).get("health") === "1" ? "default" : null,
+  );
+  const [message, setMessage] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [addForm, setAddForm] = useState({ id: "", displayName: "", configFile: "", password: "" });
+  const [addBusy, setAddBusy] = useState(false);
+  const [addError, setAddError] = useState(null);
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+
+  const openAdd = () => {
+    setAddForm({ id: "", displayName: "", configFile: "", password: "" });
+    setAddError(null);
+    setAdding(true);
+  };
+
+  const submitAdd = () => {
+    setAddBusy(true);
+    setAddError(null);
+    addRepo(addForm)
+      .then(() => {
+        setAdding(false);
+        repos.reload();
+        shell.refreshRepo();
+      })
+      .catch((e) => setAddError(errorMessage(e)))
+      .finally(() => setAddBusy(false));
+  };
+
+  const confirmRemove = () => {
+    setRemoveBusy(true);
+    removeRepo(removeTarget.id)
+      .then(() => {
+        setRemoveTarget(null);
+        repos.reload();
+        shell.refreshRepo();
+      })
+      .catch((e) => setMessage({ kind: "error", text: "Not removed: " + errorMessage(e) }))
+      .finally(() => setRemoveBusy(false));
+  };
+
+  // the old setup wizard calls this when it has connected -- only reachable with an empty registry, since
+  // every other target is added through the Add Target dialog above instead
   const appContext = {
     repoDescription: "",
     repositoryUpdated: (connected) => {
@@ -296,206 +531,144 @@ export function Repository() {
   };
 
   return (
-    <Page title="Repository">
+    <Page
+      title="Targets"
+      actions={
+        <Button variant="primary" size="sm" data-testid="add-target" onClick={openAdd}>
+          Add Target
+        </Button>
+      }
+    >
       {message && (
         <Notice kind={message.kind} onClose={() => setMessage(null)}>
           {message.text}
         </Notice>
       )}
-      <Loaded state={state}>
-        {(s) =>
-          s.initTaskID ? (
-            <Initializing taskId={s.initTaskID} />
-          ) : s.connected ? (
-            <>
-              <div className="nx-table-scroll">
-                <table className="nx-table" data-testid="repository-table">
-                  <thead>
-                    <tr>
-                      <th>Repository</th>
-                      <th style={{ width: "1%" }}>Status</th>
-                      <th className="end" style={{ width: "1%" }}>
-                        Disk Size
-                      </th>
-                      <th className="end" style={{ width: "1%" }}>
-                        Snapshot Size
-                      </th>
-                      <th className="end" style={{ width: "1%" }}>
-                        Pending Deletes
-                      </th>
-                      <th className="end" style={{ width: "1%" }}>
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr
-                      className={"nx-clickable" + (expanded ? " selected" : "")}
-                      onClick={() => setExpanded((e) => !e)}
-                      data-testid="repository-row"
-                    >
-                      <td>
-                        <div className="fw-semibold">{s.description || "(no description)"}</div>
-                        <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
-                          {s.apiServerURL || s.username + "@" + s.hostname}
-                        </div>
-                      </td>
-                      <td>
-                        <span className={"nx-badge " + healthKind} data-testid="repo-health-badge">
-                          {healthLabel}
-                        </span>
-                      </td>
-                      <td className="end">
-                        <div
-                          className="nx-row"
-                          style={{ justifyContent: "flex-end", gap: "0.35rem", flexWrap: "nowrap" }}
-                        >
-                          {unaccountedSignificant && (
-                            <StatusBadge
-                              kind="warning"
-                              title={
-                                `${formatCount(unaccounted)} bytes on disk aren't explained by live content, ` +
-                                "content already marked deleted but not yet reclaimed, or kopia's own " +
-                                "last-reported pending delete figure -- possibly stray/orphaned data, or a " +
-                                "stale Disk Size scan (rescan for a current figure)."
-                              }
-                              data-testid="storage-unaccounted"
-                            >
-                              !
-                            </StatusBadge>
-                          )}
-                          <SizeText bytes={sizeOnDisk} title={undefined} data-testid="size-on-disk" />
-                        </div>
-                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{diskAge}</div>
-                      </td>
-                      <td className="end">
-                        <SizeText bytes={stats.data?.totalBytes} title={undefined} />
-                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{snapshotAge}</div>
-                      </td>
-                      <td className="end">
-                        <SizeText bytes={pendingBytes} title={undefined} />
-                        <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{pendingAge}</div>
-                      </td>
-                      <td className="end" onClick={(e) => e.stopPropagation()}>
-                        <div className="nx-actions-row">
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            className="nx-icon-btn"
-                            aria-label={rescanTitle}
-                            title={rescanTitle}
-                            disabled={
-                              storageUsage.data?.running || !state.data?.connected || !!state.data?.apiServerURL
-                            }
-                            onClick={rescanStorage}
-                            data-testid="rescan-storage"
-                          >
-                            {storageUsage.data?.running ? <Spinner animation="border" size="sm" /> : <ScanGlyph />}
-                          </Button>
-                          <CliCopyButton command="repository status" />
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            data-testid="disconnect"
-                            disabled={busy}
-                            onClick={() => setConfirming(true)}
-                          >
-                            Disconnect
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                    {expanded && (
-                      <tr className="nx-expand-row">
-                        <td colSpan={6}>
-                          <div className="nx-expand-columns">
-                            <div>
-                              {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
-                              <Field label="Description" error={!shown ? "A description is required." : undefined}>
-                                {(id) => (
-                                  <InputGroup style={{ maxWidth: "36rem" }}>
-                                    <Form.Control
-                                      id={id}
-                                      value={shown}
-                                      isInvalid={!shown}
-                                      onChange={(e) => setDescription(e.target.value)}
-                                    />
-                                    <Button
-                                      variant="primary"
-                                      data-testid="update-description"
-                                      disabled={busy || !shown || shown === s.description}
-                                      onClick={saveDescription}
-                                    >
-                                      Update description
-                                    </Button>
-                                  </InputGroup>
-                                )}
-                              </Field>
-                              <table className="nx-table nx-table-compact" aria-label="repository details">
-                                <thead>
-                                  <tr>
-                                    <th>Setting</th>
-                                    <th>Value</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {repoFacts(s).map(([k, v]) => (
-                                    <tr key={k}>
-                                      <td>{k}</td>
-                                      <td>
-                                        <span className={k === "Config file" ? "nx-path" : undefined}>{v}</span>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                  {stats.data && (
-                                    <>
-                                      <tr>
-                                        <td>Logical size</td>
-                                        <td>
-                                          <SizeText bytes={stats.data.logicalBytes} />
-                                        </td>
-                                      </tr>
-                                      <tr>
-                                        <td>Content blobs</td>
-                                        <td>
-                                          <CountText n={stats.data.contentCount} />
-                                        </td>
-                                      </tr>
-                                    </>
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
-                            <div>
-                              <HealthDetail health={health} />
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              <ConfirmDialog
-                show={confirming}
-                title="Disconnect from the repository?"
-                confirmLabel="Disconnect"
-                danger
-                busy={busy}
-                onCancel={() => setConfirming(false)}
-                onConfirm={disconnect}
-              >
-                Backups stop until a repository is connected again. Nothing stored is deleted.
-              </ConfirmDialog>
-            </>
-          ) : (
+      <Loaded state={repos}>
+        {(list) =>
+          list.length === 0 ? (
             <AppContext value={appContext}>
               <SetupRepository />
             </AppContext>
+          ) : (
+            <div className="nx-table-scroll">
+              <table className="nx-table" data-testid="repository-table">
+                <thead>
+                  <tr>
+                    <th>Repository</th>
+                    <th style={{ width: "1%" }}>Status</th>
+                    <th className="end" style={{ width: "1%" }}>
+                      Disk Size
+                    </th>
+                    <th className="end" style={{ width: "1%" }}>
+                      Snapshot Size
+                    </th>
+                    <th className="end" style={{ width: "1%" }}>
+                      Pending Deletes
+                    </th>
+                    <th className="end" style={{ width: "1%" }}>
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.map((repo) => (
+                    <TargetRow
+                      key={repo.id}
+                      repo={repo}
+                      expanded={expandedId === repo.id}
+                      onToggle={() => setExpandedId((id) => (id === repo.id ? null : repo.id))}
+                      onRemove={() => setRemoveTarget(repo)}
+                      removing={removeBusy && removeTarget?.id === repo.id}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )
         }
       </Loaded>
+
+      <Modal show={adding} onHide={() => setAdding(false)}>
+        <Modal.Header closeButton>
+          <Modal.Title as="h2" className="fs-5">
+            Add a target
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          {addError && (
+            <Notice kind="error" onClose={() => setAddError(null)}>
+              {addError}
+            </Notice>
+          )}
+          <Field label="ID" help="Letters, numbers, - and _ only. Used in URLs; can't be changed later.">
+            {(id) => (
+              <Form.Control
+                id={id}
+                value={addForm.id}
+                onChange={(e) => setAddForm((f) => ({ ...f, id: e.target.value }))}
+                data-testid="add-target-id"
+              />
+            )}
+          </Field>
+          <Field label="Display name">
+            {(id) => (
+              <Form.Control
+                id={id}
+                value={addForm.displayName}
+                onChange={(e) => setAddForm((f) => ({ ...f, displayName: e.target.value }))}
+                data-testid="add-target-display-name"
+              />
+            )}
+          </Field>
+          <Field label="Config file" help="The repository.config of an already-existing, already-created repository.">
+            {(id) => (
+              <Form.Control
+                id={id}
+                value={addForm.configFile}
+                onChange={(e) => setAddForm((f) => ({ ...f, configFile: e.target.value }))}
+                data-testid="add-target-config"
+              />
+            )}
+          </Field>
+          <Field label="Password" help="Only needed the first time this machine connects to it.">
+            {(id) => (
+              <Form.Control
+                id={id}
+                type="password"
+                value={addForm.password}
+                onChange={(e) => setAddForm((f) => ({ ...f, password: e.target.value }))}
+                data-testid="add-target-password"
+              />
+            )}
+          </Field>
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="secondary" onClick={() => setAdding(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            data-testid="add-target-submit"
+            disabled={addBusy || !addForm.id || !addForm.configFile}
+            onClick={submitAdd}
+          >
+            {addBusy ? "Adding…" : "Add Target"}
+          </Button>
+        </Modal.Footer>
+      </Modal>
+
+      <ConfirmDialog
+        show={!!removeTarget}
+        title="Remove this target?"
+        confirmLabel="Remove"
+        danger
+        busy={removeBusy}
+        onCancel={() => setRemoveTarget(null)}
+        onConfirm={confirmRemove}
+      >
+        Unregisters {removeTarget?.displayName || removeTarget?.id} from this server. Nothing stored is deleted.
+      </ConfirmDialog>
     </Page>
   );
 }

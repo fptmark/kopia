@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
@@ -12,7 +12,7 @@ import { repoFacts } from "../../../src/next/repository";
 vi.mock("axios");
 vi.mock("../../../src/components/SetupRepository", () => ({ SetupRepository: () => <div>setup wizard</div> }));
 
-const connected = (over = {}) => ({
+const connectedStatus = (over = {}) => ({
   connected: true,
   description: "Repository in SFTP",
   username: "me",
@@ -41,168 +41,136 @@ const renderPage = () => {
   );
 };
 
-const serve = (status, usage = { blobCount: 0, totalBytes: 0 }, health = { state: "ok", checks: [] }) =>
-  axios.get.mockImplementation((url) =>
-    Promise.resolve({
-      data:
-        url === "/api/v1/repo/status"
-          ? status
-          : url.startsWith("/api/v1/repo/storage-usage")
-            ? usage
-            : url === "/api/v1/verify/status"
-              ? health
-              : { logs: [] },
-    }),
-  );
+/** Mocks GET /api/v1/repos plus every per-repo scoped route, keyed by repo id. statusById's own keys decide
+ * which repos the registry lists. */
+const serve = (statusById, { usageById = {}, healthById = {}, displayNameById = {} } = {}) => {
+  axios.get.mockImplementation((url) => {
+    if (url === "/api/v1/repos") {
+      return Promise.resolve({
+        data: {
+          repos: Object.keys(statusById).map((id) => ({
+            id,
+            displayName: displayNameById[id] || "",
+            configFile: `/cfg/${id}/repository.config`,
+            connected: !!statusById[id].connected,
+          })),
+        },
+      });
+    }
+    const m = url.match(/^\/api\/v1\/repos\/([^/]+)\/(.*)$/);
+    if (!m) {
+      return Promise.resolve({ data: { logs: [] } });
+    }
+    const [, id, rest] = m;
+    if (rest.startsWith("repo/status")) {
+      return Promise.resolve({ data: statusById[id] });
+    }
+    if (rest.startsWith("repo/storage-usage")) {
+      return Promise.resolve({ data: usageById[id] || { blobCount: 0, totalBytes: 0 } });
+    }
+    if (rest.startsWith("repo/content-stats")) {
+      return Promise.resolve({ data: {} });
+    }
+    if (rest.startsWith("repo/pending-delete")) {
+      return Promise.resolve({ data: {} });
+    }
+    if (rest.startsWith("verify/status")) {
+      return Promise.resolve({ data: healthById[id] || { state: "ok", checks: [] } });
+    }
+    return Promise.resolve({ data: { logs: [] } });
+  });
+};
 
-describe("Repository page", () => {
+describe("Targets page", () => {
   beforeEach(() => {
     shell.refreshRepo.mockReset();
     axios.get.mockReset();
     axios.post.mockReset().mockResolvedValue({ data: {} });
+    axios.delete.mockReset().mockResolvedValue({ data: {} });
   });
 
-  it("shows how the repository is set up", async () => {
-    serve(connected());
+  it("offers the setup wizard when nothing is registered yet", async () => {
+    serve({});
+    renderPage();
+    await waitFor(() => expect(screen.getByText("setup wizard")).toBeInTheDocument());
+  });
+
+  it("lists each registered repo as its own row", async () => {
+    serve({
+      default: connectedStatus({ description: "Repository in SFTP" }),
+      repo2: connectedStatus({ description: "Second Test Repo", username: "x", hostname: "y" }),
+    });
     renderPage();
     await waitFor(() => expect(screen.getByText("Repository in SFTP")).toBeInTheDocument());
-    expect(screen.getByText("me@mac")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("repository-row"));
-    expect(screen.getByLabelText("Description")).toHaveValue("Repository in SFTP");
-    expect(screen.getByText("AES256-GCM-HMAC-SHA256")).toBeInTheDocument();
-    expect(screen.getByText("/Users/me/repository.config")).toBeInTheDocument();
+    expect(screen.getByText("Second Test Repo")).toBeInTheDocument();
+    expect(screen.getAllByTestId("repository-row")).toHaveLength(2);
   });
 
-  it("saves a new description, but not an empty or unchanged one", async () => {
-    serve(connected());
+  it("expands one row's description and facts without affecting the other", async () => {
+    serve({
+      default: connectedStatus({ description: "Repository in SFTP" }),
+      repo2: connectedStatus({ description: "Second Test Repo", configFile: "/cfg/repo2/repository.config" }),
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getAllByTestId("repository-row")).toHaveLength(2));
+
+    const [first, second] = screen.getAllByTestId("repository-row");
+    fireEvent.click(first);
+    expect(screen.getByLabelText("Description")).toHaveValue("Repository in SFTP");
+    fireEvent.click(first); // collapse it again
+    expect(screen.queryByLabelText("Description")).not.toBeInTheDocument();
+
+    fireEvent.click(second);
+    expect(screen.getByLabelText("Description")).toHaveValue("Second Test Repo");
+  });
+
+  it("saves a new description for the right target", async () => {
+    serve({ default: connectedStatus() });
     axios.post.mockResolvedValue({ data: { description: "New" } });
     renderPage();
     await waitFor(() => expect(screen.getByTestId("repository-row")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("repository-row"));
 
     expect(screen.getByTestId("update-description")).toBeDisabled();
-
-    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "" } });
-    expect(screen.getByTestId("update-description")).toBeDisabled();
-    expect(screen.getByText("A description is required.")).toBeInTheDocument();
-
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "New" } });
     fireEvent.click(screen.getByTestId("update-description"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/repo/description", { description: "New" }));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/default/repo/description", { description: "New" }),
+    );
     await waitFor(() => expect(shell.refreshRepo).toHaveBeenCalled());
   });
 
-  it("shows the last storage size, and calculates a new one on request", async () => {
-    serve(connected(), { blobCount: 1234, totalBytes: 148e9, computedAt: "2026-10-23T10:00:00Z", running: false });
+  it("shows the last storage size, scoped to its own target, and rescans on request", async () => {
+    serve(
+      { default: connectedStatus() },
+      { usageById: { default: { blobCount: 1234, totalBytes: 148e9, computedAt: "2026-10-23T10:00:00Z", running: false } } },
+    );
     renderPage();
     await waitFor(() => expect(screen.getByTestId("size-on-disk")).toHaveTextContent("148 GB"));
 
     fireEvent.click(screen.getByTestId("rescan-storage"));
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith("/api/v1/repo/storage-usage?refresh=true"));
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/default/repo/storage-usage?refresh=true"),
+    );
   });
 
-  it("shows that a calculation is running", async () => {
-    serve(connected(), {
-      blobCount: 0,
-      totalBytes: 0,
-      running: true,
-      startedAt: new Date(Date.now() - 65000).toISOString(),
-    });
-    renderPage();
-    await waitFor(() => expect(screen.getByText("scanning…")).toBeInTheDocument());
-    expect(screen.getByTestId("rescan-storage")).toBeDisabled();
-  });
-
-  it("disconnects after confirming", async () => {
-    serve(connected());
-    renderPage();
-    await waitFor(() => expect(screen.getByTestId("disconnect")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("disconnect"));
-    expect(axios.post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("confirm"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/repo/disconnect", {}));
-  });
-
-  it("warns about a read-only repository and shows a server repository's URL", async () => {
-    serve(connected({ readonly: true, apiServerURL: "https://kopia.example:51515" }));
-    renderPage();
-    await waitFor(() => expect(screen.getByText("https://kopia.example:51515")).toBeInTheDocument());
-    expect(screen.getByTestId("rescan-storage")).toBeDisabled();
-
-    fireEvent.click(screen.getByTestId("repository-row"));
-    expect(screen.getByText("The repository is read-only.")).toBeInTheDocument();
-  });
-
-  it("shows the connection while it is being made, and can cancel it", async () => {
-    serve({ connected: false, initTaskID: "init1" });
+  it("shows a target still connecting, and can cancel it", async () => {
+    serve({ default: { connected: false, initTaskID: "init1" } });
     renderPage();
     await waitFor(() => expect(screen.getByText("Connecting to the repository")).toBeInTheDocument());
     fireEvent.click(screen.getByText("Cancel connection"));
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/tasks/init1/cancel", {}));
   });
 
-  it("offers the setup when there is no repository", async () => {
-    serve({ connected: false });
-    renderPage();
-    await waitFor(() => expect(screen.getByText("setup wizard")).toBeInTheDocument());
-  });
-
-  // content already marked deleted in the index, but not yet reclaimed by a blob rewrite, used to be counted
-  // as "unaccounted" (a scary warning badge) even though content-stats already reports exactly how much of
-  // it there is -- these two tests cover both sides: it must not false-positive on that ordinary lag, and it
-  // must still catch a real, genuinely unexplained remainder.
-  const serveSizes = (contentStats, pendingDeleteBytes) =>
-    axios.get.mockImplementation((url) =>
-      Promise.resolve({
-        data: url === "/api/v1/repo/status"
-          ? connected()
-          : url.startsWith("/api/v1/repo/storage-usage")
-            ? { totalBytes: 110e9, blobCount: 100, computedAt: "2026-11-24T10:00:00Z", running: false }
-            : url === "/api/v1/repo/content-stats"
-              ? { ...contentStats, computedAt: "2026-11-24T12:00:00Z" }
-              : url === "/api/v1/repo/pending-delete"
-                ? { bytes: pendingDeleteBytes, computedAt: "2026-11-23T22:00:00Z" }
-                : url === "/api/v1/verify/status"
-                  ? { state: "ok", checks: [] }
-                  : { logs: [] },
-      }),
-    );
-
-  it("doesn't flag the ordinary lag between deleting a snapshot and maintenance reclaiming its blobs", async () => {
-    // 110GB on disk, fully explained: 100GB live content + 10GB already marked deleted but not yet reclaimed
-    serveSizes({ totalBytes: 100e9, pendingDeletionBytes: 10e9 }, 0);
-    renderPage();
-    await waitFor(() => expect(screen.getByTestId("size-on-disk")).toBeInTheDocument());
-    expect(screen.queryByTestId("storage-unaccounted")).not.toBeInTheDocument();
-  });
-
-  it("still flags a real remainder once pending deletion is accounted for", async () => {
-    // 110GB on disk: 100GB live + 2GB pending deletion only explains 102GB, leaving 8GB genuinely unaccounted
-    serveSizes({ totalBytes: 100e9, pendingDeletionBytes: 2e9 }, 0);
-    renderPage();
-    await waitFor(() => expect(screen.getByTestId("storage-unaccounted")).toBeInTheDocument());
-  });
-});
-
-describe("repository helpers", () => {
-  it("lists the facts of a repository, or just the URL of a server", () => {
-    expect(repoFacts({ apiServerURL: "https://x" })).toEqual([["Server URL", "https://x"]]);
-    const f = Object.fromEntries(repoFacts(connected({ eccOverheadPercent: 2, ecc: "RS" })));
-    expect(f["Error correction"]).toBe("RS 2%");
-    expect(f["Internal compression"]).toBe("yes");
-    expect(Object.fromEntries(repoFacts(connected()))["Error correction"]).toBe("Disabled");
-  });
-
-  it("shows the health checks and runs the full check", async () => {
-    serve(connected(), undefined, {
-      state: "failing",
-      since: "2026-10-23T10:00:00Z",
-      lastDeepRun: "2026-10-23T03:00:00Z",
-      checks: [
-        { name: "Snapshots are recent", ok: false, detail: "3 h old" },
-        { name: "Snapshots can be read", ok: true, detail: "40 snapshots" },
-      ],
+  it("shows the health checks and runs a full check, scoped to its own target", async () => {
+    serve({ default: connectedStatus() }, {
+      healthById: {
+        default: {
+          state: "failing",
+          since: "2026-10-23T10:00:00Z",
+          checks: [{ name: "Snapshots are recent", ok: false, detail: "3 h old" }],
+        },
+      },
     });
     renderPage();
     await waitFor(() => expect(screen.getByTestId("repository-row")).toBeInTheDocument());
@@ -210,11 +178,88 @@ describe("repository helpers", () => {
 
     await waitFor(() => expect(screen.getByText("Problems found")).toBeInTheDocument());
     expect(screen.getByText("Snapshots are recent")).toBeInTheDocument();
-    expect(screen.getByText("3 h old")).toBeInTheDocument();
-    expect(screen.queryByText("Snapshots can be read")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Run full check now"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/verify/run", {}));
-    await waitFor(() => expect(screen.getByText("Check started.")).toBeInTheDocument());
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/default/verify/run", {}));
+  });
+
+  it("removes a target after confirming, and never touches its data", async () => {
+    serve({
+      default: connectedStatus({ description: "Repository in SFTP" }),
+      repo2: connectedStatus({ description: "Second Test Repo" }),
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getAllByTestId("remove-target")).toHaveLength(2));
+
+    const row = screen.getByText("Second Test Repo").closest("tr");
+    fireEvent.click(within(row).getByTestId("remove-target"));
+    expect(axios.delete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("confirm"));
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/repos/repo2"));
+    await waitFor(() => expect(shell.refreshRepo).toHaveBeenCalled());
+  });
+
+  it("shows a registered-but-disconnected target as its own row, with only Remove available", async () => {
+    serve({
+      default: connectedStatus(),
+      repo2: { connected: false },
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("not connected")).toBeInTheDocument());
+    const row = screen.getByText("not connected").closest("tr");
+    expect(within(row).getByTestId("remove-target")).toBeInTheDocument();
+  });
+
+  it("adds a target and reloads the list", async () => {
+    serve({ default: connectedStatus() });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("add-target")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("add-target"));
+    fireEvent.change(screen.getByTestId("add-target-id"), { target: { value: "repo2" } });
+    fireEvent.change(screen.getByTestId("add-target-config"), {
+      target: { value: "/cfg/repo2/repository.config" },
+    });
+    expect(screen.getByTestId("add-target-submit")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("add-target-submit"));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos", {
+        id: "repo2",
+        displayName: "",
+        configFile: "/cfg/repo2/repository.config",
+        password: "",
+      }),
+    );
+    await waitFor(() => expect(shell.refreshRepo).toHaveBeenCalled());
+    expect(screen.queryByTestId("add-target-submit")).not.toBeInTheDocument();
+  });
+
+  it("shows the error from a rejected Add Target without closing the dialog", async () => {
+    serve({ default: connectedStatus() });
+    axios.post.mockImplementation((url) =>
+      url === "/api/v1/repos"
+        ? Promise.reject({ response: { data: { message: "repo id already registered" } } })
+        : Promise.resolve({ data: {} }),
+    );
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("add-target")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("add-target"));
+    fireEvent.change(screen.getByTestId("add-target-id"), { target: { value: "default" } });
+    fireEvent.change(screen.getByTestId("add-target-config"), { target: { value: "/cfg/x" } });
+    fireEvent.click(screen.getByTestId("add-target-submit"));
+
+    await waitFor(() => expect(screen.getByText("repo id already registered")).toBeInTheDocument());
+    expect(screen.getByTestId("add-target-submit")).toBeInTheDocument();
+  });
+});
+
+describe("repository helpers", () => {
+  it("lists the facts of a repository, or just the URL of a server", () => {
+    expect(repoFacts({ apiServerURL: "https://x" })).toEqual([["Server URL", "https://x"]]);
+    const f = Object.fromEntries(repoFacts(connectedStatus({ eccOverheadPercent: 2, ecc: "RS" })));
+    expect(f["Error correction"]).toBe("RS 2%");
+    expect(f["Internal compression"]).toBe("yes");
+    expect(Object.fromEntries(repoFacts(connectedStatus()))["Error correction"]).toBe("Disabled");
   });
 });

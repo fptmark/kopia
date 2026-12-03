@@ -33,7 +33,7 @@ const TABS = [
   { to: "/exclusions", label: "Ignores", needsRepo: true },
   { to: "/policies", label: "Policies", needsRepo: true },
   { to: "/tasks", label: "Tasks", needsRepo: true },
-  { to: "/repo", label: "Repository" },
+  { to: "/repo", label: "Targets" },
   { to: "/preferences", label: "Preferences" },
   { to: "/about", label: "About" },
 ];

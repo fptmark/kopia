@@ -1,7 +1,8 @@
 import { api } from "./api";
+import { repoPath } from "./repository";
 
-export const loadHealth = () => api.get("/api/v1/verify/status").then((r) => r.data);
-export const runHealthCheck = () => api.post("/api/v1/verify/run", {});
+export const loadHealth = (repoID) => api.get(repoPath(repoID, "/api/v1/verify/status")).then((r) => r.data);
+export const runHealthCheck = (repoID) => api.post(repoPath(repoID, "/api/v1/verify/run"), {});
 export const dismissChecks = (names) => api.post("/api/v1/verify/checks/dismiss", { names });
 
 /** The failing checks of a health status, in the order the server lists them. */
