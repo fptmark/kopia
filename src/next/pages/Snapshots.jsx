@@ -1,4 +1,4 @@
-import React, { use, useMemo, useState } from "react";
+import React, { use, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
@@ -311,6 +311,25 @@ export function Snapshots() {
       return next;
     });
 
+  // Lines up each expanded row's per-repo sub-table under the outer table's "Repositories" column --
+  // measured from the real DOM rather than assumed, since the Folder/Owner columns' width varies with
+  // content and Owner only shows up for multi-user "Everyone" view.
+  const outerTableRef = useRef(null);
+  const repoColRef = useRef(null);
+  const [subTableIndent, setSubTableIndent] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => {
+      if (outerTableRef.current && repoColRef.current) {
+        setSubTableIndent(
+          repoColRef.current.getBoundingClientRect().left - outerTableRef.current.getBoundingClientRect().left,
+        );
+      }
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [state.data, owner]);
+
   return (
     <Page
       title="Sources"
@@ -358,12 +377,17 @@ export function Snapshots() {
                 </Toolbar.Group>
               </Toolbar>
               <div className="nx-table-scroll">
-                <table className="nx-table" aria-label="snapshot sources" data-testid="snapshot-sources-table">
+                <table
+                  className="nx-table"
+                  aria-label="snapshot sources"
+                  data-testid="snapshot-sources-table"
+                  ref={outerTableRef}
+                >
                   <thead>
                     <tr>
                       <th>Folder</th>
                       {showOwner && <th>Owner</th>}
-                      <th>Repositories</th>
+                      <th ref={repoColRef}>Repositories</th>
                       <th className="end">Logical size</th>
                       <th>Last snapshot</th>
                       <th className="end">Actions</th>
@@ -447,7 +471,11 @@ export function Snapshots() {
                             <tr className="nx-expand-row">
                               <td colSpan={showOwner ? 6 : 5}>
                                 <div className="nx-table-scroll">
-                                  <table className="nx-table nx-table-compact" aria-label={"repos for " + id}>
+                                  <table
+                                    className="nx-table nx-table-compact nx-table-indent"
+                                    aria-label={"repos for " + id}
+                                    style={{ "--nx-indent": subTableIndent + "px" }}
+                                  >
                                     <thead>
                                       <tr>
                                         <th>Repository</th>

@@ -298,6 +298,13 @@
   width: fit-content;
   max-width: 100%;
 }
+/* lines up a nested per-repo table under a parent table's own column (e.g. an expand row's sub-table
+   under "Repositories") -- the indent is a measured pixel value from the real DOM, set per element via
+   the --nx-indent custom property, so the layout rule itself still lives here rather than as a one-off
+   inline margin. */
+.nx-table-indent {
+  margin-left: var(--nx-indent, 0px);
+}
 .nx-table {
   margin: 0;
   --bs-table-bg: transparent;
