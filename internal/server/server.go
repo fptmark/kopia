@@ -265,6 +265,8 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/sources/upload", s.handleUI(handleUpload), http.MethodPost)
 	registerAPI(m, "/api/v1/sources/cancel", s.handleUI(handleCancel), http.MethodPost)
 	registerAPI(m, "/api/v1/sources/verifications", s.handleUI(handleSourceVerifications), http.MethodPost)
+	registerAPI(m, "/api/v1/sources/unassign", s.handleUI(handleSourcesUnassign), http.MethodPost)
+	registerAPI(m, "/api/v1/sources-all", s.handleUIPossiblyNotConnected(handleSourcesAllList), http.MethodGet)
 
 	// snapshots
 	registerAPI(m, "/api/v1/snapshots", s.handleUI(handleListSnapshots), http.MethodGet)
@@ -980,6 +982,17 @@ func (s *Server) syncSourcesLocked(ctx context.Context, cr *connectedRepo) error
 		}
 	}
 
+	// A source deliberately unassigned from this repo with "keep snapshots" (multi-repo Stage 6) leaves
+	// its manifests and policy in place, so it would otherwise show up above and be resurrected on every
+	// periodic resync/reconnect. retired_sources is the explicit "do not resurrect" record for that case.
+	if s.options.LocalDB != nil {
+		for src := range sources {
+			if retired, err := s.options.LocalDB.IsRetired(cr.id, src.String()); err == nil && retired {
+				delete(sources, src)
+			}
+		}
+	}
+
 	// copy existing sources to a map, from which we will remove sources that are found
 	// in the repository
 	oldSourceManagers := maps.Clone(cr.sourceManagers)
@@ -1593,6 +1606,14 @@ func (s *Server) getOrCreateSourceManager(ctx context.Context, id string, src sn
 	cr := s.repos[id]
 
 	if cr.sourceManagers[src] == nil {
+		// an explicit call here is always an intentional assign (New Source, or re-adding a repo to an
+		// existing source), so a previous "keep snapshots" retirement no longer applies.
+		if s.options.LocalDB != nil {
+			if err := s.options.LocalDB.Unretire(id, src.String()); err != nil {
+				userLog(ctx).Warnf("unable to clear retired flag for %v in %v: %v", src, id, err)
+			}
+		}
+
 		userLog(ctx).Debugf("creating source manager for %v", src)
 		sm := newSourceManager(src, s, cr.id, cr.rep)
 		cr.sourceManagers[src] = sm

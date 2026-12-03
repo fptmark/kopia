@@ -245,6 +245,38 @@ type CreateSnapshotSourceResponse struct {
 	SnapshotStarted bool `json:"snapshotted"` // whether snapshotting has been started
 }
 
+// UnassignSourceRequest removes a source from one repo (multi-repo Stage 6). KeepSnapshots leaves the
+// source's manifests and policy in that repo -- its retention still applies, and no new snapshot will
+// ever be scheduled there again unless the source is assigned to it again. Without KeepSnapshots, every
+// manifest and the policy are deleted outright (same effect as DeleteSnapshotsRequest.DeleteSourceAndPolicy,
+// scoped to this one repo).
+type UnassignSourceRequest struct {
+	Source        snapshot.SourceInfo `json:"source"`
+	KeepSnapshots bool                `json:"keepSnapshots"`
+}
+
+// AllSourcesResponse lists every source across every connected repo, grouped by path (multi-repo Stage 6).
+type AllSourcesResponse struct {
+	LocalUsername string `json:"localUsername"`
+	LocalHost     string `json:"localHost"`
+	MultiUser     bool   `json:"multiUser"`
+
+	Sources []*SourceGroup `json:"sources"`
+}
+
+// SourceGroup is one source path and every repo it is currently assigned to.
+type SourceGroup struct {
+	Source snapshot.SourceInfo `json:"source"`
+	Repos  []*RepoSourceStatus `json:"repos"`
+}
+
+// RepoSourceStatus is one repo's own status for a source that is assigned to it.
+type RepoSourceStatus struct {
+	RepoID      string        `json:"repoId"`
+	DisplayName string        `json:"displayName"`
+	Status      *SourceStatus `json:"status"`
+}
+
 // Snapshot describes single snapshot entry.
 type Snapshot struct {
 	ID               manifest.ID          `json:"id"`

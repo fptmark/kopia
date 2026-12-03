@@ -12,7 +12,6 @@ import (
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/repo"
-	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
 	"github.com/kopia/kopia/snapshot/snapshotfs"
@@ -118,49 +117,31 @@ func handleDeleteSnapshots(ctx context.Context, rc requestContext) (any, *apiErr
 		return nil, requestError(serverapi.ErrorNotFound, "unknown source")
 	}
 
-	// stop source manager and remove from map
 	if req.DeleteSourceAndPolicy {
-		if !rc.srv.deleteSourceManager(ctx, rc.repoID, req.SourceInfo) {
-			return nil, requestError(serverapi.ErrorNotFound, "unknown source")
+		if apiErr := deleteSourceDataAndPolicy(ctx, rc, req.SourceInfo); apiErr != nil {
+			return nil, apiErr
 		}
+
+		return &serverapi.Empty{}, nil
 	}
 
 	if err := repo.WriteSession(ctx, rc.rep, repo.WriteSessionOptions{
 		Purpose: "DeleteSnapshots",
 	}, func(ctx context.Context, w repo.RepositoryWriter) error {
-		var manifestIDs []manifest.ID
-
-		if req.DeleteSourceAndPolicy {
-			mans, err := snapshot.ListSnapshotManifests(ctx, w, &req.SourceInfo, nil)
-			if err != nil {
-				return errors.Wrap(err, "unable to list snapshots")
-			}
-
-			manifestIDs = mans
-		} else {
-			snaps, err := snapshot.LoadSnapshots(ctx, w, req.SnapshotManifestIDs)
-			if err != nil {
-				return errors.Wrap(err, "unable to load snapshots")
-			}
-
-			for _, sn := range snaps {
-				if sn.Source != req.SourceInfo {
-					return errors.New("source info does not match snapshot source")
-				}
-			}
-
-			manifestIDs = req.SnapshotManifestIDs
+		snaps, err := snapshot.LoadSnapshots(ctx, w, req.SnapshotManifestIDs)
+		if err != nil {
+			return errors.Wrap(err, "unable to load snapshots")
 		}
 
-		for _, m := range manifestIDs {
+		for _, sn := range snaps {
+			if sn.Source != req.SourceInfo {
+				return errors.New("source info does not match snapshot source")
+			}
+		}
+
+		for _, m := range req.SnapshotManifestIDs {
 			if err := w.DeleteManifest(ctx, m); err != nil {
 				return errors.Wrap(err, "unable to delete snapshot")
-			}
-		}
-
-		if req.DeleteSourceAndPolicy {
-			if err := policy.RemovePolicy(ctx, w, req.SourceInfo); err != nil {
-				return errors.Wrap(err, "unable to remove policy")
 			}
 		}
 
@@ -173,6 +154,39 @@ func handleDeleteSnapshots(ctx context.Context, rc requestContext) (any, *apiErr
 	}
 
 	return &serverapi.Empty{}, nil
+}
+
+// deleteSourceDataAndPolicy stops managing src in this repo and deletes every one of its snapshot
+// manifests and its policy, leaving nothing for syncSourcesLocked to rediscover. Shared by
+// handleDeleteSnapshots (DeleteSourceAndPolicy: true) and handleSourcesUnassign (KeepSnapshots: false).
+func deleteSourceDataAndPolicy(ctx context.Context, rc requestContext, src snapshot.SourceInfo) *apiError {
+	if !rc.srv.deleteSourceManager(ctx, rc.repoID, src) {
+		return requestError(serverapi.ErrorNotFound, "unknown source")
+	}
+
+	if err := repo.WriteSession(ctx, rc.rep, repo.WriteSessionOptions{
+		Purpose: "DeleteSourceDataAndPolicy",
+	}, func(ctx context.Context, w repo.RepositoryWriter) error {
+		manifestIDs, err := snapshot.ListSnapshotManifests(ctx, w, &src, nil)
+		if err != nil {
+			return errors.Wrap(err, "unable to list snapshots")
+		}
+
+		for _, m := range manifestIDs {
+			if err := w.DeleteManifest(ctx, m); err != nil {
+				return errors.Wrap(err, "unable to delete snapshot")
+			}
+		}
+
+		return errors.Wrap(policy.RemovePolicy(ctx, w, src), "unable to remove policy")
+	}); err != nil {
+		// if deletion failed, refresh the repository to rediscover the source
+		rc.srv.Refresh()
+
+		return internalServerError(err)
+	}
+
+	return nil
 }
 
 func handleEditSnapshots(ctx context.Context, rc requestContext) (any, *apiError) {

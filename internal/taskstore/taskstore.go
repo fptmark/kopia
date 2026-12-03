@@ -278,8 +278,20 @@ CREATE TABLE local_state (
 );
 `
 
+// schemaV14 adds the retired-sources guard (multi-repo Stage 6): a (repo, source) pair unassigned with
+// "keep snapshots" leaves that source's manifests and policy in place in the repo, so syncSourcesLocked
+// would otherwise rediscover and resume scheduling it on the next periodic resync or reconnect. A row
+// here means "deliberately unassigned, do not resurrect".
+const schemaV14 = `
+CREATE TABLE retired_sources (
+	repo_id TEXT NOT NULL,
+	source  TEXT NOT NULL,
+	PRIMARY KEY (repo_id, source)
+);
+`
+
 // migrations are applied in order; the database version is the number applied.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13} //nolint:gochecknoglobals
+var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14} //nolint:gochecknoglobals
 
 func (s *Store) migrate() error {
 	var v int
