@@ -18,6 +18,10 @@ var ErrRepoAlreadyRegistered = errors.New("repo id already registered")
 // letters, digits, underscore and hyphen.
 var ErrInvalidRepoID = errors.New("repo id must be non-empty and contain only letters, digits, '_' and '-'")
 
+// ErrInvalidDisplayName is returned by AddRepo and UpdateRepoDisplayName when the display name is empty.
+// A target must always have a real, user-meaningful name -- never a placeholder that reads as one.
+var ErrInvalidDisplayName = errors.New("display name must not be empty")
+
 // RegisteredRepo is one entry in the repo registry: a repo the server knows about and where its
 // repository.config lives. Nothing here describes connection state -- that's read live from
 // Server.repos, not persisted (see multi-repo-implementation-plan.md's Stage 4 notes).
@@ -72,11 +76,15 @@ func (s *Store) GetRepo(id string) (r RegisteredRepo, ok bool, err error) {
 	return r, true, nil
 }
 
-// AddRepo registers a new repo. Returns ErrInvalidRepoID for a malformed id, or
-// ErrRepoAlreadyRegistered if id is already registered.
+// AddRepo registers a new repo. Returns ErrInvalidRepoID for a malformed id, ErrInvalidDisplayName
+// for an empty display name, or ErrRepoAlreadyRegistered if id is already registered.
 func (s *Store) AddRepo(r RegisteredRepo) error {
 	if !validRepoID.MatchString(r.ID) {
 		return ErrInvalidRepoID
+	}
+
+	if r.DisplayName == "" {
+		return ErrInvalidDisplayName
 	}
 
 	if _, ok, err := s.GetRepo(r.ID); err != nil {
@@ -104,4 +112,24 @@ func (s *Store) RemoveRepo(id string) error {
 	_, err := s.db.Exec(`DELETE FROM repos WHERE id = ?`, id)
 
 	return errors.Wrap(err, "unable to unregister repo")
+}
+
+// UpdateRepoDisplayName renames an already-registered repo. Returns ok=false (not an error) if id
+// isn't registered, or ErrInvalidDisplayName if displayName is empty.
+func (s *Store) UpdateRepoDisplayName(id, displayName string) (ok bool, err error) {
+	if displayName == "" {
+		return false, ErrInvalidDisplayName
+	}
+
+	res, err := s.db.Exec(`UPDATE repos SET display_name = ? WHERE id = ?`, displayName, id)
+	if err != nil {
+		return false, errors.Wrap(err, "unable to rename repo")
+	}
+
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, errors.Wrap(err, "unable to rename repo")
+	}
+
+	return n > 0, nil
 }

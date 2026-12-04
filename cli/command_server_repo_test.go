@@ -53,11 +53,13 @@ func TestServerRepoRegistry(t *testing.T) {
 
 	ctl := []string{"--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword}
 
-	// migration: the one pre-existing repo shows up as "default", already connected.
+	// migration: the one pre-existing repo shows up as "default", already connected, seeded with a
+	// placeholder display name derived from its config directory (never the literal string "Default" --
+	// see placeholderDisplayName in command_server_start.go).
 	var repos []serverapi.RegisteredRepoStatus
 	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append([]string{"server", "repo", "list", "--json"}, ctl...)...), &repos)
 	require.Equal(t, []serverapi.RegisteredRepoStatus{
-		{ID: "default", DisplayName: "Default", ConfigFile: defaultConfigFile, Connected: true},
+		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true},
 	}, repos)
 
 	// add the second repo.
@@ -71,7 +73,7 @@ func TestServerRepoRegistry(t *testing.T) {
 
 	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append([]string{"server", "repo", "list", "--json"}, ctl...)...), &repos)
 	require.ElementsMatch(t, []serverapi.RegisteredRepoStatus{
-		{ID: "default", DisplayName: "Default", ConfigFile: defaultConfigFile, Connected: true},
+		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true},
 		{ID: "second", DisplayName: "Second", ConfigFile: secondConfigFile, Connected: true},
 	}, repos)
 
@@ -80,7 +82,7 @@ func TestServerRepoRegistry(t *testing.T) {
 
 	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append([]string{"server", "repo", "list", "--json"}, ctl...)...), &repos)
 	require.Equal(t, []serverapi.RegisteredRepoStatus{
-		{ID: "default", DisplayName: "Default", ConfigFile: defaultConfigFile, Connected: true},
+		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true},
 	}, repos, "removing \"second\" must leave \"default\" untouched and still connected")
 
 	// the removed repo's own config/data must be intact -- connecting to it again (outside the server)

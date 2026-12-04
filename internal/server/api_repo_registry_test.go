@@ -18,8 +18,8 @@ func TestConfigFileForIsScopedPerRepo(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "default", ConfigFile: "/a/repository.config"}))
-	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "second", ConfigFile: "/b/repository.config"}))
+	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
+	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "second", DisplayName: "Second", ConfigFile: "/b/repository.config"}))
 
 	s := &Server{options: Options{LocalDB: db, ConfigFile: "/a/repository.config"}}
 
@@ -43,7 +43,7 @@ func TestConfigFileForFallsBackWhenIDNotRegistered(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "default", ConfigFile: "/a/repository.config"}))
+	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
 
 	s := &Server{options: Options{LocalDB: db, ConfigFile: "/a/repository.config"}}
 

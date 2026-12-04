@@ -79,7 +79,7 @@ func TestRefreshRepoConfigBackup_UpdatesRegistry(t *testing.T) {
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, "repository.config")
 	require.NoError(t, os.WriteFile(configFile, []byte("content v1"), 0o600))
-	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", ConfigFile: configFile}))
+	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: configFile}))
 
 	refreshRepoConfigBackup(context.Background(), s, taskstore.RegisteredRepo{ID: "default", ConfigFile: configFile})
 

@@ -496,6 +496,10 @@ func handleReposAdd(ctx context.Context, rc requestContext) (any, *apiError) {
 		return nil, unableToDecodeRequest(err)
 	}
 
+	if req.DisplayName == "" {
+		return nil, requestError(serverapi.ErrorMalformedRequest, taskstore.ErrInvalidDisplayName.Error())
+	}
+
 	rep, err := openRegisteredRepo(ctx, req.ConfigFile, req.Password, srv.getOptions())
 	if err != nil {
 		return nil, repoErrorToAPIError(err)
@@ -545,6 +549,39 @@ func handleReposRemove(ctx context.Context, rc requestContext) (any, *apiError) 
 		if err := srv.options.LocalDB.RemoveRepo(rc.repoID); err != nil {
 			return nil, internalServerError(err)
 		}
+	}
+
+	return &serverapi.Empty{}, nil
+}
+
+// handleReposUpdate renames an already-registered repo's display name. Id and config file are
+// immutable once registered -- this is the only mutable field in the registry.
+func handleReposUpdate(_ context.Context, rc requestContext) (any, *apiError) {
+	srv, ok := rc.srv.(*Server)
+	if !ok {
+		return nil, internalServerError(errors.New("not a *Server"))
+	}
+
+	if srv.options.LocalDB == nil {
+		return nil, internalServerError(errors.New("repo registry not available"))
+	}
+
+	var req serverapi.UpdateRepoRequest
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, unableToDecodeRequest(err)
+	}
+
+	if req.DisplayName == "" {
+		return nil, requestError(serverapi.ErrorMalformedRequest, taskstore.ErrInvalidDisplayName.Error())
+	}
+
+	ok, err := srv.options.LocalDB.UpdateRepoDisplayName(rc.repoID, req.DisplayName)
+	if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	if !ok {
+		return nil, notFoundError("repo not registered: " + rc.repoID)
 	}
 
 	return &serverapi.Empty{}, nil

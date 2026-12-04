@@ -213,6 +213,12 @@ type AddRepoRequest struct {
 	Password    string `json:"password,omitempty"`
 }
 
+// UpdateRepoRequest renames an already-registered repo's display name. Nothing else about a registered
+// repo can be changed this way -- id and config file are immutable once registered.
+type UpdateRepoRequest struct {
+	DisplayName string `json:"displayName"`
+}
+
 // AlgorithmInfo is an information about a single algorithm.
 type AlgorithmInfo struct {
 	ID         string `json:"id"`

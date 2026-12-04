@@ -191,7 +191,7 @@ func (c *commandServerStart) seedRepoRegistry(db *taskstore.Store) ([]taskstore.
 
 	seed := taskstore.RegisteredRepo{
 		ID:          server.LegacyRepoID,
-		DisplayName: "Default",
+		DisplayName: placeholderDisplayName(c.svc.repositoryConfigFileName()),
 		ConfigFile:  c.svc.repositoryConfigFileName(),
 	}
 
@@ -207,6 +207,19 @@ func (c *commandServerStart) seedRepoRegistry(db *taskstore.Store) ([]taskstore.
 	}
 
 	return []taskstore.RegisteredRepo{seed}, nil
+}
+
+// placeholderDisplayName derives a seed name from configFile's directory, since no real name is
+// knowable yet (the repo isn't open at seed time). Deliberately not the word "Default" -- that reads
+// as a real, user-chosen name when it isn't one. This is nudging the user toward the Targets page's
+// rename control, not a final name.
+func placeholderDisplayName(configFile string) string {
+	name := filepath.Base(filepath.Dir(configFile))
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		return "Unnamed Target"
+	}
+
+	return name
 }
 
 func (c *commandServerStart) serverStartOptions(ctx context.Context, db *taskstore.Store, dbFile string) (*server.Options, error) {
