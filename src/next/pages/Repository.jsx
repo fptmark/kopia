@@ -22,7 +22,7 @@ import {
   repoFacts,
   setRepoDescription,
 } from "../repository";
-import { addRepo, loadRepos, removeRepo } from "../repos";
+import { addRepo, loadRepos, removeRepo, updateRepo } from "../repos";
 import {
   ConfirmDialog,
   CountText,
@@ -92,6 +92,99 @@ function CheckGlyph() {
     >
       <polyline points="20 6 9 17 4 12" />
     </svg>
+  );
+}
+
+function PencilGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
+
+/** A target's display name, with an inline rename control -- the name is a persisted registry field
+ * (never a stand-in for the repo's own, separate "description"), so this is the one place it's edited. */
+function TargetName({ repo, onRenamed }) {
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(repo.displayName);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const start = (e) => {
+    e.stopPropagation();
+    setDraft(repo.displayName);
+    setError(null);
+    setRenaming(true);
+  };
+
+  const cancel = (e) => {
+    e.stopPropagation();
+    setRenaming(false);
+  };
+
+  const save = (e) => {
+    e.stopPropagation();
+    setBusy(true);
+    setError(null);
+    updateRepo(repo.id, draft)
+      .then(() => {
+        setRenaming(false);
+        onRenamed();
+      })
+      .catch((e) => setError(errorMessage(e)))
+      .finally(() => setBusy(false));
+  };
+
+  if (!renaming) {
+    return (
+      <div className="nx-row" style={{ alignItems: "center", gap: "0.35rem" }}>
+        <span className="fw-semibold">{repo.displayName}</span>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="nx-icon-btn"
+          aria-label="Rename this target"
+          title="Rename this target"
+          onClick={start}
+          data-testid="rename-target"
+        >
+          <PencilGlyph />
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div onClick={(e) => e.stopPropagation()}>
+      <InputGroup size="sm" style={{ maxWidth: "20rem" }}>
+        <Form.Control
+          autoFocus
+          value={draft}
+          isInvalid={!draft}
+          onChange={(e) => setDraft(e.target.value)}
+          data-testid="rename-target-input"
+        />
+        <Button variant="primary" disabled={busy || !draft} onClick={save} data-testid="rename-target-save">
+          Save
+        </Button>
+        <Button variant="secondary" onClick={cancel}>
+          Cancel
+        </Button>
+      </InputGroup>
+      {error && <div className="nx-muted small text-danger">{error}</div>}
+    </div>
   );
 }
 
@@ -203,7 +296,7 @@ function Initializing({ taskId }) {
 
 /** One row of the Targets table, plus its own expand row -- everything the single-repo page used to show,
  * now scoped to repo.id so N of these can load and poll independently. */
-function TargetRow({ repo, expanded, onToggle, onRemove, removing }) {
+function TargetRow({ repo, expanded, onToggle, onRemove, removing, onRenamed }) {
   const shell = use(NextContext);
   const state = useLoad(() => loadRepoStatus(repo.id), [repo.id], { refreshMs: 3000 });
   // "Snapshot Size" is a synchronous read of the already-loaded content index, cheap enough to just show as
@@ -307,7 +400,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, removing }) {
     return (
       <tr data-testid="repository-row">
         <td>
-          <div className="fw-semibold">{repo.displayName || repo.id}</div>
+          <TargetName repo={repo} onRenamed={onRenamed} />
           <div className="nx-muted" style={{ fontSize: "0.82rem" }}>{repo.configFile}</div>
         </td>
         <td>
@@ -340,7 +433,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, removing }) {
       )}
       <tr className={"nx-clickable" + (expanded ? " selected" : "")} onClick={onToggle} data-testid="repository-row">
         <td>
-          <div className="fw-semibold">{s.description || repo.displayName || "(no description)"}</div>
+          <TargetName repo={repo} onRenamed={onRenamed} />
           <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
             {s.apiServerURL || s.username + "@" + s.hostname}
           </div>
@@ -555,7 +648,7 @@ export function Repository() {
               <table className="nx-table" data-testid="repository-table">
                 <thead>
                   <tr>
-                    <th>Repository</th>
+                    <th>Target</th>
                     <th style={{ width: "1%" }}>Status</th>
                     <th className="end" style={{ width: "1%" }}>
                       Disk Size
@@ -580,6 +673,10 @@ export function Repository() {
                       onToggle={() => setExpandedId((id) => (id === repo.id ? null : repo.id))}
                       onRemove={() => setRemoveTarget(repo)}
                       removing={removeBusy && removeTarget?.id === repo.id}
+                      onRenamed={() => {
+                        repos.reload();
+                        shell.refreshRepo();
+                      }}
                     />
                   ))}
                 </tbody>
@@ -611,7 +708,7 @@ export function Repository() {
               />
             )}
           </Field>
-          <Field label="Display name">
+          <Field label="Display name" help="A real, meaningful name -- required, shown everywhere this target appears.">
             {(id) => (
               <Form.Control
                 id={id}
@@ -650,7 +747,7 @@ export function Repository() {
           <Button
             variant="primary"
             data-testid="add-target-submit"
-            disabled={addBusy || !addForm.id || !addForm.configFile}
+            disabled={addBusy || !addForm.id || !addForm.displayName || !addForm.configFile}
             onClick={submitAdd}
           >
             {addBusy ? "Adding…" : "Add Target"}

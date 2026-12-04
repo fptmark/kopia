@@ -8,3 +8,7 @@ export const addRepo = (req) => api.post("/api/v1/repos", req).then((r) => r.dat
 
 /** Unregisters and disconnects a repo. Never touches that repo's stored data. */
 export const removeRepo = (id) => api.delete(`/api/v1/repos/${encodeURIComponent(id)}`);
+
+/** Renames an already-registered repo's display name. Id and config file can't be changed this way. */
+export const updateRepo = (id, displayName) =>
+  api.patch(`/api/v1/repos/${encodeURIComponent(id)}`, { displayName }).then((r) => r.data);

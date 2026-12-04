@@ -87,6 +87,7 @@ describe("Targets page", () => {
     axios.get.mockReset();
     axios.post.mockReset().mockResolvedValue({ data: {} });
     axios.delete.mockReset().mockResolvedValue({ data: {} });
+    axios.patch.mockReset().mockResolvedValue({ data: {} });
   });
 
   it("offers the setup wizard when nothing is registered yet", async () => {
@@ -95,15 +96,22 @@ describe("Targets page", () => {
     await waitFor(() => expect(screen.getByText("setup wizard")).toBeInTheDocument());
   });
 
-  it("lists each registered repo as its own row", async () => {
-    serve({
-      default: connectedStatus({ description: "Repository in SFTP" }),
-      repo2: connectedStatus({ description: "Second Test Repo", username: "x", hostname: "y" }),
-    });
+  it("lists each registered repo as its own row, named by its own display name -- never its description", async () => {
+    serve(
+      {
+        default: connectedStatus({ description: "Repository in SFTP" }),
+        repo2: connectedStatus({ description: "Second Test Repo", username: "x", hostname: "y" }),
+      },
+      { displayNameById: { default: "Fulcrum NAS", repo2: "Offsite S3" } },
+    );
     renderPage();
-    await waitFor(() => expect(screen.getByText("Repository in SFTP")).toBeInTheDocument());
-    expect(screen.getByText("Second Test Repo")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Fulcrum NAS")).toBeInTheDocument());
+    expect(screen.getByText("Offsite S3")).toBeInTheDocument();
     expect(screen.getAllByTestId("repository-row")).toHaveLength(2);
+
+    // the description is a separate field, never substituted for the name -- shown once expanded
+    fireEvent.click(screen.getByText("Fulcrum NAS").closest("tr"));
+    expect(screen.getByLabelText("Description")).toHaveValue("Repository in SFTP");
   });
 
   it("expands one row's description and facts without affecting the other", async () => {
@@ -184,14 +192,17 @@ describe("Targets page", () => {
   });
 
   it("removes a target after confirming, and never touches its data", async () => {
-    serve({
-      default: connectedStatus({ description: "Repository in SFTP" }),
-      repo2: connectedStatus({ description: "Second Test Repo" }),
-    });
+    serve(
+      {
+        default: connectedStatus({ description: "Repository in SFTP" }),
+        repo2: connectedStatus({ description: "Second Test Repo" }),
+      },
+      { displayNameById: { default: "Fulcrum NAS", repo2: "Offsite S3" } },
+    );
     renderPage();
     await waitFor(() => expect(screen.getAllByTestId("remove-target")).toHaveLength(2));
 
-    const row = screen.getByText("Second Test Repo").closest("tr");
+    const row = screen.getByText("Offsite S3").closest("tr");
     fireEvent.click(within(row).getByTestId("remove-target"));
     expect(axios.delete).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("confirm"));
@@ -217,6 +228,7 @@ describe("Targets page", () => {
 
     fireEvent.click(screen.getByTestId("add-target"));
     fireEvent.change(screen.getByTestId("add-target-id"), { target: { value: "repo2" } });
+    fireEvent.change(screen.getByTestId("add-target-display-name"), { target: { value: "Offsite S3" } });
     fireEvent.change(screen.getByTestId("add-target-config"), {
       target: { value: "/cfg/repo2/repository.config" },
     });
@@ -226,7 +238,7 @@ describe("Targets page", () => {
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith("/api/v1/repos", {
         id: "repo2",
-        displayName: "",
+        displayName: "Offsite S3",
         configFile: "/cfg/repo2/repository.config",
         password: "",
       }),
@@ -246,11 +258,43 @@ describe("Targets page", () => {
     await waitFor(() => expect(screen.getByTestId("add-target")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("add-target"));
     fireEvent.change(screen.getByTestId("add-target-id"), { target: { value: "default" } });
+    fireEvent.change(screen.getByTestId("add-target-display-name"), { target: { value: "Default" } });
     fireEvent.change(screen.getByTestId("add-target-config"), { target: { value: "/cfg/x" } });
     fireEvent.click(screen.getByTestId("add-target-submit"));
 
     await waitFor(() => expect(screen.getByText("repo id already registered")).toBeInTheDocument());
     expect(screen.getByTestId("add-target-submit")).toBeInTheDocument();
+  });
+
+  it("requires a display name before Add Target can be submitted", async () => {
+    serve({ default: connectedStatus() });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("add-target")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("add-target"));
+    fireEvent.change(screen.getByTestId("add-target-id"), { target: { value: "repo2" } });
+    fireEvent.change(screen.getByTestId("add-target-config"), { target: { value: "/cfg/x" } });
+    expect(screen.getByTestId("add-target-submit")).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId("add-target-display-name"), { target: { value: "Offsite S3" } });
+    expect(screen.getByTestId("add-target-submit")).not.toBeDisabled();
+  });
+
+  it("renames a target inline and reloads the list", async () => {
+    serve(
+      { default: connectedStatus() },
+      { displayNameById: { default: "Default" } },
+    );
+    renderPage();
+    await waitFor(() => expect(screen.getByText("Default")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("rename-target"));
+    fireEvent.change(screen.getByTestId("rename-target-input"), { target: { value: "Fulcrum NAS" } });
+    fireEvent.click(screen.getByTestId("rename-target-save"));
+
+    await waitFor(() =>
+      expect(axios.patch).toHaveBeenCalledWith("/api/v1/repos/default", { displayName: "Fulcrum NAS" }),
+    );
+    await waitFor(() => expect(shell.refreshRepo).toHaveBeenCalled());
   });
 });
 
