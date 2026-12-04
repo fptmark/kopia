@@ -839,6 +839,9 @@ a.nx-chip:hover {
 .nx-end {
   margin-left: auto;
 }
+.nx-start {
+  margin-right: auto;
+}
 
 /* vertical rhythm inside any container: one step between siblings, nothing else */
 .nx-panel-body > * + *,

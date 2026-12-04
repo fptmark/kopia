@@ -128,10 +128,17 @@ export function sizeJump(size, previousSize) {
   return Math.abs(diff) < 100e6 || Math.abs(diff) / previousSize < 0.25 ? null : diff;
 }
 
-/** Where the history of one source is shown -- repoID is which Target's own history, since each one has
- * an independent snapshot store; omitted, this is ambiguous for a source assigned to more than one. */
-export const historyUrl = (source, repoID) =>
-  "/snapshots/single-source?" + sourceQueryStringParams(source) + (repoID ? "&repo=" + encodeURIComponent(repoID) : "");
+/** Where the history of a source is shown -- repoIDs (a single id, or a list) are which Target(s)' own
+ * history to start filtered to, since each one has an independent snapshot store. Omitted, the page
+ * itself defaults to every target currently assigned to the source, letting the user narrow it down. */
+export const historyUrl = (source, repoIDs) => {
+  const ids = repoIDs == null ? [] : Array.isArray(repoIDs) ? repoIDs : [repoIDs];
+  return (
+    "/snapshots/single-source?" +
+    sourceQueryStringParams(source) +
+    ids.map((id) => "&repo=" + encodeURIComponent(id)).join("")
+  );
+};
 
 export function loadDiff(from, to, repoID) {
   return api.get(repoPath(repoID, "/api/v1/snapshots/diff"), { params: { from, to } }).then((r) => r.data);

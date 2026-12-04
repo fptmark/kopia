@@ -3,7 +3,7 @@ import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
 import Spinner from "react-bootstrap/Spinner";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { SnapshotFrequency } from "../../components/SnapshotFrequency";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { policyEditorURL } from "../../utils/policyutil";
@@ -30,6 +30,7 @@ import {
   DateTimeText,
   FailedBadge,
   FailedFilesDialog,
+  Field,
   FromLink,
   Loaded,
   Notice,
@@ -63,16 +64,20 @@ function rollup(repos) {
   return { totalSize: withSnapshot.length ? totalSize : undefined, newest };
 }
 
-/** green = fresh success, yellow = informational (paused/deferred/never-yet-snapshotted/checked-unchanged),
- * red = an actual problem (overdue). Drives both a chip's dot color and its tooltip text below. */
+/** green = fresh success, yellow = informational (paused/deferred/checked-unchanged), red = a real
+ * problem -- overdue, or never snapshotted at all and not otherwise explained by a pause/deferral
+ * (unprotected data, not merely "not yet due"). Drives both a chip's dot color and its tooltip below. */
 function chipKind(s) {
   if (s.overdue) {
     return "err";
   }
-  if (s.status === "PAUSED" || s.deferredReason || (s.lastSnapshot && s.lastRun && s.lastRunUnchanged)) {
+  if (s.status === "PAUSED" || s.deferredReason) {
     return "warn";
   }
-  return s.lastSnapshot ? "ok" : "warn";
+  if (!s.lastSnapshot) {
+    return "err";
+  }
+  return s.lastRun && s.lastRunUnchanged ? "warn" : "ok";
 }
 
 function chipStatusDetail(s) {
@@ -85,31 +90,23 @@ function chipStatusDetail(s) {
   if (s.deferredReason) {
     return "Deferred — " + s.deferredReason;
   }
-  if (s.lastSnapshot && s.lastRun && s.lastRunUnchanged) {
+  if (!s.lastSnapshot) {
+    return "No snapshot yet";
+  }
+  if (s.lastRun && s.lastRunUnchanged) {
     return "Checked, unchanged";
   }
-  return s.lastSnapshot ? "Up to date" : "No snapshot yet";
+  return "Up to date";
 }
 
-/** The one, always-present way to see a Target's own history -- history is per-target (each one is an
- * independent repository), so this always carries repoID, never just the source alone. */
-function ViewSnapshotsButton({ source, repoID }) {
-  return (
-    <Button as={FromLink} size="sm" variant="secondary" to={historyUrl(source, repoID)} data-testid="view-snapshots">
-      View Snapshots
-    </Button>
-  );
-}
-
+/** Policy/Verify/Snap for one target -- history for this target is the row's own click (see repo-status-row
+ * below), not a button here, so it isn't a second, conflicting action on the same row. */
 function SourceActions({ status, source, repoID, onStart, onCancel, onVerify, verifyRunning, base2 }) {
   switch (status.status) {
     case "PENDING":
       return (
-        <span className="nx-inline">
-          <span title="Starts after the previous snapshot finishes">
-            <Spinner animation="border" size="sm" variant="secondary" data-testid="snapshot-pending" /> Pending
-          </span>
-          <ViewSnapshotsButton source={source} repoID={repoID} />
+        <span className="nx-inline" title="Starts after the previous snapshot finishes">
+          <Spinner animation="border" size="sm" variant="secondary" data-testid="snapshot-pending" /> Pending
         </span>
       );
     case "UPLOADING":
@@ -119,11 +116,21 @@ function SourceActions({ status, source, repoID, onStart, onCancel, onVerify, ve
           <span className="nx-num" title={status.upload?.directory}>
             {uploadProgress(status.upload, base2)}
           </span>
-          {status.currentTask && <FromLink to={"/tasks/" + status.currentTask}>Details</FromLink>}
-          <Button size="sm" variant="secondary" onClick={() => onCancel(source, repoID)}>
+          {status.currentTask && (
+            <FromLink to={"/tasks/" + status.currentTask} onClick={(e) => e.stopPropagation()}>
+              Details
+            </FromLink>
+          )}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCancel(source, repoID);
+            }}
+          >
             Cancel
           </Button>
-          <ViewSnapshotsButton source={source} repoID={repoID} />
         </span>
       );
     default:
@@ -135,6 +142,7 @@ function SourceActions({ status, source, repoID, onStart, onCancel, onVerify, ve
             variant="secondary"
             to={policyEditorURL(source, undefined, repoID)}
             data-testid="edit-policy"
+            onClick={(e) => e.stopPropagation()}
           >
             Policy
           </Button>
@@ -149,15 +157,25 @@ function SourceActions({ status, source, repoID, onStart, onCancel, onVerify, ve
                   : "Read back this source's latest snapshot to confirm it's intact"
               }
               disabled={verifyRunning}
-              onClick={() => onVerify(status, repoID)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onVerify(status, repoID);
+              }}
             >
               Verify
             </Button>
           )}
-          <Button size="sm" variant="secondary" data-testid="snapshot-now" onClick={() => onStart(source, repoID)}>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="snapshot-now"
+            onClick={(e) => {
+              e.stopPropagation();
+              onStart(source, repoID);
+            }}
+          >
             Snapshot now
           </Button>
-          <ViewSnapshotsButton source={source} repoID={repoID} />
         </span>
       );
   }
@@ -180,18 +198,27 @@ async function copyPolicyFrom(existingRepoIds, source) {
   return {};
 }
 
-/** Lets the user add or remove repos for an already-created source. Removing one asks keep-or-delete,
- * since (unlike New Source's checklist) there is real data at stake once a repo is already assigned. */
+/** The folder name alone, e.g. "Downloads" from "/Users/me/Downloads" -- what the typed-confirmation
+ * step below asks for, since it's shorter to type than the full path but still names the real thing. */
+function lastPathSegment(path) {
+  return path.split("/").filter(Boolean).pop() || path;
+}
+
+/** Lets the user add or remove targets for an already-created source, and delete it entirely. Any
+ * removal that could lose data -- one target or the whole source -- asks the user to type the folder's
+ * own name before Keep/Delete snapshots enable, since unassigning is otherwise a single careless click. */
 function AssignReposDialog({ group, repos, onClose, onSaved }) {
   const original = useMemo(() => group.repos.map((r) => r.repoId), [group]);
   const [selected, setSelected] = useState(original);
-  const [removals, setRemovals] = useState(null); // ids to remove, once Save finds some -- asks keep/delete
+  const [removals, setRemovals] = useState(null); // ids pending the typed-confirmation step below
+  const [confirmText, setConfirmText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
   const toggle = (id) => setSelected((sel) => (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]));
 
   const added = selected.filter((id) => !original.includes(id));
+  const confirmName = lastPathSegment(group.source.path);
 
   const apply = async (removedIds, keepSnapshots) => {
     setBusy(true);
@@ -216,17 +243,20 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
     if (toRemove.length === 0) {
       apply([], false);
     } else {
+      setConfirmText("");
       setRemovals(toRemove);
     }
   };
 
   if (removals) {
+    const whole = removals.length === original.length && selected.length === 0;
     const names = removals.map((id) => repos.find((r) => r.id === id)?.displayName || id);
+    const matched = confirmText === confirmName;
     return (
       <Modal show onHide={() => !busy && setRemovals(null)}>
         <Modal.Header closeButton>
           <Modal.Title as="h2" className="fs-5">
-            Removing from {names.join(", ")}
+            {whole ? "Delete " + group.source.path : "Remove from " + names.join(", ")}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body>
@@ -235,17 +265,44 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
               {error}
             </Notice>
           )}
-          Keep what has already been snapshotted there (no new snapshot will ever be taken there again), or
-          delete it outright?
+          <p>
+            {whole
+              ? "Remove this source entirely, from every target."
+              : "Remove this source from " + names.join(", ") + "."}{" "}
+            Keep what has already been snapshotted there (no new snapshot will ever be taken there again), or
+            delete it outright.
+          </p>
+          <Field label={`Type "${confirmName}" to confirm`}>
+            {(id) => (
+              <Form.Control
+                id={id}
+                autoFocus
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                placeholder={confirmName}
+                data-testid="confirm-remove-name"
+              />
+            )}
+          </Field>
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" disabled={busy} onClick={() => setRemovals(null)}>
             Back
           </Button>
-          <Button variant="danger" disabled={busy} data-testid="assign-delete" onClick={() => apply(removals, false)}>
+          <Button
+            variant="danger"
+            disabled={busy || !matched}
+            data-testid="assign-delete"
+            onClick={() => apply(removals, false)}
+          >
             Delete snapshots
           </Button>
-          <Button variant="primary" disabled={busy} data-testid="assign-keep" onClick={() => apply(removals, true)}>
+          <Button
+            variant="primary"
+            disabled={busy || !matched}
+            data-testid="assign-keep"
+            onClick={() => apply(removals, true)}
+          >
             Keep snapshots
           </Button>
         </Modal.Footer>
@@ -257,7 +314,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
     <Modal show onHide={onClose}>
       <Modal.Header closeButton>
         <Modal.Title as="h2" className="fs-5">
-          Manage targets for {group.source.path}
+          Targets for {group.source.path}
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
@@ -285,46 +342,24 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
         </div>
       </Modal.Body>
       <Modal.Footer>
+        <Button
+          variant="danger"
+          className="nx-start"
+          disabled={original.length === 0}
+          data-testid="delete-source"
+          onClick={() => {
+            setSelected([]);
+            setConfirmText("");
+            setRemovals(original);
+          }}
+        >
+          Delete source…
+        </Button>
         <Button variant="secondary" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" disabled={busy} data-testid="assign-save" onClick={save}>
           Save
-        </Button>
-      </Modal.Footer>
-    </Modal>
-  );
-}
-
-/** Removes a source from every target it's currently assigned to -- the collapsed row's own "Delete",
- * for when the user wants it gone everywhere rather than picking targets one at a time via Manage Targets. */
-function DeleteSourceDialog({ group, busy, error, onKeep, onDelete, onCancel }) {
-  const names = group.repos.map((r) => r.displayName || r.repoId);
-  return (
-    <Modal show onHide={() => !busy && onCancel()}>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
-          Remove {group.source.path}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {error && (
-          <Notice kind="error" onClose={() => {}}>
-            {error}
-          </Notice>
-        )}
-        Remove this source from {names.join(", ")}. Keep what has already been snapshotted there (no new snapshot
-        will ever be taken there again), or delete it outright?
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" disabled={busy} onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button variant="danger" disabled={busy} data-testid="delete-source-delete" onClick={onDelete}>
-          Delete snapshots
-        </Button>
-        <Button variant="primary" disabled={busy} data-testid="delete-source-keep" onClick={onKeep}>
-          Keep snapshots
         </Button>
       </Modal.Footer>
     </Modal>
@@ -345,15 +380,13 @@ export function Snapshots() {
   const [failures, setFailures] = useState(null);
   const [message, setMessage] = useState(null);
   const [syncing, setSyncing] = useState(false);
-  const [verifying, setVerifying] = useState(null); // [{status, repoID}, ...] offered the verify dialog -- one
-  // entry for a single target's own Verify button, one per eligible target for the collapsed row's bulk Verify
+  const [verifying, setVerifying] = useState(null); // [{status, repoID}] offered the verify dialog, for the
+  // one target whose own Verify button was clicked
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [expanded, setExpanded] = useState(() => new Set());
   const [assigning, setAssigning] = useState(null); // the SourceGroup being edited
-  const [deleting, setDeleting] = useState(null); // the SourceGroup pending removal from every assigned target
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState(null);
   const base2 = !!prefs.bytesStringBase2;
+  const navigate = useNavigate();
 
   const lastSnapshotIds = useMemo(
     () =>
@@ -397,21 +430,6 @@ export function Snapshots() {
       })
       .catch((e) => setMessage({ kind: "error", text: "Not started: " + errorMessage(e) }))
       .finally(() => setVerifyBusy(false));
-  };
-
-  const removeEverywhere = (keepSnapshots) => {
-    setDeleteBusy(true);
-    setDeleteError(null);
-    Promise.all(deleting.repos.map((r) => unassignSource(r.repoId, deleting.source, keepSnapshots)))
-      .then(() => {
-        setDeleting(null);
-        setDeleteBusy(false);
-        state.refresh();
-      })
-      .catch((e) => {
-        setDeleteBusy(false);
-        setDeleteError(errorMessage(e));
-      });
   };
 
   const sync = () => {
@@ -517,20 +535,21 @@ export function Snapshots() {
                       <th ref={repoColRef}>Targets</th>
                       <th className="end">Logical size</th>
                       <th>Last snapshot</th>
+                      <th>Last verify</th>
                       <th className="end">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {groups.length === 0 && (
                       <tr>
-                        <td colSpan={showOwner ? 6 : 5}>Nothing is backed up yet.</td>
+                        <td colSpan={showOwner ? 7 : 6}>Nothing is backed up yet.</td>
                       </tr>
                     )}
                     {groups.map((g) => {
                       const id = sourceString(g.source);
                       const isExpanded = expanded.has(id);
                       const r = rollup(g.repos);
-                      const verifiable = g.repos.filter((repo) => repo.status.lastSnapshot);
+                      const sourceLastVerify = latestBySource[sourceString(g.source)];
                       return (
                         <React.Fragment key={id}>
                           <tr
@@ -539,16 +558,10 @@ export function Snapshots() {
                             data-testid="source-group-row"
                           >
                             <td>
-                              <Link
-                                to={historyUrl(g.source)}
-                                title="Show the snapshots of this folder"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <span className="nx-path">{g.source.path}</span> {"›"}
-                              </Link>
+                              <span className="nx-path">{g.source.path}</span>
                             </td>
                             {showOwner && <td>{ownerName(g.source)}</td>}
-                            <td>
+                            <td onClick={(e) => e.stopPropagation()}>
                               {g.repos.length === 0 ? (
                                 <span className="nx-chip nx-chip-unset" title="No target assigned yet">
                                   unset
@@ -595,42 +608,25 @@ export function Snapshots() {
                                 <span className="nx-muted">none yet</span>
                               )}
                             </td>
+                            <td>
+                              {!srcVerif.data ? (
+                                <span className="nx-muted">{"—"}</span>
+                              ) : !sourceLastVerify ? (
+                                <span className="nx-muted">never</span>
+                              ) : (
+                                <DateTimeText value={sourceLastVerify.finishedAt} ago title={verifyTip(sourceLastVerify)} />
+                              )}
+                            </td>
                             <td className="end" onClick={(e) => e.stopPropagation()}>
                               <span className="nx-inline">
                                 <Button
+                                  as={Link}
                                   size="sm"
                                   variant="secondary"
-                                  data-testid="snapshot-now-all"
-                                  disabled={g.repos.length === 0}
-                                  onClick={() =>
-                                    act(
-                                      Promise.all(g.repos.map((repo) => startSnapshot(g.source, repo.repoId))),
-                                      "Not started: ",
-                                    )
-                                  }
+                                  data-testid="view-history"
+                                  to={historyUrl(g.source)}
                                 >
-                                  Snap
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  data-testid="verify-source-all"
-                                  disabled={verifiable.length === 0}
-                                  title={verifiable.length === 0 ? "No snapshot to verify yet" : undefined}
-                                  onClick={() =>
-                                    setVerifying(verifiable.map((repo) => ({ status: repo.status, repoID: repo.repoId })))
-                                  }
-                                >
-                                  Verify
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="danger"
-                                  data-testid="delete-source"
-                                  disabled={g.repos.length === 0}
-                                  onClick={() => setDeleting(g)}
-                                >
-                                  Delete
+                                  History
                                 </Button>
                                 <Button
                                   size="sm"
@@ -645,7 +641,7 @@ export function Snapshots() {
                           </tr>
                           {isExpanded && (
                             <tr className="nx-expand-row">
-                              <td colSpan={showOwner ? 6 : 5}>
+                              <td colSpan={showOwner ? 7 : 6}>
                                 <div className="nx-table-scroll">
                                   <table
                                     className="nx-table nx-table-compact nx-table-indent"
@@ -669,7 +665,12 @@ export function Snapshots() {
                                         const v = latestBySource[sourceString(g.source)];
                                         const supersededSince = s.lastSnapshot && v && v.snapshotId !== s.lastSnapshot.id;
                                         return (
-                                          <tr key={repo.repoId} data-testid="repo-status-row">
+                                          <tr
+                                            key={repo.repoId}
+                                            className="nx-clickable"
+                                            onClick={() => navigate(historyUrl(g.source, repo.repoId))}
+                                            data-testid="repo-status-row"
+                                          >
                                             <td>{repo.displayName || repo.repoId}</td>
                                             <td className="end">
                                               {s.lastSnapshot ? (
@@ -713,6 +714,7 @@ export function Snapshots() {
                                                   {supersededSince && (
                                                     <FromLink
                                                       to={historyUrl(g.source, repo.repoId)}
+                                                      onClick={(e) => e.stopPropagation()}
                                                       title={`Checked the snapshot that was then latest, from ${formatLongDateTime(v.finishedAt)} -- a newer snapshot has been taken since`}
                                                     >
                                                       <StatusBadge kind="ok">{"★"}</StatusBadge>
@@ -767,16 +769,6 @@ export function Snapshots() {
           repos={repos.data ?? []}
           onClose={() => setAssigning(null)}
           onSaved={state.refresh}
-        />
-      )}
-      {deleting && (
-        <DeleteSourceDialog
-          group={deleting}
-          busy={deleteBusy}
-          error={deleteError}
-          onCancel={() => !deleteBusy && setDeleting(null)}
-          onKeep={() => removeEverywhere(true)}
-          onDelete={() => removeEverywhere(false)}
         />
       )}
     </Page>

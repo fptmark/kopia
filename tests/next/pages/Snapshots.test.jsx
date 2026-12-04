@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
-import { RouterProvider, createMemoryRouter } from "react-router";
+import { RouterProvider, createMemoryRouter, useLocation } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
 import { Snapshots } from "../../../src/next/pages/Snapshots";
 import { sizeJump, uploadProgress } from "../../../src/next/snapshots";
@@ -53,8 +53,32 @@ const renderPage = (prefs = {}) => {
   );
 };
 
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="history-page">{location.pathname + location.search}</div>;
+}
+
+/** Renders Snapshots with a real second route at the history URL, so a row-click navigation (done via
+ * useNavigate, not a plain <a href>) can be observed by what actually rendered. */
+const renderWithHistoryRoute = (prefs = {}) => {
+  const router = createMemoryRouter(
+    [
+      { path: "/snapshots", element: <Snapshots /> },
+      { path: "/snapshots/single-source", element: <LocationProbe /> },
+    ],
+    { initialEntries: ["/snapshots"] },
+  );
+  return render(
+    <UIPreferencesContext.Provider
+      value={{ pageSize: 25, bytesStringBase2: false, setDefaultSnapshotViewAll: vi.fn(), ...prefs }}
+    >
+      <RouterProvider router={router} />
+    </UIPreferencesContext.Provider>,
+  );
+};
+
 /** Opens a group's expand row -- where the per-repo detail and actions (Policy/Verify/Snapshot now/Cancel,
- * deferred/unchanged badges, Last verify) live, same as Targets' own TargetRow. */
+ * deferred/unchanged badges, Last verify) live. */
 const expand = async (path) => {
   await waitFor(() => expect(screen.getByText(path)).toBeInTheDocument());
   fireEvent.click(screen.getByText(path).closest("tr"));
@@ -67,16 +91,43 @@ describe("Snapshots page", () => {
     axios.post.mockReset().mockResolvedValue({ data: {} });
   });
 
-  it("lists the folders with logical size, how long ago, and a link to each history", async () => {
+  it("lists the folders with logical size and how long ago, as plain text (not a link)", async () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
 
     expect(screen.getByText("Logical size")).toBeInTheDocument();
     expect(screen.getByText("230 GB")).toBeInTheDocument();
     expect(screen.getByText("1 h ago")).toBeInTheDocument();
-    expect(screen.getByText("/Users/me").closest("a")).toHaveAttribute(
-      "href",
-      expect.stringContaining("/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme"),
+    expect(screen.getByText("/Users/me").closest("a")).toBeNull();
+  });
+
+  it("toggles the per-target detail open on row click, and closed again on a second click", async () => {
+    renderPage();
+    await expand("/Users/me");
+    expect(screen.getAllByTestId("repo-status-row").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByText("/Users/me").closest("tr"));
+    await waitFor(() => expect(screen.queryAllByTestId("repo-status-row").length).toBe(0));
+  });
+
+  it("gives the collapsed row a History button defaulting to every assigned target", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+
+    const href = screen.getAllByTestId("view-history")[0].getAttribute("href");
+    expect(href).toContain("/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme");
+    expect(href).not.toContain("&repo=");
+  });
+
+  it("navigates straight to a target's own filtered history when its row (not a button) is clicked", async () => {
+    renderWithHistoryRoute();
+    await expand("/Users/me");
+
+    fireEvent.click(screen.getByTestId("repo-status-row"));
+    await waitFor(() =>
+      expect(screen.getByTestId("history-page")).toHaveTextContent(
+        "/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme&repo=default",
+      ),
     );
   });
 
@@ -92,6 +143,16 @@ describe("Snapshots page", () => {
     const chip = screen.getByText("Default", { selector: ".nx-chip-err" });
     expect(chip).toHaveAttribute("title", expect.stringContaining("Overdue"));
     expect(screen.queryByText("/Other")).not.toBeInTheDocument();
+  });
+
+  it("marks a freshly assigned target with no snapshot yet as red, not merely informational", async () => {
+    axios.get.mockResolvedValue({
+      data: sources({ sources: [group("/srv/new", { schedule: { intervalSeconds: 3600 } })] }),
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/srv/new")).toBeInTheDocument());
+    const chip = screen.getByText("Default", { selector: ".nx-chip-err" });
+    expect(chip).toHaveAttribute("title", expect.stringContaining("No snapshot yet"));
   });
 
   it("shows why a due snapshot is being held back, naming the reason on hover", async () => {
@@ -214,7 +275,7 @@ describe("Snapshots page", () => {
     expect(screen.getByTestId("snapshot-pending")).toBeInTheDocument();
   });
 
-  describe("Last verify", () => {
+  describe("Last verify (per target, in the expanded row)", () => {
     const withSnapshotId = (id) =>
       sources({
         sources: [
@@ -235,7 +296,7 @@ describe("Snapshots page", () => {
       mockSourceVerifications([]);
       renderPage();
       await expand("/Users/me");
-      await waitFor(() => expect(screen.getByText("never")).toBeInTheDocument());
+      await waitFor(() => expect(screen.getAllByText("never").length).toBeGreaterThan(0));
     });
 
     it("shows the time with no warning when the latest verification matches the current snapshot", async () => {
@@ -245,7 +306,7 @@ describe("Snapshots page", () => {
       ]);
       renderPage();
       await expand("/Users/me");
-      await waitFor(() => expect(screen.getByText("just now")).toBeInTheDocument());
+      await waitFor(() => expect(screen.getAllByText("just now").length).toBeGreaterThan(0));
       expect(screen.queryByText("never")).not.toBeInTheDocument();
     });
 
@@ -264,7 +325,21 @@ describe("Snapshots page", () => {
     });
   });
 
-  describe("Edit assignment", () => {
+  it("shows an aggregate Last verify on the collapsed row itself", async () => {
+    axios.get.mockResolvedValue({ data: sources() });
+    axios.post.mockImplementation((url) =>
+      Promise.resolve({
+        data: url.includes("/sources/verifications")
+          ? { verifications: [{ source: "me@mac:/Users/me", snapshotId: "whatever", mode: "full", finishedAt: new Date().toISOString() }] }
+          : {},
+      }),
+    );
+    renderPage();
+    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("just now").length).toBeGreaterThan(0));
+  });
+
+  describe("Manage targets", () => {
     it("adds a repo to an already-created source", async () => {
       axios.get.mockImplementation((url) =>
         Promise.resolve({
@@ -277,7 +352,7 @@ describe("Snapshots page", () => {
       await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
 
       fireEvent.click(screen.getAllByTestId("edit-assignment")[0]);
-      await waitFor(() => expect(screen.getByTestId("assign-repo-check-offsite")).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText("Targets for /Users/me")).toBeInTheDocument());
       fireEvent.click(screen.getByTestId("assign-repo-check-offsite"));
       fireEvent.click(screen.getByTestId("assign-save"));
 
@@ -289,7 +364,7 @@ describe("Snapshots page", () => {
       );
     });
 
-    it("asks keep-or-delete when removing a repo, and sends the choice", async () => {
+    it("requires typing the folder name before Keep/Delete enable when unassigning a target, then sends the choice", async () => {
       axios.get.mockImplementation((url) =>
         Promise.resolve({
           data: url.includes("/api/v1/repos") ? { repos: [{ id: "default", displayName: "Default" }] } : sources(),
@@ -303,7 +378,12 @@ describe("Snapshots page", () => {
       fireEvent.click(screen.getByTestId("assign-repo-check-default"));
       fireEvent.click(screen.getByTestId("assign-save"));
 
-      await waitFor(() => expect(screen.getByTestId("assign-keep")).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByTestId("confirm-remove-name")).toBeInTheDocument());
+      expect(screen.getByTestId("assign-keep")).toBeDisabled();
+      expect(screen.getByTestId("assign-delete")).toBeDisabled();
+
+      fireEvent.change(screen.getByTestId("confirm-remove-name"), { target: { value: "me" } });
+      expect(screen.getByTestId("assign-keep")).not.toBeDisabled();
       fireEvent.click(screen.getByTestId("assign-keep"));
 
       await waitFor(() =>
@@ -342,6 +422,67 @@ describe("Snapshots page", () => {
         ),
       );
     });
+
+    describe("Delete source…", () => {
+      it("is disabled when the source has no assigned targets", async () => {
+        axios.get.mockImplementation((url) =>
+          Promise.resolve({
+            data: url.includes("/api/v1/repos")
+              ? { repos: [{ id: "default", displayName: "Default" }] }
+              : sources({ sources: [{ source: src("/srv/cache"), repos: [] }] }),
+          }),
+        );
+        renderPage();
+        await waitFor(() => expect(screen.getByText("/srv/cache")).toBeInTheDocument());
+
+        fireEvent.click(screen.getByTestId("edit-assignment"));
+        await waitFor(() => expect(screen.getByTestId("delete-source")).toBeInTheDocument());
+        expect(screen.getByTestId("delete-source")).toBeDisabled();
+      });
+
+      it("removes the source from every assigned target, only after the folder name is typed to confirm", async () => {
+        axios.get.mockImplementation((url) =>
+          Promise.resolve({
+            data: url.includes("/api/v1/repos")
+              ? { repos: [{ id: "default", displayName: "Default" }, { id: "offsite", displayName: "Offsite" }] }
+              : sources({
+                  sources: [
+                    {
+                      source: src("/Users/me"),
+                      repos: [
+                        { repoId: "default", displayName: "Default", status: { status: "IDLE" } },
+                        { repoId: "offsite", displayName: "Offsite", status: { status: "IDLE" } },
+                      ],
+                    },
+                  ],
+                }),
+          }),
+        );
+        renderPage();
+        await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+
+        fireEvent.click(screen.getAllByTestId("edit-assignment")[0]);
+        await waitFor(() => expect(screen.getByTestId("delete-source")).toBeInTheDocument());
+        fireEvent.click(screen.getByTestId("delete-source"));
+
+        await waitFor(() => expect(screen.getByText("Delete /Users/me")).toBeInTheDocument());
+        expect(screen.getByTestId("assign-delete")).toBeDisabled();
+        fireEvent.change(screen.getByTestId("confirm-remove-name"), { target: { value: "me" } });
+        expect(screen.getByTestId("assign-delete")).not.toBeDisabled();
+        fireEvent.click(screen.getByTestId("assign-delete"));
+
+        await waitFor(() =>
+          expect(axios.post).toHaveBeenCalledWith(
+            expect.stringContaining("/api/v1/repos/default/sources/unassign"),
+            expect.objectContaining({ keepSnapshots: false }),
+          ),
+        );
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining("/api/v1/repos/offsite/sources/unassign"),
+          expect.objectContaining({ keepSnapshots: false }),
+        );
+      });
+    });
   });
 
   describe("target chips", () => {
@@ -352,103 +493,10 @@ describe("Snapshots page", () => {
       expect(screen.getByText("unset")).toHaveClass("nx-chip-unset");
     });
 
-    it("offers View Snapshots per target, scoped to that target's own history", async () => {
-      renderPage();
-      await expand("/Users/me");
-      expect(screen.getByTestId("view-snapshots")).toHaveAttribute(
-        "href",
-        expect.stringContaining("/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme&repo=default"),
-      );
-    });
-  });
-
-  describe("collapsed-row actions", () => {
-    /** A source assigned to two targets, one with a snapshot and one without -- exercises the bulk
-     * Snap/Verify/Delete buttons across every assigned target, not just the single-repo common case. */
-    const twoTargetGroup = (overExtra = {}) => ({
-      source: src("/Users/me"),
-      repos: [
-        {
-          repoId: "default",
-          displayName: "Default",
-          status: {
-            status: "IDLE",
-            lastSnapshot: { id: "s1", startTime: new Date(Date.now() - 3600e3).toISOString(), stats: { totalSize: 1e9 } },
-          },
-        },
-        { repoId: "offsite", displayName: "Offsite", status: { status: "IDLE", ...overExtra } },
-      ],
-    });
-
-    it("labels the Manage Targets action just 'Targets'", async () => {
+    it("renders each target's chip as plain, non-clickable text (the row itself carries the click)", async () => {
       renderPage();
       await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
-      expect(screen.getAllByTestId("edit-assignment")[0]).toHaveTextContent("Targets");
-    });
-
-    it("snaps every assigned target from the collapsed row, not just one", async () => {
-      axios.get.mockResolvedValue({ data: sources({ sources: [twoTargetGroup()] }) });
-      renderPage();
-      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
-
-      fireEvent.click(screen.getAllByTestId("snapshot-now-all")[0]);
-      await waitFor(() =>
-        expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/default/sources/upload?"), {}),
-      );
-      expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/offsite/sources/upload?"), {});
-    });
-
-    it("disables Verify when no assigned target has a snapshot yet", async () => {
-      axios.get.mockResolvedValue({ data: sources({ sources: [{ source: src("/srv/cache"), repos: [] }] }) });
-      renderPage();
-      await waitFor(() => expect(screen.getByText("/srv/cache")).toBeInTheDocument());
-      expect(screen.getAllByTestId("verify-source-all")[0]).toBeDisabled();
-    });
-
-    it("verifies only the targets that have a snapshot, as one bulk dialog", async () => {
-      axios.get.mockResolvedValue({ data: sources({ sources: [twoTargetGroup()] }) });
-      axios.post.mockImplementation((url) =>
-        Promise.resolve({ data: url.includes("/verify") ? { started: ["t1"] } : {} }),
-      );
-      renderPage();
-      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
-
-      fireEvent.click(screen.getAllByTestId("verify-source-all")[0]);
-      await waitFor(() => expect(screen.getByTestId("verify-dialog")).toBeInTheDocument());
-      expect(screen.getByText("Verify snapshot")).toBeInTheDocument(); // only 1 of the 2 targets is verifiable
-      fireEvent.click(screen.getByTestId("confirm"));
-
-      await waitFor(() =>
-        expect(axios.post).toHaveBeenCalledWith(
-          expect.stringContaining("/api/v1/repos/default/snapshots/verify"),
-          expect.anything(),
-        ),
-      );
-      expect(axios.post).not.toHaveBeenCalledWith(
-        expect.stringContaining("/api/v1/repos/offsite/snapshots/verify"),
-        expect.anything(),
-      );
-    });
-
-    it("removes a source from every assigned target when Delete is confirmed", async () => {
-      axios.get.mockResolvedValue({ data: sources({ sources: [twoTargetGroup()] }) });
-      renderPage();
-      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
-
-      fireEvent.click(screen.getAllByTestId("delete-source")[0]);
-      await waitFor(() => expect(screen.getByTestId("delete-source-keep")).toBeInTheDocument());
-      fireEvent.click(screen.getByTestId("delete-source-keep"));
-
-      await waitFor(() =>
-        expect(axios.post).toHaveBeenCalledWith(
-          expect.stringContaining("/api/v1/repos/default/sources/unassign"),
-          expect.objectContaining({ keepSnapshots: true }),
-        ),
-      );
-      expect(axios.post).toHaveBeenCalledWith(
-        expect.stringContaining("/api/v1/repos/offsite/sources/unassign"),
-        expect.objectContaining({ keepSnapshots: true }),
-      );
+      expect(screen.getAllByText("Default", { selector: ".nx-chip" })[0].closest("a")).toBeNull();
     });
   });
 
