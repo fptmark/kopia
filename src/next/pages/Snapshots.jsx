@@ -296,6 +296,41 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
   );
 }
 
+/** Removes a source from every target it's currently assigned to -- the collapsed row's own "Delete",
+ * for when the user wants it gone everywhere rather than picking targets one at a time via Manage Targets. */
+function DeleteSourceDialog({ group, busy, error, onKeep, onDelete, onCancel }) {
+  const names = group.repos.map((r) => r.displayName || r.repoId);
+  return (
+    <Modal show onHide={() => !busy && onCancel()}>
+      <Modal.Header closeButton>
+        <Modal.Title as="h2" className="fs-5">
+          Remove {group.source.path}
+        </Modal.Title>
+      </Modal.Header>
+      <Modal.Body>
+        {error && (
+          <Notice kind="error" onClose={() => {}}>
+            {error}
+          </Notice>
+        )}
+        Remove this source from {names.join(", ")}. Keep what has already been snapshotted there (no new snapshot
+        will ever be taken there again), or delete it outright?
+      </Modal.Body>
+      <Modal.Footer>
+        <Button variant="secondary" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button variant="danger" disabled={busy} data-testid="delete-source-delete" onClick={onDelete}>
+          Delete snapshots
+        </Button>
+        <Button variant="primary" disabled={busy} data-testid="delete-source-keep" onClick={onKeep}>
+          Keep snapshots
+        </Button>
+      </Modal.Footer>
+    </Modal>
+  );
+}
+
 export function Snapshots() {
   const prefs = use(UIPreferencesContext);
   const state = useLoad(loadAllSources, [], { refreshMs: 3000 });
@@ -310,10 +345,14 @@ export function Snapshots() {
   const [failures, setFailures] = useState(null);
   const [message, setMessage] = useState(null);
   const [syncing, setSyncing] = useState(false);
-  const [verifying, setVerifying] = useState(null); // the per-repo status being offered the verify dialog
+  const [verifying, setVerifying] = useState(null); // [{status, repoID}, ...] offered the verify dialog -- one
+  // entry for a single target's own Verify button, one per eligible target for the collapsed row's bulk Verify
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [expanded, setExpanded] = useState(() => new Set());
   const [assigning, setAssigning] = useState(null); // the SourceGroup being edited
+  const [deleting, setDeleting] = useState(null); // the SourceGroup pending removal from every assigned target
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
   const base2 = !!prefs.bytesStringBase2;
 
   const lastSnapshotIds = useMemo(
@@ -344,19 +383,35 @@ export function Snapshots() {
 
   const startVerify = (mode, percent) => {
     setVerifyBusy(true);
-    verifySnapshots([verifying.status.lastSnapshot.id], mode, percent, verifying.repoID)
-      .then((r) => {
+    Promise.all(verifying.map((v) => verifySnapshots([v.status.lastSnapshot.id], mode, percent, v.repoID)))
+      .then((results) => {
+        const started = results.reduce((n, r) => n + r.started.length, 0);
         setVerifying(null);
         setMessage({
           kind: "success",
-          text: r.started.length
-            ? "Verifying the latest snapshot. Progress shows on the Tasks page."
+          text: started
+            ? `Verifying ${started === 1 ? "the latest snapshot" : started + " snapshots"}. Progress shows on the Tasks page.`
             : "That verification is already queued or running.",
         });
         verif.reload();
       })
       .catch((e) => setMessage({ kind: "error", text: "Not started: " + errorMessage(e) }))
       .finally(() => setVerifyBusy(false));
+  };
+
+  const removeEverywhere = (keepSnapshots) => {
+    setDeleteBusy(true);
+    setDeleteError(null);
+    Promise.all(deleting.repos.map((r) => unassignSource(r.repoId, deleting.source, keepSnapshots)))
+      .then(() => {
+        setDeleting(null);
+        setDeleteBusy(false);
+        state.refresh();
+      })
+      .catch((e) => {
+        setDeleteBusy(false);
+        setDeleteError(errorMessage(e));
+      });
   };
 
   const sync = () => {
@@ -475,6 +530,7 @@ export function Snapshots() {
                       const id = sourceString(g.source);
                       const isExpanded = expanded.has(id);
                       const r = rollup(g.repos);
+                      const verifiable = g.repos.filter((repo) => repo.status.lastSnapshot);
                       return (
                         <React.Fragment key={id}>
                           <tr
@@ -540,14 +596,51 @@ export function Snapshots() {
                               )}
                             </td>
                             <td className="end" onClick={(e) => e.stopPropagation()}>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                data-testid="edit-assignment"
-                                onClick={() => setAssigning(g)}
-                              >
-                                Manage Targets
-                              </Button>
+                              <span className="nx-inline">
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  data-testid="snapshot-now-all"
+                                  disabled={g.repos.length === 0}
+                                  onClick={() =>
+                                    act(
+                                      Promise.all(g.repos.map((repo) => startSnapshot(g.source, repo.repoId))),
+                                      "Not started: ",
+                                    )
+                                  }
+                                >
+                                  Snap
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  data-testid="verify-source-all"
+                                  disabled={verifiable.length === 0}
+                                  title={verifiable.length === 0 ? "No snapshot to verify yet" : undefined}
+                                  onClick={() =>
+                                    setVerifying(verifiable.map((repo) => ({ status: repo.status, repoID: repo.repoId })))
+                                  }
+                                >
+                                  Verify
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  data-testid="delete-source"
+                                  disabled={g.repos.length === 0}
+                                  onClick={() => setDeleting(g)}
+                                >
+                                  Delete
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  data-testid="edit-assignment"
+                                  onClick={() => setAssigning(g)}
+                                >
+                                  Targets
+                                </Button>
+                              </span>
                             </td>
                           </tr>
                           {isExpanded && (
@@ -636,7 +729,7 @@ export function Snapshots() {
                                                 base2={base2}
                                                 onStart={(src, id) => act(startSnapshot(src, id), "Not started: ")}
                                                 onCancel={(src, id) => act(cancelSnapshot(src, id), "Not cancelled: ")}
-                                                onVerify={(status, repoID) => setVerifying({ status, repoID })}
+                                                onVerify={(status, repoID) => setVerifying([{ status, repoID }])}
                                                 verifyRunning={(verified[s.lastSnapshot?.id]?.running?.length ?? 0) > 0}
                                               />
                                             </td>
@@ -661,7 +754,12 @@ export function Snapshots() {
       </Loaded>
       {failures && <FailedFilesDialog summ={failures} onClose={() => setFailures(null)} />}
       {verifying && (
-        <VerifyDialog count={1} busy={verifyBusy} onStart={startVerify} onCancel={() => setVerifying(null)} />
+        <VerifyDialog
+          count={verifying.length}
+          busy={verifyBusy}
+          onStart={startVerify}
+          onCancel={() => setVerifying(null)}
+        />
       )}
       {assigning && (
         <AssignReposDialog
@@ -669,6 +767,16 @@ export function Snapshots() {
           repos={repos.data ?? []}
           onClose={() => setAssigning(null)}
           onSaved={state.refresh}
+        />
+      )}
+      {deleting && (
+        <DeleteSourceDialog
+          group={deleting}
+          busy={deleteBusy}
+          error={deleteError}
+          onCancel={() => !deleteBusy && setDeleting(null)}
+          onKeep={() => removeEverywhere(true)}
+          onDelete={() => removeEverywhere(false)}
         />
       )}
     </Page>

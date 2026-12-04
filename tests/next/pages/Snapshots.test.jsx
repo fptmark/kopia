@@ -362,6 +362,96 @@ describe("Snapshots page", () => {
     });
   });
 
+  describe("collapsed-row actions", () => {
+    /** A source assigned to two targets, one with a snapshot and one without -- exercises the bulk
+     * Snap/Verify/Delete buttons across every assigned target, not just the single-repo common case. */
+    const twoTargetGroup = (overExtra = {}) => ({
+      source: src("/Users/me"),
+      repos: [
+        {
+          repoId: "default",
+          displayName: "Default",
+          status: {
+            status: "IDLE",
+            lastSnapshot: { id: "s1", startTime: new Date(Date.now() - 3600e3).toISOString(), stats: { totalSize: 1e9 } },
+          },
+        },
+        { repoId: "offsite", displayName: "Offsite", status: { status: "IDLE", ...overExtra } },
+      ],
+    });
+
+    it("labels the Manage Targets action just 'Targets'", async () => {
+      renderPage();
+      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+      expect(screen.getAllByTestId("edit-assignment")[0]).toHaveTextContent("Targets");
+    });
+
+    it("snaps every assigned target from the collapsed row, not just one", async () => {
+      axios.get.mockResolvedValue({ data: sources({ sources: [twoTargetGroup()] }) });
+      renderPage();
+      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+
+      fireEvent.click(screen.getAllByTestId("snapshot-now-all")[0]);
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/default/sources/upload?"), {}),
+      );
+      expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/offsite/sources/upload?"), {});
+    });
+
+    it("disables Verify when no assigned target has a snapshot yet", async () => {
+      axios.get.mockResolvedValue({ data: sources({ sources: [{ source: src("/srv/cache"), repos: [] }] }) });
+      renderPage();
+      await waitFor(() => expect(screen.getByText("/srv/cache")).toBeInTheDocument());
+      expect(screen.getAllByTestId("verify-source-all")[0]).toBeDisabled();
+    });
+
+    it("verifies only the targets that have a snapshot, as one bulk dialog", async () => {
+      axios.get.mockResolvedValue({ data: sources({ sources: [twoTargetGroup()] }) });
+      axios.post.mockImplementation((url) =>
+        Promise.resolve({ data: url.includes("/verify") ? { started: ["t1"] } : {} }),
+      );
+      renderPage();
+      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+
+      fireEvent.click(screen.getAllByTestId("verify-source-all")[0]);
+      await waitFor(() => expect(screen.getByTestId("verify-dialog")).toBeInTheDocument());
+      expect(screen.getByText("Verify snapshot")).toBeInTheDocument(); // only 1 of the 2 targets is verifiable
+      fireEvent.click(screen.getByTestId("confirm"));
+
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining("/api/v1/repos/default/snapshots/verify"),
+          expect.anything(),
+        ),
+      );
+      expect(axios.post).not.toHaveBeenCalledWith(
+        expect.stringContaining("/api/v1/repos/offsite/snapshots/verify"),
+        expect.anything(),
+      );
+    });
+
+    it("removes a source from every assigned target when Delete is confirmed", async () => {
+      axios.get.mockResolvedValue({ data: sources({ sources: [twoTargetGroup()] }) });
+      renderPage();
+      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+
+      fireEvent.click(screen.getAllByTestId("delete-source")[0]);
+      await waitFor(() => expect(screen.getByTestId("delete-source-keep")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("delete-source-keep"));
+
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining("/api/v1/repos/default/sources/unassign"),
+          expect.objectContaining({ keepSnapshots: true }),
+        ),
+      );
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/api/v1/repos/offsite/sources/unassign"),
+        expect.objectContaining({ keepSnapshots: true }),
+      );
+    });
+  });
+
   it("says what to do when nothing is backed up, and reports an error from Synchronize", async () => {
     axios.get.mockResolvedValue({ data: sources({ sources: [] }) });
     axios.post.mockRejectedValue({ message: "offline" });
