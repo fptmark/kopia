@@ -7,9 +7,10 @@ import { Link } from "react-router";
 import { SnapshotFrequency } from "../../components/SnapshotFrequency";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { policyEditorURL } from "../../utils/policyutil";
-import { errorMessage } from "../api";
+import { api, errorMessage } from "../api";
 import { formatLongDateTime } from "../format";
 import { useLoad } from "../hooks";
+import { repoPath } from "../repository";
 import { loadRepos } from "../repos";
 import {
   cancelSnapshot,
@@ -18,6 +19,7 @@ import {
   historyUrl,
   loadAllSources,
   ownerName,
+  sourceQueryStringParams,
   sourceString,
   startSnapshot,
   syncRepository,
@@ -48,7 +50,9 @@ const LOCAL = "local";
 const ALL = "all";
 
 /** The worst/latest across every repo a source is assigned to: a plain precedence, not the full healthState
- * design -- good enough for a collapsed row that expands to the real per-repo detail on click. */
+ * design -- good enough for a collapsed row that expands to the real per-repo detail on click. Status
+ * itself is no longer rolled up into a separate text badge here -- the per-target chips (chipKind below)
+ * already carry it, one per target, so a single aggregate would only duplicate or conflict with them. */
 function rollup(repos) {
   const withSnapshot = repos.filter((r) => r.status.lastSnapshot);
   const totalSize = withSnapshot.reduce((n, r) => n + (r.status.lastSnapshot.stats?.totalSize ?? 0), 0);
@@ -56,18 +60,56 @@ function rollup(repos) {
     (best, r) => (!best || r.status.lastSnapshot.startTime > best ? r.status.lastSnapshot.startTime : best),
     null,
   );
-  const anyOverdue = repos.some((r) => r.status.overdue);
-  const allPaused = repos.length > 0 && repos.every((r) => r.status.status === "PAUSED");
-  const anyUploading = repos.some((r) => r.status.status === "UPLOADING" || r.status.status === "PENDING");
-  return { totalSize: withSnapshot.length ? totalSize : undefined, newest, anyOverdue, allPaused, anyUploading };
+  return { totalSize: withSnapshot.length ? totalSize : undefined, newest };
+}
+
+/** green = fresh success, yellow = informational (paused/deferred/never-yet-snapshotted/checked-unchanged),
+ * red = an actual problem (overdue). Drives both a chip's dot color and its tooltip text below. */
+function chipKind(s) {
+  if (s.overdue) {
+    return "err";
+  }
+  if (s.status === "PAUSED" || s.deferredReason || (s.lastSnapshot && s.lastRun && s.lastRunUnchanged)) {
+    return "warn";
+  }
+  return s.lastSnapshot ? "ok" : "warn";
+}
+
+function chipStatusDetail(s) {
+  if (s.status === "PAUSED") {
+    return "Paused";
+  }
+  if (s.overdue) {
+    return "Overdue";
+  }
+  if (s.deferredReason) {
+    return "Deferred — " + s.deferredReason;
+  }
+  if (s.lastSnapshot && s.lastRun && s.lastRunUnchanged) {
+    return "Checked, unchanged";
+  }
+  return s.lastSnapshot ? "Up to date" : "No snapshot yet";
+}
+
+/** The one, always-present way to see a Target's own history -- history is per-target (each one is an
+ * independent repository), so this always carries repoID, never just the source alone. */
+function ViewSnapshotsButton({ source, repoID }) {
+  return (
+    <Button as={FromLink} size="sm" variant="secondary" to={historyUrl(source, repoID)} data-testid="view-snapshots">
+      View Snapshots
+    </Button>
+  );
 }
 
 function SourceActions({ status, source, repoID, onStart, onCancel, onVerify, verifyRunning, base2 }) {
   switch (status.status) {
     case "PENDING":
       return (
-        <span title="Starts after the previous snapshot finishes">
-          <Spinner animation="border" size="sm" variant="secondary" data-testid="snapshot-pending" /> Pending
+        <span className="nx-inline">
+          <span title="Starts after the previous snapshot finishes">
+            <Spinner animation="border" size="sm" variant="secondary" data-testid="snapshot-pending" /> Pending
+          </span>
+          <ViewSnapshotsButton source={source} repoID={repoID} />
         </span>
       );
     case "UPLOADING":
@@ -81,6 +123,7 @@ function SourceActions({ status, source, repoID, onStart, onCancel, onVerify, ve
           <Button size="sm" variant="secondary" onClick={() => onCancel(source, repoID)}>
             Cancel
           </Button>
+          <ViewSnapshotsButton source={source} repoID={repoID} />
         </span>
       );
     default:
@@ -106,7 +149,7 @@ function SourceActions({ status, source, repoID, onStart, onCancel, onVerify, ve
                   : "Read back this source's latest snapshot to confirm it's intact"
               }
               disabled={verifyRunning}
-              onClick={() => onVerify(status)}
+              onClick={() => onVerify(status, repoID)}
             >
               Verify
             </Button>
@@ -114,15 +157,32 @@ function SourceActions({ status, source, repoID, onStart, onCancel, onVerify, ve
           <Button size="sm" variant="secondary" data-testid="snapshot-now" onClick={() => onStart(source, repoID)}>
             Snapshot now
           </Button>
+          <ViewSnapshotsButton source={source} repoID={repoID} />
         </span>
       );
   }
 }
 
+/** The defined policy of this source on one of its already-assigned targets, or {} if none has one --
+ * the seed for a newly-assigned target, so it starts from what the user already configured instead of
+ * silently falling through to that target's own independent defaults. Tries each existing target in
+ * turn since not every one necessarily has an explicit override. */
+async function copyPolicyFrom(existingRepoIds, source) {
+  const qs = sourceQueryStringParams(source);
+  for (const repoID of existingRepoIds) {
+    try {
+      const r = await api.get(repoPath(repoID, "/api/v1/policy") + "?" + qs);
+      return r.data;
+    } catch {
+      // no defined policy there, or some other failure -- try the next target
+    }
+  }
+  return {};
+}
+
 /** Lets the user add or remove repos for an already-created source. Removing one asks keep-or-delete,
  * since (unlike New Source's checklist) there is real data at stake once a repo is already assigned. */
-function AssignReposDialog({ group, onClose, onSaved }) {
-  const repos = useLoad(loadRepos, []);
+function AssignReposDialog({ group, repos, onClose, onSaved }) {
   const original = useMemo(() => group.repos.map((r) => r.repoId), [group]);
   const [selected, setSelected] = useState(original);
   const [removals, setRemovals] = useState(null); // ids to remove, once Save finds some -- asks keep/delete
@@ -133,22 +193,22 @@ function AssignReposDialog({ group, onClose, onSaved }) {
 
   const added = selected.filter((id) => !original.includes(id));
 
-  const apply = (removedIds, keepSnapshots) => {
+  const apply = async (removedIds, keepSnapshots) => {
     setBusy(true);
     setError(null);
-    Promise.all([
-      ...added.map((id) => createSource(id, { path: group.source.path, createSnapshot: false, policy: {} })),
-      ...removedIds.map((id) => unassignSource(id, group.source, keepSnapshots)),
-    ])
-      .then(() => {
-        onSaved();
-        onClose();
-      })
-      .catch((e) => {
-        setBusy(false);
-        setRemovals(null);
-        setError(errorMessage(e));
-      });
+    try {
+      const seedPolicy = added.length > 0 ? await copyPolicyFrom(original, group.source) : {};
+      await Promise.all([
+        ...added.map((id) => createSource(id, { path: group.source.path, createSnapshot: false, policy: seedPolicy })),
+        ...removedIds.map((id) => unassignSource(id, group.source, keepSnapshots)),
+      ]);
+      onSaved();
+      onClose();
+    } catch (e) {
+      setBusy(false);
+      setRemovals(null);
+      setError(errorMessage(e));
+    }
   };
 
   const save = () => {
@@ -161,7 +221,7 @@ function AssignReposDialog({ group, onClose, onSaved }) {
   };
 
   if (removals) {
-    const names = removals.map((id) => repos.data?.find((r) => r.id === id)?.displayName || id);
+    const names = removals.map((id) => repos.find((r) => r.id === id)?.displayName || id);
     return (
       <Modal show onHide={() => !busy && setRemovals(null)}>
         <Modal.Header closeButton>
@@ -197,7 +257,7 @@ function AssignReposDialog({ group, onClose, onSaved }) {
     <Modal show onHide={onClose}>
       <Modal.Header closeButton>
         <Modal.Title as="h2" className="fs-5">
-          Edit repositories for {group.source.path}
+          Manage targets for {group.source.path}
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
@@ -207,11 +267,16 @@ function AssignReposDialog({ group, onClose, onSaved }) {
           </Notice>
         )}
         <div className="nx-stack">
-          {(repos.data ?? []).map((r) => (
+          {repos.map((r) => (
             <Form.Check
               key={r.id}
               id={"assign-repo-" + r.id}
-              label={r.displayName || r.id}
+              label={
+                <span style={{ display: "flex", flexDirection: "column" }}>
+                  <span>{r.displayName || r.id}</span>
+                  {r.description && <span className="nx-muted small">{r.description}</span>}
+                </span>
+              }
               checked={selected.includes(r.id)}
               onChange={() => toggle(r.id)}
               data-testid={"assign-repo-check-" + r.id}
@@ -234,6 +299,13 @@ function AssignReposDialog({ group, onClose, onSaved }) {
 export function Snapshots() {
   const prefs = use(UIPreferencesContext);
   const state = useLoad(loadAllSources, [], { refreshMs: 3000 });
+  // the full registry, not just the repos a source happens to be assigned to -- Manage Targets' checklist
+  // needs every registered target, and chip tooltips need each one's connection description.
+  const repos = useLoad(loadRepos, []);
+  const repoDescriptions = useMemo(
+    () => Object.fromEntries((repos.data ?? []).map((r) => [r.id, r.description])),
+    [repos.data],
+  );
   const [owner, setOwner] = useState(prefs.defaultSnapshotViewAll ? ALL : LOCAL);
   const [failures, setFailures] = useState(null);
   const [message, setMessage] = useState(null);
@@ -272,7 +344,7 @@ export function Snapshots() {
 
   const startVerify = (mode, percent) => {
     setVerifyBusy(true);
-    verifySnapshots([verifying.lastSnapshot.id], mode, percent)
+    verifySnapshots([verifying.status.lastSnapshot.id], mode, percent, verifying.repoID)
       .then((r) => {
         setVerifying(null);
         setMessage({
@@ -387,7 +459,7 @@ export function Snapshots() {
                     <tr>
                       <th>Folder</th>
                       {showOwner && <th>Owner</th>}
-                      <th ref={repoColRef}>Repositories</th>
+                      <th ref={repoColRef}>Targets</th>
                       <th className="end">Logical size</th>
                       <th>Last snapshot</th>
                       <th className="end">Actions</th>
@@ -421,11 +493,26 @@ export function Snapshots() {
                             </td>
                             {showOwner && <td>{ownerName(g.source)}</td>}
                             <td>
-                              {g.repos.map((repo) => (
-                                <span key={repo.repoId} className="nx-chip">
-                                  {repo.displayName || repo.repoId}
+                              {g.repos.length === 0 ? (
+                                <span className="nx-chip nx-chip-unset" title="No target assigned yet">
+                                  unset
                                 </span>
-                              ))}
+                              ) : (
+                                g.repos.map((repo) => {
+                                  const name = repo.displayName || repo.repoId;
+                                  const conn = repoDescriptions[repo.repoId];
+                                  return (
+                                    <span
+                                      key={repo.repoId}
+                                      className={"nx-chip nx-chip-" + chipKind(repo.status)}
+                                      title={`${name}${conn ? " — " + conn : ""}\n${chipStatusDetail(repo.status)}`}
+                                    >
+                                      <span className="nx-chip-dot" aria-hidden="true" />
+                                      {name}
+                                    </span>
+                                  );
+                                })
+                              )}
                             </td>
                             <td className="end">
                               {r.totalSize !== undefined ? (
@@ -446,15 +533,11 @@ export function Snapshots() {
                               )}
                             </td>
                             <td>
-                              <span className="nx-inline">
-                                {r.newest ? (
-                                  <DateTimeText value={r.newest} ago />
-                                ) : (
-                                  <span className="nx-muted">none yet</span>
-                                )}
-                                {r.allPaused && <StatusBadge kind="warning">paused</StatusBadge>}
-                                {!r.allPaused && r.anyOverdue && <StatusBadge kind="error">overdue</StatusBadge>}
-                              </span>
+                              {r.newest ? (
+                                <DateTimeText value={r.newest} ago />
+                              ) : (
+                                <span className="nx-muted">none yet</span>
+                              )}
                             </td>
                             <td className="end" onClick={(e) => e.stopPropagation()}>
                               <Button
@@ -463,7 +546,7 @@ export function Snapshots() {
                                 data-testid="edit-assignment"
                                 onClick={() => setAssigning(g)}
                               >
-                                Edit assignment
+                                Manage Targets
                               </Button>
                             </td>
                           </tr>
@@ -478,7 +561,7 @@ export function Snapshots() {
                                   >
                                     <thead>
                                       <tr>
-                                        <th>Repository</th>
+                                        <th>Target</th>
                                         <th className="end">Logical size</th>
                                         <th>Last snapshot</th>
                                         <th>Last verify</th>
@@ -536,7 +619,7 @@ export function Snapshots() {
                                                   <DateTimeText value={v.finishedAt} ago title={verifyTip(v)} />
                                                   {supersededSince && (
                                                     <FromLink
-                                                      to={historyUrl(g.source)}
+                                                      to={historyUrl(g.source, repo.repoId)}
                                                       title={`Checked the snapshot that was then latest, from ${formatLongDateTime(v.finishedAt)} -- a newer snapshot has been taken since`}
                                                     >
                                                       <StatusBadge kind="ok">{"★"}</StatusBadge>
@@ -553,7 +636,7 @@ export function Snapshots() {
                                                 base2={base2}
                                                 onStart={(src, id) => act(startSnapshot(src, id), "Not started: ")}
                                                 onCancel={(src, id) => act(cancelSnapshot(src, id), "Not cancelled: ")}
-                                                onVerify={setVerifying}
+                                                onVerify={(status, repoID) => setVerifying({ status, repoID })}
                                                 verifyRunning={(verified[s.lastSnapshot?.id]?.running?.length ?? 0) > 0}
                                               />
                                             </td>
@@ -581,7 +664,12 @@ export function Snapshots() {
         <VerifyDialog count={1} busy={verifyBusy} onStart={startVerify} onCancel={() => setVerifying(null)} />
       )}
       {assigning && (
-        <AssignReposDialog group={assigning} onClose={() => setAssigning(null)} onSaved={state.refresh} />
+        <AssignReposDialog
+          group={assigning}
+          repos={repos.data ?? []}
+          onClose={() => setAssigning(null)}
+          onSaved={state.refresh}
+        />
       )}
     </Page>
   );

@@ -162,7 +162,7 @@ export function SnapshotCreate() {
           text:
             failed.length === targets.length
               ? "Not started: " + errorMessage(failed[0].reason)
-              : `Started in ${targets.length - failed.length} of ${targets.length} repositories. Failed: ${names.join(", ")} (${errorMessage(failed[0].reason)})`,
+              : `Started in ${targets.length - failed.length} of ${targets.length} targets. Failed: ${names.join(", ")} (${errorMessage(failed[0].reason)})`,
         });
       });
     });
@@ -215,7 +215,7 @@ export function SnapshotCreate() {
         </div>
       </Panel>
       {ready && showRepoChecklist && (
-        <Panel title="Repositories">
+        <Panel title="Targets">
           <Field label="Assign this source to">
             {() => (
               <div className="nx-stack">

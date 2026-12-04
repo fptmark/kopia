@@ -46,7 +46,7 @@ function bsTheme(theme) {
 
 function Shell() {
   const { theme } = use(UIPreferencesContext);
-  const [repo, setRepo] = useState({ connected: false, description: "" });
+  const [repo, setRepo] = useState({ connected: false, description: "", targetName: "" });
   const [running, setRunning] = useState(0);
 
   // Bootstrap's own [data-bs-theme] rules are what color a Modal, but a Modal portals to document.body,
@@ -58,14 +58,24 @@ function Shell() {
 
   // The nav needs to know whether ANY registered repo is connected -- not just the legacy one -- so that
   // a multi-repo server whose only connected repo is a non-default one still shows Sources/Files/etc.
+  //
+  // The topbar indicator itself is still a pre-multi-target holdover: it only ever shows the legacy
+  // repo's own status/description, with no notion of "which of N targets" once a source has more than
+  // one. A fuller redesign (e.g. "{N} targets") is a separate, later decision -- this just stops it from
+  // substituting a target's description for its name, same as everywhere else a target appears.
   const refreshRepo = useCallback(() => {
     Promise.all([
       api.get("/api/v1/repo/status").catch(() => ({ data: {} })),
       loadRepos().catch(() => []),
     ]).then(([status, repos]) => {
       const anyConnected = !!status.data.connected || repos.some((r) => r.connected);
+      const legacy = repos.find((r) => r.connected);
       setAnyRepoConnected(anyConnected);
-      setRepo({ connected: anyConnected, description: status.data.description || "" });
+      setRepo({
+        connected: anyConnected,
+        description: status.data.description || "",
+        targetName: legacy?.displayName || "",
+      });
     });
   }, []);
 
@@ -121,7 +131,11 @@ function Shell() {
                 </NavLink>
               ))}
             </div>
-            <span className="nx-repo">{repo.description}</span>
+            <span className="nx-repo">
+              {repo.targetName && <strong>{repo.targetName}</strong>}
+              {repo.targetName && repo.description && " — "}
+              {repo.description}
+            </span>
           </div>
         </nav>
         <main className="nx-shell">

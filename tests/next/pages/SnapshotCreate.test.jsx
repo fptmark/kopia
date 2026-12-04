@@ -148,7 +148,7 @@ describe("SnapshotCreate page", () => {
     fireEvent.click(screen.getByTestId("repo-check-offsite"));
     fireEvent.click(screen.getByTestId("snapshot-now"));
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Started in 1 of 2 repositories"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Started in 1 of 2 targets"));
     expect(screen.getByRole("alert")).toHaveTextContent("offsite");
   });
 

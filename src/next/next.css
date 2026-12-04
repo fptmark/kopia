@@ -574,6 +574,32 @@ a.nx-chip:hover {
   font-weight: 700;
 }
 
+/* a target chip's health dot: green/yellow/red, same meaning as the dot colors everywhere else in the
+ * app -- reuses .nx-badge's own success/warning/danger tokens rather than inventing new ones */
+.nx-chip-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  margin-right: 0.35rem;
+  flex: none;
+}
+.nx-chip-ok .nx-chip-dot {
+  background: var(--bs-success);
+}
+.nx-chip-warn .nx-chip-dot {
+  background: var(--bs-warning);
+}
+.nx-chip-err .nx-chip-dot {
+  background: var(--bs-danger);
+}
+/* no target assigned yet -- a dashed outline instead of a dot, so an empty state reads as "nothing set",
+ * not as a fourth status color */
+.nx-chip-unset {
+  border-style: dashed;
+  color: var(--nx-muted);
+}
+
 /* a button that reads as inline text (table cells, etc.), not a full Bootstrap button */
 .nx-link-button {
   padding: 0;

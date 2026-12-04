@@ -89,7 +89,8 @@ describe("Snapshots page", () => {
   it("marks a snapshot that is overdue and shows only the local owner by default", async () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("/Applications")).toBeInTheDocument());
-    expect(screen.getByText("overdue")).toBeInTheDocument();
+    const chip = screen.getByText("Default", { selector: ".nx-chip-err" });
+    expect(chip).toHaveAttribute("title", expect.stringContaining("Overdue"));
     expect(screen.queryByText("/Other")).not.toBeInTheDocument();
   });
 
@@ -159,7 +160,8 @@ describe("Snapshots page", () => {
     fireEvent.change(screen.getByLabelText("Owner"), { target: { value: "all" } });
     expect(setAll).toHaveBeenCalledWith(true);
     expect(screen.getByText("/Other")).toBeInTheDocument();
-    expect(screen.getByText("paused")).toBeInTheDocument();
+    const chip = screen.getByText("Default", { selector: ".nx-chip-warn" });
+    expect(chip).toHaveAttribute("title", expect.stringContaining("Paused"));
     expect(screen.getByText("you@mac")).toBeInTheDocument();
   });
 
@@ -309,6 +311,53 @@ describe("Snapshots page", () => {
           expect.stringContaining("/api/v1/repos/default/sources/unassign"),
           expect.objectContaining({ keepSnapshots: true }),
         ),
+      );
+    });
+
+    it("seeds a newly-added target's policy from an already-assigned target, instead of starting empty", async () => {
+      const existingPolicy = { retention: { keepLatest: 3 } };
+      axios.get.mockImplementation((url) => {
+        if (url.includes("/api/v1/repos/default/policy")) {
+          return Promise.resolve({ data: existingPolicy });
+        }
+        if (url.includes("/api/v1/repos")) {
+          return Promise.resolve({
+            data: { repos: [{ id: "default", displayName: "Default" }, { id: "offsite", displayName: "Offsite" }] },
+          });
+        }
+        return Promise.resolve({ data: sources() });
+      });
+      renderPage();
+      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+
+      fireEvent.click(screen.getAllByTestId("edit-assignment")[0]);
+      await waitFor(() => expect(screen.getByTestId("assign-repo-check-offsite")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("assign-repo-check-offsite"));
+      fireEvent.click(screen.getByTestId("assign-save"));
+
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining("/api/v1/repos/offsite/sources"),
+          expect.objectContaining({ policy: existingPolicy }),
+        ),
+      );
+    });
+  });
+
+  describe("target chips", () => {
+    it("shows a dashed 'unset' chip when a source has no target assigned", async () => {
+      axios.get.mockResolvedValue({ data: sources({ sources: [{ source: src("/srv/cache"), repos: [] }] }) });
+      renderPage();
+      await waitFor(() => expect(screen.getByText("/srv/cache")).toBeInTheDocument());
+      expect(screen.getByText("unset")).toHaveClass("nx-chip-unset");
+    });
+
+    it("offers View Snapshots per target, scoped to that target's own history", async () => {
+      renderPage();
+      await expand("/Users/me");
+      expect(screen.getByTestId("view-snapshots")).toHaveAttribute(
+        "href",
+        expect.stringContaining("/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme&repo=default"),
       );
     });
   });

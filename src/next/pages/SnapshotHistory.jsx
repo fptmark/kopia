@@ -7,6 +7,7 @@ import { errorMessage } from "../api";
 import { snapshotBrowse } from "../browse";
 import { formatDate, formatSizeChange } from "../format";
 import { useLoad } from "../hooks";
+import { loadRepos } from "../repos";
 import {
   deleteSnapshots,
   editSnapshots,
@@ -64,6 +65,11 @@ export function SnapshotHistory() {
   const navigate = useNavigate();
   const prefs = use(UIPreferencesContext);
   const source = useMemo(() => sourceFromSearch(location.search), [location.search]);
+  // which Target this history belongs to -- each one has its own, independent snapshot store, so this is
+  // never ambiguous for a source assigned to more than one.
+  const repoID = useMemo(() => new URLSearchParams(location.search).get("repo") || undefined, [location.search]);
+  const repos = useLoad(loadRepos, [], { enabled: !!repoID });
+  const targetName = repoID ? repos.data?.find((r) => r.id === repoID)?.displayName || repoID : undefined;
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState({});
   const [message, setMessage] = useState(null);
@@ -76,13 +82,16 @@ export function SnapshotHistory() {
   const [verifying, setVerifying] = useState(false);
   const [verifyFailed, setVerifyFailed] = useState(null);
 
-  const state = useLoad(() => loadHistory(source, showAll), [source, showAll]);
-  const stats = useLoad(() => loadStorageStats(source), [source, state.data]);
+  const state = useLoad(() => loadHistory(source, showAll, repoID), [source, showAll, repoID]);
+  const stats = useLoad(() => loadStorageStats(source, repoID), [source, repoID, state.data]);
 
   const snapshots = useMemo(() => newestFirst(state.data?.snapshots), [state.data]);
   const ids = useMemo(() => snapshots.map((s) => s.id), [snapshots]);
   // checked every two seconds so a verification that is running shows its progress and its result
-  const verif = useLoad(() => loadVerifications(ids), [ids.join(",")], { enabled: ids.length > 0, refreshMs: 2000 });
+  const verif = useLoad(() => loadVerifications(ids, repoID), [ids.join(","), repoID], {
+    enabled: ids.length > 0,
+    refreshMs: 2000,
+  });
   const verified = useMemo(() => groupVerifications(verif.data), [verif.data]);
   const statById = useMemo(() => Object.fromEntries((stats.data?.snapshots ?? []).map((s) => [s.id, s])), [stats.data]);
   const stored = (stats.data?.snapshots ?? []).reduce((n, s) => n + s.newBytes, 0);
@@ -100,6 +109,7 @@ export function SnapshotHistory() {
       source,
       chosen.map((s) => s.id),
       alsoSource,
+      repoID,
     )
       .then(() => {
         if (alsoSource) {
@@ -121,7 +131,7 @@ export function SnapshotHistory() {
 
   const saveEdit = (req) => {
     setBusy(true);
-    editSnapshots(req)
+    editSnapshots(req, repoID)
       .then(() => {
         setEdit(null);
         state.reload();
@@ -136,6 +146,7 @@ export function SnapshotHistory() {
       chosen.map((s) => s.id),
       mode,
       percent,
+      repoID,
     )
       .then((r) => {
         const n = r.started.length;
@@ -296,6 +307,11 @@ export function SnapshotHistory() {
       <Loaded state={state}>
         {(d) => (
           <>
+            {targetName && (
+              <div className="nx-muted" data-testid="history-target">
+                Target: {targetName}
+              </div>
+            )}
             <Panel>
               <Stats data-testid="history-summary">
                 <Stat

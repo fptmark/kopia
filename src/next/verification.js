@@ -1,13 +1,15 @@
 import { api } from "./api";
+import { repoPath } from "./repository";
 
-/** Queues a read-back of each snapshot. mode: "new" (the data each added), "sample" (percent of the files) or "full". */
-export function verifySnapshots(snapshotIds, mode, percent) {
-  return api.post("/api/v1/snapshots/verify", { snapshotIds, mode, percent }).then((r) => r.data);
+/** Queues a read-back of each snapshot. mode: "new" (the data each added), "sample" (percent of the files) or "full".
+ * repoID is which Target's snapshots these ids belong to -- each one is its own, independent repository. */
+export function verifySnapshots(snapshotIds, mode, percent, repoID) {
+  return api.post(repoPath(repoID, "/api/v1/snapshots/verify"), { snapshotIds, mode, percent }).then((r) => r.data);
 }
 
 /** What is known about the health of these snapshots: {verifications: [...], running: [...]}. */
-export function loadVerifications(snapshotIds) {
-  return api.post("/api/v1/snapshots/verifications", { snapshotIds }).then((r) => r.data);
+export function loadVerifications(snapshotIds, repoID) {
+  return api.post(repoPath(repoID, "/api/v1/snapshots/verifications"), { snapshotIds }).then((r) => r.data);
 }
 
 /**

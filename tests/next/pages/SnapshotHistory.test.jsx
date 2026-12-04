@@ -37,22 +37,25 @@ function Where() {
   return <div data-testid="where">{l.pathname + l.search}</div>;
 }
 
-function serve({ list = history(THREE), stats = { snapshots: [] } } = {}) {
+function serve({ list = history(THREE), stats = { snapshots: [] }, repos = null } = {}) {
   axios.get.mockImplementation((url) => {
-    if (url.startsWith("/api/v1/snapshots/storage-stats")) {
+    if (url.startsWith("/api/v1/repos") && !url.includes("/snapshots") && !url.includes("/policy")) {
+      return Promise.resolve({ data: { repos: repos ?? [] } });
+    }
+    if (url.includes("/storage-stats")) {
       return stats instanceof Error ? Promise.reject(stats) : Promise.resolve({ data: stats });
     }
     return Promise.resolve({ data: list });
   });
 }
 
-const renderPage = () => {
+const renderPage = (query = "userName=me&host=mac&path=%2FUsers%2Fme") => {
   const router = createMemoryRouter(
     [
       { path: "/snapshots/single-source", element: <SnapshotHistory /> },
       { path: "*", element: <Where /> },
     ],
-    { initialEntries: ["/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme"] },
+    { initialEntries: ["/snapshots/single-source?" + query] },
   );
   return render(
     <UIPreferencesContext.Provider value={{ pageSize: 25, bytesStringBase2: false }}>
@@ -418,6 +421,28 @@ describe("SnapshotHistory", () => {
       fireEvent.click(screen.getByLabelText("Verify files"));
       fireEvent.change(screen.getByLabelText("Percent of files"), { target: { value: "0" } });
       expect(screen.getByTestId("confirm")).toBeDisabled();
+    });
+  });
+
+  describe("repo scoping", () => {
+    it("scopes every call to the target named in ?repo=, and names it on the page", async () => {
+      serve({ repos: [{ id: "offsite", displayName: "Offsite S3" }] });
+      renderPage("userName=me&host=mac&path=%2FUsers%2Fme&repo=offsite");
+
+      await waitFor(() => expect(screen.getByTestId("history-target")).toHaveTextContent("Offsite S3"));
+      expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/offsite/snapshots?"));
+      await waitFor(() =>
+        expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/offsite/snapshots/storage-stats?")),
+      );
+    });
+
+    it("has no target name or scoping when ?repo= is absent, same as before", async () => {
+      serve();
+      renderPage();
+      await waitFor(() => expect(screen.getByTestId("history-summary")).toBeInTheDocument());
+      expect(screen.queryByTestId("history-target")).not.toBeInTheDocument();
+      expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("/api/v1/snapshots?"));
+      expect(axios.get).not.toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/"));
     });
   });
 });

@@ -91,21 +91,29 @@ export function newestFirst(snapshots) {
   return [...(snapshots ?? [])].sort((a, b) => new Date(b.startTime) - new Date(a.startTime));
 }
 
-export function loadHistory(source, all) {
-  return api.get("/api/v1/snapshots?" + sourceQueryStringParams(source) + (all ? "&all=1" : "")).then((r) => r.data);
+export function loadHistory(source, all, repoID) {
+  return api
+    .get(repoPath(repoID, "/api/v1/snapshots") + "?" + sourceQueryStringParams(source) + (all ? "&all=1" : ""))
+    .then((r) => r.data);
 }
 
 /** What each snapshot added to the repository: {snapshots: [{id, newBytes, newFiles, newDirs}]}. */
-export function loadStorageStats(source) {
-  return api.get("/api/v1/snapshots/storage-stats?" + sourceQueryStringParams(source)).then((r) => r.data);
+export function loadStorageStats(source, repoID) {
+  return api
+    .get(repoPath(repoID, "/api/v1/snapshots/storage-stats") + "?" + sourceQueryStringParams(source))
+    .then((r) => r.data);
 }
 
-export function deleteSnapshots(source, ids, deleteSourceAndPolicy = false) {
-  return api.post("/api/v1/snapshots/delete", { source, snapshotManifestIds: ids, deleteSourceAndPolicy });
+export function deleteSnapshots(source, ids, deleteSourceAndPolicy = false, repoID) {
+  return api.post(repoPath(repoID, "/api/v1/snapshots/delete"), {
+    source,
+    snapshotManifestIds: ids,
+    deleteSourceAndPolicy,
+  });
 }
 
-export function editSnapshots(req) {
-  return api.post("/api/v1/snapshots/edit", req);
+export function editSnapshots(req, repoID) {
+  return api.post(repoPath(repoID, "/api/v1/snapshots/edit"), req);
 }
 
 /**
@@ -120,9 +128,11 @@ export function sizeJump(size, previousSize) {
   return Math.abs(diff) < 100e6 || Math.abs(diff) / previousSize < 0.25 ? null : diff;
 }
 
-/** Where the history of one source is shown. */
-export const historyUrl = (source) => "/snapshots/single-source?" + sourceQueryStringParams(source);
+/** Where the history of one source is shown -- repoID is which Target's own history, since each one has
+ * an independent snapshot store; omitted, this is ambiguous for a source assigned to more than one. */
+export const historyUrl = (source, repoID) =>
+  "/snapshots/single-source?" + sourceQueryStringParams(source) + (repoID ? "&repo=" + encodeURIComponent(repoID) : "");
 
-export function loadDiff(from, to) {
-  return api.get("/api/v1/snapshots/diff", { params: { from, to } }).then((r) => r.data);
+export function loadDiff(from, to, repoID) {
+  return api.get(repoPath(repoID, "/api/v1/snapshots/diff"), { params: { from, to } }).then((r) => r.data);
 }
