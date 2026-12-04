@@ -152,6 +152,20 @@ describe("SnapshotCreate page", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("offsite");
   });
 
+  it("saves the source without snapshotting it via the page's top-right Save button", async () => {
+    mockApi();
+    renderPage();
+    await typePath();
+
+    fireEvent.click(screen.getByTestId("button-save"));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        "/api/v1/repos/default/sources",
+        expect.objectContaining({ path: "/Users/me", createSnapshot: false }),
+      ),
+    );
+  });
+
   it("resolves the path against a connected repo when the legacy default one is disconnected", async () => {
     mockApi({
       repos: [

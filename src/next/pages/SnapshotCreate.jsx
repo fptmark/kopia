@@ -90,6 +90,9 @@ export function SnapshotCreate() {
   const [estimate, setEstimate] = useState(null);
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Set true right before navigating away on success, so Page's unsaved-changes guard (which would
+  // otherwise see a resolved path as still "dirty") doesn't ask to confirm leaving a page that just saved.
+  const [submitted, setSubmitted] = useState(false);
   const repos = useLoad(loadRepos, []);
   // which repos to assign this source to -- defaults to the legacy/default repo only, so a single-repo
   // setup behaves exactly as before; the user opts in to additional repos explicitly.
@@ -143,12 +146,13 @@ export function SnapshotCreate() {
         .catch((e) => setMessage({ kind: "error", text: "Estimate not started: " + errorMessage(e) })),
     );
 
-  const snapshotNow = () =>
+  const submit = (createSnapshot) =>
     withPolicy((policy) => {
       setBusy(true);
+      setSubmitted(true);
       const targets = selectedRepoIds?.length ? selectedRepoIds : ["default"];
       return Promise.allSettled(
-        targets.map((repoID) => createSource(repoID, { path: source.path, createSnapshot: true, policy })),
+        targets.map((repoID) => createSource(repoID, { path: source.path, createSnapshot, policy })),
       ).then((results) => {
         const failed = results.filter((r) => r.status === "rejected");
         if (failed.length === 0) {
@@ -156,6 +160,7 @@ export function SnapshotCreate() {
           return;
         }
         setBusy(false);
+        setSubmitted(false);
         const names = targets.filter((_, i) => results[i].status === "rejected");
         setMessage({
           kind: "error",
@@ -167,11 +172,23 @@ export function SnapshotCreate() {
       });
     });
 
+  const snapshotNow = () => submit(true);
+  const onSave = () => submit(false);
+
   const ready = !!source?.path;
   const showRepoChecklist = (repos.data?.length ?? 0) > 1 && selectedRepoIds !== null;
+  const targetsValid = !showRepoChecklist || selectedRepoIds.length > 0;
+  const dirty = !submitted && !busy && ready && targetsValid;
+  const saveDisabledReason = !ready ? "Enter a path first" : !targetsValid ? "Pick at least one target" : undefined;
 
   return (
-    <Page title="New source" trail={[{ label: "Sources", to: "/snapshots" }]}>
+    <Page
+      title="New source"
+      trail={[{ label: "Sources", to: "/snapshots" }]}
+      dirty={dirty}
+      onSave={onSave}
+      saveDisabledReason={saveDisabledReason}
+    >
       {message && (
         <Notice kind={message.kind} onClose={() => setMessage(null)}>
           {message.text}
@@ -206,7 +223,7 @@ export function SnapshotCreate() {
           </Button>
           <Button
             variant="primary"
-            disabled={!ready || busy || (showRepoChecklist && selectedRepoIds.length === 0)}
+            disabled={!ready || busy || !targetsValid}
             onClick={snapshotNow}
             data-testid="snapshot-now"
           >
