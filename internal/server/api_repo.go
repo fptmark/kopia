@@ -209,7 +209,7 @@ func handleRepoConnect(ctx context.Context, rc requestContext) (any, *apiError) 
 			}
 
 			return connectAndOpen(ctx, req.Storage, req.Password, connOpts, opts)
-		}, false)
+		}, false, false)
 	if err != nil {
 		return nil, repoErrorToAPIError(err)
 	}

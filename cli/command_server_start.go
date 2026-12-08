@@ -369,7 +369,7 @@ func (c *commandServerStart) initRepositoriesPossiblyAsync(ctx context.Context, 
 		go func(entry taskstore.RegisteredRepo) {
 			defer wg.Done()
 
-			_, err := srv.InitRepositoryAsync(ctx, entry.ID, "Open", initialize, !c.asyncRepoConnect)
+			_, err := srv.InitRepositoryAsync(ctx, entry.ID, "Open", initialize, !c.asyncRepoConnect, c.asyncRepoConnect)
 			if err == nil {
 				return
 			}

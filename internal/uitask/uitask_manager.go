@@ -78,6 +78,19 @@ type TaskFunc func(ctx context.Context, ctrl Controller) error
 // Run executes the provided task in the current goroutine while allowing it to be externally examined and
 // canceled. id is the connected-repo id this task runs against (see Info.RepoID).
 func (m *Manager) Run(ctx context.Context, id, kind, description string, task TaskFunc) error {
+	return m.run(ctx, id, kind, description, task, true)
+}
+
+// RunRetryingIndefinitely behaves like Run, except it does not arm the storage-stall watchdog. Use it only
+// for a task whose TaskFunc already retries forever until its own context is canceled (see
+// RetryInitRepository) -- the generic watchdog has no way to tell that apart from a stuck task, and would
+// otherwise cancel the retry loop itself after stallTimeout(), permanently abandoning it with no automatic
+// way to resume short of a full server restart.
+func (m *Manager) RunRetryingIndefinitely(ctx context.Context, id, kind, description string, task TaskFunc) error {
+	return m.run(ctx, id, kind, description, task, false)
+}
+
+func (m *Manager) run(ctx context.Context, id, kind, description string, task TaskFunc, watchForStall bool) error {
 	r := &runningTaskInfo{
 		Info: Info{
 			RepoID:      id,
@@ -101,8 +114,10 @@ func (m *Manager) Run(ctx context.Context, id, kind, description string, task Ta
 	reporter := taskprogress.New(r.ReportProgressInfo)
 	ctx = taskprogress.WithReporter(ctx, reporter)
 
-	stopWatchdog := m.watchForStall(r.TaskID, reporter)
-	defer stopWatchdog()
+	if watchForStall {
+		stopWatchdog := m.watchForStall(r.TaskID, reporter)
+		defer stopWatchdog()
+	}
 
 	err := task(ctx, r)
 

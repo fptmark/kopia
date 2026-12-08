@@ -153,6 +153,29 @@ func TestRunWithoutStallTimeoutUsesTheDefault(t *testing.T) {
 	require.Equal(t, defaultStallTimeout, m.stallTimeout())
 }
 
+// TestRunRetryingIndefinitelyIsNotCanceledByAStall is the regression test for a disconnected repo staying
+// disconnected forever: InitRepositoryAsync's retry-until-canceled Open task (see RetryInitRepository) must
+// survive well past StallTimeout, which TestRunCancelsATaskThatStalls shows an ordinary Run task does not.
+func TestRunRetryingIndefinitelyIsNotCanceledByAStall(t *testing.T) {
+	withShortStallPolling(t)
+
+	m := NewManager(false)
+	m.StallTimeout = func() time.Duration { return 20 * time.Millisecond }
+
+	err := m.RunRetryingIndefinitely(context.Background(), "r1", "Repository", "Open", func(ctx context.Context, ctrl Controller) error {
+		time.Sleep(100 * time.Millisecond) // well past StallTimeout, with no Reporter tick at all
+
+		return ctx.Err()
+	})
+
+	require.NoError(t, err)
+
+	tasks := m.ListTasks()
+	require.Len(t, tasks, 1)
+	require.Equal(t, StatusSuccess, tasks[0].Status)
+	require.Empty(t, tasks[0].CancelReason)
+}
+
 // TestWatchForStallStopsItsGoroutineWhenTheTaskFinishesNormally guards against a goroutine leak: a task that
 // finishes well within StallTimeout must not leave its watchdog goroutine running.
 func TestWatchForStallStopsItsGoroutineWhenTheTaskFinishesNormally(t *testing.T) {

@@ -1222,16 +1222,25 @@ func (s *Server) getInitRepositoryTaskID(id string) string {
 
 // InitRepositoryAsync starts a task that initializes the repository by invoking the provided callback
 // and initializes the repository when done. The initializer may return nil to indicate there
-// is no repository configured.
-func (s *Server) InitRepositoryAsync(ctx context.Context, id, mode string, initializer InitRepositoryFunc, wait bool) (string, error) {
+// is no repository configured. retriesIndefinitely must be true when initializer is (or wraps)
+// RetryInitRepository: such an initializer only ever gives up when ctx itself is canceled, so the task
+// runs via RunRetryingIndefinitely instead of Run, keeping the generic storage-stall watchdog from
+// mistaking that deliberate, unbounded retry loop for a stuck task and killing it after stallTimeout()
+// -- which would otherwise leave id disconnected until the whole server process restarts.
+func (s *Server) InitRepositoryAsync(ctx context.Context, id, mode string, initializer InitRepositoryFunc, wait, retriesIndefinitely bool) (string, error) {
 	var wg sync.WaitGroup
 
 	var taskID string
 
 	wg.Add(1)
 
+	run := s.taskmgr.Run
+	if retriesIndefinitely {
+		run = s.taskmgr.RunRetryingIndefinitely
+	}
+
 	//nolint:errcheck
-	go s.taskmgr.Run(ctx, id, "Repository", mode, func(ctx context.Context, ctrl uitask.Controller) error {
+	go run(ctx, id, "Repository", mode, func(ctx context.Context, ctrl uitask.Controller) error {
 		// we're still holding a lock, until wg.Done(), so no lock around this is needed.
 		taskID = ctrl.CurrentTaskID()
 		s.setInitRepositoryTaskID(id, taskID)
