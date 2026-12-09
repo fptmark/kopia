@@ -24,7 +24,7 @@ import { SetupRepositoryToken } from "./SetupRepositoryToken";
 import { SetupRepositoryWebDAV } from "./SetupRepositoryWebDAV";
 import { toAlgorithmOption } from "../utils/uiutil";
 
-const supportedProviders = [
+export const supportedProviders = [
   {
     provider: "filesystem",
     description: "Local Directory or NAS",

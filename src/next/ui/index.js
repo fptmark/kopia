@@ -17,4 +17,5 @@ export { FromLink } from "./FromLink";
 export { CliCommand } from "./CliCommand";
 export { HealthBanner } from "./HealthBanner";
 export { ExclusionDriftList, PatternVerdict } from "./ExclusionDrift";
+export { AddTargetDialog } from "./AddTargetDialog";
 export { VerifiedCell, VerifyDialog, VerifyModePicker, VerifyFailuresDialog, ProgressBit } from "./Verification";

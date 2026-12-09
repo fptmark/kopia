@@ -2,7 +2,6 @@ import React, { use, useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import InputGroup from "react-bootstrap/InputGroup";
-import Modal from "react-bootstrap/Modal";
 import Spinner from "react-bootstrap/Spinner";
 import { useLocation } from "react-router";
 import { SetupRepository } from "../../components/SetupRepository";
@@ -22,8 +21,9 @@ import {
   repoFacts,
   setRepoDescription,
 } from "../repository";
-import { addRepo, loadRepos, removeRepo, updateRepo } from "../repos";
+import { loadRepos, removeRepo, updateRepo } from "../repos";
 import {
+  AddTargetDialog,
   ConfirmDialog,
   CountText,
   ErrorState,
@@ -575,30 +575,8 @@ export function Repository() {
   );
   const [message, setMessage] = useState(null);
   const [adding, setAdding] = useState(false);
-  const [addForm, setAddForm] = useState({ id: "", displayName: "", configFile: "", password: "" });
-  const [addBusy, setAddBusy] = useState(false);
-  const [addError, setAddError] = useState(null);
   const [removeTarget, setRemoveTarget] = useState(null);
   const [removeBusy, setRemoveBusy] = useState(false);
-
-  const openAdd = () => {
-    setAddForm({ id: "", displayName: "", configFile: "", password: "" });
-    setAddError(null);
-    setAdding(true);
-  };
-
-  const submitAdd = () => {
-    setAddBusy(true);
-    setAddError(null);
-    addRepo(addForm)
-      .then(() => {
-        setAdding(false);
-        repos.reload();
-        shell.refreshRepo();
-      })
-      .catch((e) => setAddError(errorMessage(e)))
-      .finally(() => setAddBusy(false));
-  };
 
   const confirmRemove = () => {
     setRemoveBusy(true);
@@ -627,7 +605,7 @@ export function Repository() {
     <Page
       title="Targets"
       actions={
-        <Button variant="primary" size="sm" data-testid="add-target" onClick={openAdd}>
+        <Button variant="primary" size="sm" data-testid="add-target" onClick={() => setAdding(true)}>
           Add Target
         </Button>
       }
@@ -686,74 +664,14 @@ export function Repository() {
         }
       </Loaded>
 
-      <Modal show={adding} onHide={() => setAdding(false)}>
-        <Modal.Header closeButton>
-          <Modal.Title as="h2" className="fs-5">
-            Add a target
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          {addError && (
-            <Notice kind="error" onClose={() => setAddError(null)}>
-              {addError}
-            </Notice>
-          )}
-          <Field label="ID" help="Letters, numbers, - and _ only. Used in URLs; can't be changed later.">
-            {(id) => (
-              <Form.Control
-                id={id}
-                value={addForm.id}
-                onChange={(e) => setAddForm((f) => ({ ...f, id: e.target.value }))}
-                data-testid="add-target-id"
-              />
-            )}
-          </Field>
-          <Field label="Display name" help="A real, meaningful name -- required, shown everywhere this target appears.">
-            {(id) => (
-              <Form.Control
-                id={id}
-                value={addForm.displayName}
-                onChange={(e) => setAddForm((f) => ({ ...f, displayName: e.target.value }))}
-                data-testid="add-target-display-name"
-              />
-            )}
-          </Field>
-          <Field label="Config file" help="The repository.config of an already-existing, already-created repository.">
-            {(id) => (
-              <Form.Control
-                id={id}
-                value={addForm.configFile}
-                onChange={(e) => setAddForm((f) => ({ ...f, configFile: e.target.value }))}
-                data-testid="add-target-config"
-              />
-            )}
-          </Field>
-          <Field label="Password" help="Only needed the first time this machine connects to it.">
-            {(id) => (
-              <Form.Control
-                id={id}
-                type="password"
-                value={addForm.password}
-                onChange={(e) => setAddForm((f) => ({ ...f, password: e.target.value }))}
-                data-testid="add-target-password"
-              />
-            )}
-          </Field>
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="secondary" onClick={() => setAdding(false)}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            data-testid="add-target-submit"
-            disabled={addBusy || !addForm.id || !addForm.displayName || !addForm.configFile}
-            onClick={submitAdd}
-          >
-            {addBusy ? "Adding…" : "Add Target"}
-          </Button>
-        </Modal.Footer>
-      </Modal>
+      <AddTargetDialog
+        show={adding}
+        onClose={() => setAdding(false)}
+        onAdded={() => {
+          repos.reload();
+          shell.refreshRepo();
+        }}
+      />
 
       <ConfirmDialog
         show={!!removeTarget}
