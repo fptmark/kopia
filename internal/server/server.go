@@ -334,6 +334,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/repo/disconnect", s.handleUI(handleRepoDisconnect), http.MethodPost)
 	registerAPI(m, "/api/v1/repos", s.handleUIPossiblyNotConnected(handleReposList), http.MethodGet)
 	registerAPI(m, "/api/v1/repos", s.handleUIPossiblyNotConnected(handleReposAdd), http.MethodPost)
+	registerAPI(m, "/api/v1/repos/create", s.handleUIPossiblyNotConnected(handleReposCreate), http.MethodPost)
 	// Not registerAPI: its own path already contains {repoID} as the registry entry being removed, and
 	// registerAPI's own nested-alias form would otherwise duplicate that same variable name in one route.
 	m.HandleFunc("/api/v1/repos/{repoID}", s.handleUIPossiblyNotConnected(handleReposRemove)).Methods(http.MethodDelete)
@@ -384,6 +385,7 @@ func (s *Server) SetupControlAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/control/throttle", s.handleServerControlAPI(handleRepoSetThrottle), http.MethodPut)
 	registerAPI(m, "/api/v1/control/repos", s.handleServerControlAPIPossiblyNotConnected(handleReposList), http.MethodGet)
 	registerAPI(m, "/api/v1/control/repos", s.handleServerControlAPIPossiblyNotConnected(handleReposAdd), http.MethodPost)
+	registerAPI(m, "/api/v1/control/repos/create", s.handleServerControlAPIPossiblyNotConnected(handleReposCreate), http.MethodPost)
 	// Not registerAPI -- see the matching UI route's own comment above.
 	m.HandleFunc("/api/v1/control/repos/{repoID}", s.handleServerControlAPIPossiblyNotConnected(handleReposRemove)).Methods(http.MethodDelete)
 	m.HandleFunc("/api/v1/control/repos/{repoID}", s.handleServerControlAPIPossiblyNotConnected(handleReposUpdate)).Methods(http.MethodPatch)

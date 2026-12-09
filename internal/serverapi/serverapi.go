@@ -219,6 +219,18 @@ type UpdateRepoRequest struct {
 	DisplayName string `json:"displayName"`
 }
 
+// CreateTargetRequest creates or connects a brand-new target -- a second (or Nth) repository, registered
+// and connected under a fresh server-generated id. Unlike CreateRepositoryRequest/ConnectRepositoryRequest,
+// it never touches the legacy single repo and always writes its own dedicated repository.config.
+type CreateTargetRequest struct {
+	DisplayName string `json:"displayName"`
+	ConnectRepositoryRequest
+	// NewRepositoryOptions is nil to connect to already-existing storage, non-nil to initialize new
+	// storage first (mirrors CreateRepositoryRequest's NewRepositoryOptions, but as a pointer so "connect"
+	// vs "create" can be distinguished in a single request shape).
+	NewRepositoryOptions *repo.NewRepositoryOptions `json:"options,omitempty"`
+}
+
 // AlgorithmInfo is an information about a single algorithm.
 type AlgorithmInfo struct {
 	ID         string `json:"id"`
