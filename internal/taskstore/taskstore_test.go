@@ -12,17 +12,24 @@ import (
 
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/uitask"
+	"github.com/kopia/kopia/snapshot"
 )
 
-func openStore(t *testing.T) (*taskstore.Store, string) {
+// openStore opens a fresh store for a test and returns it alongside its config and ops database paths --
+// callers that need to reopen the same store (to check something survives a restart) pass both back to
+// taskstore.Open.
+func openStore(t *testing.T) (s *taskstore.Store, configPath, opsPath string) {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "sub", "task-history.db")
-	s, err := taskstore.Open(path)
+	dir := filepath.Join(t.TempDir(), "sub")
+	configPath = filepath.Join(dir, "kopia-config.db")
+	opsPath = filepath.Join(dir, "kopia-ops.db")
+
+	s, err := taskstore.Open(configPath, opsPath, "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 
-	return s, path
+	return s, configPath, opsPath
 }
 
 func info(seq int, kind, desc string, status uitask.Status, start time.Time) uitask.Info {
@@ -69,11 +76,11 @@ const (
 )
 
 func TestOpenCreatesAndReopens(t *testing.T) {
-	s, path := openStore(t)
+	s, configPath, opsPath := openStore(t)
 	record(t, s, info(1, "Snapshot", "first", uitask.StatusSuccess, t0))
 	require.NoError(t, s.Close())
 
-	s2, err := taskstore.Open(path)
+	s2, err := taskstore.Open(configPath, opsPath, "")
 	require.NoError(t, err)
 
 	defer s2.Close() //nolint:errcheck
@@ -89,7 +96,7 @@ func TestOpenCreatesAndReopens(t *testing.T) {
 }
 
 func TestEmptyStore(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	last, err := s.MaxTaskSeq()
 	require.NoError(t, err)
@@ -106,7 +113,7 @@ func TestEmptyStore(t *testing.T) {
 }
 
 func TestRoundTripKeepsEverything(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	i := info(0x1f, "Snapshot", "markmalamut@marks-laptop:/Users/markmalamut at 2026-10-01", uitask.StatusFailed, t0)
 	i.ErrorMessage = "snapshot task: upload error: boom"
@@ -137,7 +144,7 @@ func TestRoundTripKeepsEverything(t *testing.T) {
 }
 
 func TestFinishWithoutRecordedStart(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.TaskFinished(info(7, "Restore", "late", uitask.StatusSuccess, t0), nil))
 
@@ -148,13 +155,13 @@ func TestFinishWithoutRecordedStart(t *testing.T) {
 }
 
 func TestTasksRunningAtShutdownAreMarkedInterrupted(t *testing.T) {
-	s, path := openStore(t)
+	s, configPath, opsPath := openStore(t)
 
 	require.NoError(t, s.TaskStarted(info(1, "Snapshot", "was running", uitask.StatusRunning, t0)))
 	record(t, s, info(2, "Snapshot", "finished fine", uitask.StatusSuccess, t0))
 	require.NoError(t, s.Close())
 
-	s2, err := taskstore.Open(path)
+	s2, err := taskstore.Open(configPath, opsPath, "")
 	require.NoError(t, err)
 
 	defer s2.Close() //nolint:errcheck
@@ -192,7 +199,7 @@ func seed(t *testing.T, s *taskstore.Store) {
 }
 
 func TestListFiltersAndPaging(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	seed(t, s)
 
 	all, total, err := s.ListTasks(uitask.TaskQuery{Limit: 1000})
@@ -287,7 +294,7 @@ func TestListFiltersAndPaging(t *testing.T) {
 // step 2, but nothing read it until now) and that an empty RepoID still means "every repo", matching its
 // documented meaning (see uitask.TaskQuery.RepoID).
 func TestListTasksIsPerRepo(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	ta := info(1, "Snapshot", "a", uitask.StatusSuccess, t0)
 	ta.RepoID = repoA
@@ -326,7 +333,7 @@ func uniq(in []string) map[string]bool {
 }
 
 func TestSnapshotResultAndErrors(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	record(t, s, info(5, "Snapshot", "snap", uitask.StatusSuccess, t0))
 	record(t, s, info(6, "Snapshot", "snap 2", uitask.StatusSuccess, t0.Add(time.Hour)))
 
@@ -363,7 +370,7 @@ func TestSnapshotResultAndErrors(t *testing.T) {
 // each other's failed files into the Errors page -- LatestSnapshotErrors had no test coverage at all before
 // this, single-repo or otherwise.
 func TestLatestSnapshotErrorsIsPerRepo(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	const src = "u@h:/Users/u"
 
@@ -391,7 +398,7 @@ func TestLatestSnapshotErrorsIsPerRepo(t *testing.T) {
 }
 
 func TestFailedFileCountIsPartOfTheTask(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	record(t, s, info(1, "Snapshot", "clean", uitask.StatusSuccess, t0))
 	record(t, s, info(2, "Snapshot", "with failures", uitask.StatusSuccess, t0.Add(time.Hour)))
 	require.NoError(t, s.RecordSnapshotResult("2", taskstore.SnapshotResult{FailedFiles: 143}))
@@ -409,7 +416,7 @@ func TestFailedFileCountIsPartOfTheTask(t *testing.T) {
 }
 
 func TestPruneRemovesOldTasksAndTheirData(t *testing.T) {
-	s, path := openStore(t)
+	s, _, opsPath := openStore(t)
 
 	record(t, s, info(1, "Snapshot", "old", uitask.StatusSuccess, t0), `{"msg":"old log"}`)
 	record(t, s, info(2, "Snapshot", "new", uitask.StatusSuccess, t0.Add(100*24*time.Hour)), `{"msg":"new log"}`)
@@ -442,7 +449,7 @@ func TestPruneRemovesOldTasksAndTheirData(t *testing.T) {
 
 	require.NoError(t, s.Close())
 
-	db, err := sql.Open("sqlite", "file:"+path)
+	db, err := sql.Open("sqlite", "file:"+opsPath)
 	require.NoError(t, err)
 
 	defer db.Close() //nolint:errcheck
@@ -453,7 +460,7 @@ func TestPruneRemovesOldTasksAndTheirData(t *testing.T) {
 }
 
 func TestStorageUsageHistory(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	h, err := s.StorageUsageHistory(repoA, 10)
 	require.NoError(t, err)
@@ -478,7 +485,7 @@ func TestStorageUsageHistory(t *testing.T) {
 // even when both repos happen to record at the exact same instant (storage_usage's primary key is now
 // (repo_id, computed_at), not computed_at alone -- see schemaV10).
 func TestStorageUsageHistoryIsPerRepo(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.RecordStorageUsage(taskstore.StorageUsage{RepoID: repoA, ComputedAt: t0, TotalBytes: 100, BlobCount: 5, ElapsedMS: 10}))
 	require.NoError(t, s.RecordStorageUsage(taskstore.StorageUsage{RepoID: repoB, ComputedAt: t0, TotalBytes: 999, BlobCount: 99, ElapsedMS: 99}))
@@ -497,7 +504,7 @@ func TestStorageUsageHistoryIsPerRepo(t *testing.T) {
 }
 
 func TestBackupIsAConsistentCopy(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	seed(t, s)
 
 	dest := filepath.Join(t.TempDir(), "task-history.backup.sqlite")
@@ -507,7 +514,9 @@ func TestBackupIsAConsistentCopy(t *testing.T) {
 	record(t, s, info(31, "Snapshot", "one more", uitask.StatusSuccess, t0.Add(40*24*time.Hour)))
 	require.NoError(t, s.BackupTo(context.Background(), dest))
 
-	cp, err := taskstore.Open(dest)
+	// BackupTo only copies the ops database -- reopen it alongside a fresh, unrelated config database,
+	// since Open always needs both paths but this test only cares about the ops side.
+	cp, err := taskstore.Open(filepath.Join(t.TempDir(), "unused-config.db"), dest, "")
 	require.NoError(t, err)
 
 	defer cp.Close() //nolint:errcheck
@@ -517,28 +526,68 @@ func TestBackupIsAConsistentCopy(t *testing.T) {
 	require.Equal(t, 31, total)
 }
 
-func TestNewerSchemaIsRefused(t *testing.T) {
-	_, path := openStore(t)
+func TestConfigBackupIsAConsistentCopy(t *testing.T) {
+	s, _, _ := openStore(t)
+	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "repo-a", DisplayName: "Repo A", ConfigFile: "/path/a"}))
 
-	db, err := sql.Open("sqlite", "file:"+path)
+	dest := filepath.Join(t.TempDir(), "config.backup.sqlite")
+	require.NoError(t, s.BackupConfigTo(context.Background(), dest))
+
+	// back up again over the existing copy
+	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "repo-b", DisplayName: "Repo B", ConfigFile: "/path/b"}))
+	require.NoError(t, s.BackupConfigTo(context.Background(), dest))
+
+	// BackupConfigTo only copies the config database -- reopen it alongside a fresh, unrelated ops
+	// database, since Open always needs both paths but this test only cares about the config side.
+	cp, err := taskstore.Open(dest, filepath.Join(t.TempDir(), "unused-ops.db"), "")
+	require.NoError(t, err)
+
+	defer cp.Close() //nolint:errcheck
+
+	repos, err := cp.Repos()
+	require.NoError(t, err)
+	require.Len(t, repos, 2)
+}
+
+func TestNewerSchemaIsRefused(t *testing.T) {
+	_, configPath, opsPath := openStore(t)
+
+	bumpVersion := func(path string) {
+		db, err := sql.Open("sqlite", "file:"+path)
+		require.NoError(t, err)
+		_, err = db.Exec("PRAGMA user_version = 99")
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+	}
+
+	bumpVersion(configPath)
+
+	_, err := taskstore.Open(configPath, opsPath, "")
+	require.ErrorContains(t, err, "newer version")
+}
+
+func TestNewerOpsSchemaIsRefused(t *testing.T) {
+	_, configPath, opsPath := openStore(t)
+
+	db, err := sql.Open("sqlite", "file:"+opsPath)
 	require.NoError(t, err)
 	_, err = db.Exec("PRAGMA user_version = 99")
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	_, err = taskstore.Open(path)
+	_, err = taskstore.Open(configPath, opsPath, "")
 	require.ErrorContains(t, err, "newer version")
 }
 
 func TestReadableViewsForTheCommandLine(t *testing.T) {
-	s, path := openStore(t)
+	s, _, opsPath := openStore(t)
 	record(t, s, info(0xa, "Snapshot", "viewable", uitask.StatusFailed, t0))
 	require.NoError(t, s.RecordSnapshotResult("a", taskstore.SnapshotResult{
 		Source: "u@h:/x", Errors: []taskstore.SnapshotError{{Path: "p/q", Error: "denied"}},
 	}))
 	require.NoError(t, s.Close())
 
-	db, err := sql.Open("sqlite", "file:"+path)
+	db, err := sql.Open("sqlite", "file:"+opsPath)
 	require.NoError(t, err)
 
 	defer db.Close() //nolint:errcheck
@@ -558,7 +607,7 @@ func TestReadableViewsForTheCommandLine(t *testing.T) {
 }
 
 func TestNotificationLogKeepsNewestFirst(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	repoIDs := []string{"repo-a", "repo-b"}
 
@@ -583,7 +632,7 @@ func TestNotificationLogKeepsNewestFirst(t *testing.T) {
 }
 
 func TestRollupStateIsRememberedPerDestination(t *testing.T) {
-	s, path := openStore(t)
+	s, configPath, opsPath := openStore(t)
 
 	_, ok, err := s.LastRollup("iphone")
 	require.NoError(t, err)
@@ -594,7 +643,7 @@ func TestRollupStateIsRememberedPerDestination(t *testing.T) {
 	require.NoError(t, s.SetLastRollup("mac", t0))
 	require.NoError(t, s.Close())
 
-	s, err = taskstore.Open(path)
+	s, err = taskstore.Open(configPath, opsPath, "")
 	require.NoError(t, err)
 
 	defer s.Close() //nolint:errcheck
@@ -606,10 +655,10 @@ func TestRollupStateIsRememberedPerDestination(t *testing.T) {
 }
 
 func TestDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
-	s, path := openStore(t)
+	s, configPath, opsPath := openStore(t)
 	require.NoError(t, s.Close())
 
-	db, err := sql.Open("sqlite", "file:"+path)
+	db, err := sql.Open("sqlite", "file:"+opsPath)
 	require.NoError(t, err)
 	_, err = db.Exec("DROP TABLE notification_log")
 	require.NoError(t, err)
@@ -623,11 +672,7 @@ func TestDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec("DROP TABLE dismissed_verifications")
 	require.NoError(t, err)
-	_, err = db.Exec("DROP TABLE repos")
-	require.NoError(t, err)
-	_, err = db.Exec("DROP TABLE local_state")
-	require.NoError(t, err)
-	_, err = db.Exec("DROP TABLE retired_sources")
+	_, err = db.Exec("DROP TABLE source_status_cache")
 	require.NoError(t, err)
 	// schemaV9/V10 ALTER the v1 "tasks" table itself (the others above are all tables a later schema
 	// created outright), so undo those columns by hand to put "tasks" back the way v1 left it.
@@ -639,7 +684,7 @@ func TestDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	s, err = taskstore.Open(path)
+	s, err = taskstore.Open(configPath, opsPath, "")
 	require.NoError(t, err)
 
 	defer s.Close() //nolint:errcheck
@@ -648,8 +693,40 @@ func TestDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
 	require.NoError(t, s.RecordNotification(taskstore.NotificationEntry{SentAt: t0, Destination: "d", Event: "x", Mode: "now", Status: "sent", Attempts: 1}))
 }
 
+func TestConfigDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
+	s, configPath, opsPath := openStore(t)
+	require.NoError(t, s.Close())
+
+	db, err := sql.Open("sqlite", "file:"+configPath)
+	require.NoError(t, err)
+	_, err = db.Exec("DROP TABLE local_state")
+	require.NoError(t, err)
+	_, err = db.Exec("DROP TABLE retired_sources")
+	require.NoError(t, err)
+	_, err = db.Exec("DROP TABLE sources")
+	require.NoError(t, err)
+	_, err = db.Exec("DROP TABLE known_sources")
+	require.NoError(t, err)
+	// schemaV15 ALTERs the schemaV12 "repos" table itself, so undo that column by hand to put "repos"
+	// back the way the first config migration left it.
+	_, err = db.Exec("ALTER TABLE repos DROP COLUMN config_data")
+	require.NoError(t, err)
+	_, err = db.Exec("PRAGMA user_version = 1")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	s, err = taskstore.Open(configPath, opsPath, "")
+	require.NoError(t, err)
+
+	defer s.Close() //nolint:errcheck
+
+	require.NoError(t, s.SetState("k", []byte("v")))
+	require.NoError(t, s.Retire("repo-x", "u@h:/p"))
+	require.NoError(t, s.RememberSource(snapshot.SourceInfo{UserName: "u", Host: "h", Path: "/p"}))
+}
+
 func TestActivityCountsByPeriodAndKeepsFailuresApart(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	add := func(seq int, kind string, st uitask.Status, hours int, src string, files, failed int64) {
 		i := info(seq, kind, "x", st, t0.Add(time.Duration(hours)*time.Hour))
@@ -682,7 +759,7 @@ func TestActivityCountsByPeriodAndKeepsFailuresApart(t *testing.T) {
 }
 
 func TestRepeatStateIsPerDestinationKindAndDetail(t *testing.T) {
-	s, path := openStore(t)
+	s, configPath, opsPath := openStore(t)
 
 	_, ok, err := s.LastSent("mac", "failed", "/Users/me")
 	require.NoError(t, err)
@@ -695,7 +772,7 @@ func TestRepeatStateIsPerDestinationKindAndDetail(t *testing.T) {
 	require.NoError(t, s.SetSent("mac", "health", "recent", t0))
 	require.NoError(t, s.Close())
 
-	s, err = taskstore.Open(path)
+	s, err = taskstore.Open(configPath, opsPath, "")
 	require.NoError(t, err)
 
 	defer s.Close() //nolint:errcheck
@@ -724,7 +801,7 @@ func TestRepeatStateIsPerDestinationKindAndDetail(t *testing.T) {
 }
 
 func TestSnapshotAndItsTaskFindEachOther(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	record(t, s, info(5, "Snapshot", "snap", uitask.StatusSuccess, t0))
 	record(t, s, info(6, "Snapshot", "snap 2", uitask.StatusSuccess, t0.Add(time.Hour)))
 

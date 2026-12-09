@@ -7,7 +7,7 @@ import (
 )
 
 func TestRetiredSourcesStartsEmpty(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	retired, err := s.IsRetired("default", "me@host:/a")
 	require.NoError(t, err)
@@ -15,7 +15,7 @@ func TestRetiredSourcesStartsEmpty(t *testing.T) {
 }
 
 func TestRetireThenUnretire(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.Retire("default", "me@host:/a"))
 
@@ -36,7 +36,7 @@ func TestRetireThenUnretire(t *testing.T) {
 }
 
 func TestRetireIsIdempotent(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.Retire("default", "me@host:/a"))
 	require.NoError(t, s.Retire("default", "me@host:/a"))
@@ -47,7 +47,7 @@ func TestRetireIsIdempotent(t *testing.T) {
 }
 
 func TestUnretireAbsentIsNoop(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.Unretire("default", "never-retired"))
 }

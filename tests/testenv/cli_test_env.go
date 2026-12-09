@@ -288,7 +288,25 @@ func (e *CLITest) cmdArgs(args []string) []string {
 		suffix = e.DefaultRepositoryCreateFlags
 	}
 
+	// "server start" opens its own local database (kopia-config.db/kopia-ops.db) outside of
+	// --config-file, defaulting to the real user's config directory unless --task-history-file
+	// is given explicitly. Default it to a per-test path here so a test that forgets to pass it
+	// doesn't write fake sources into the real, running kopia server's database.
+	if len(args) >= 2 && args[0] == "server" && args[1] == "start" && !containsFlag(args, "--task-history-file") {
+		suffix = append(suffix, "--task-history-file", filepath.Join(e.ConfigDir, "kopia-server.db"))
+	}
+
 	return append(append(append([]string(nil), e.fixedArgs...), args...), suffix...)
+}
+
+func containsFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag || strings.HasPrefix(a, flag+"=") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Run executes kopia with given arguments and returns the output lines.

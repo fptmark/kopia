@@ -134,7 +134,7 @@ func (c *commandServerStart) setup(svc advancedAppServices, parent commandParent
 	cmd.Flag("ui-title-prefix", "UI title prefix").Hidden().Envar(svc.EnvName("KOPIA_UI_TITLE_PREFIX")).StringVar(&c.uiTitlePrefix)
 	cmd.Flag("verifier", "Run backup health checks (recent snapshots, failed files, sample verification, restore of a random file) and notify about failures").Default("true").BoolVar(&c.verifier)
 	cmd.Flag("task-history", "Keep a permanent history of tasks, their logs and snapshot errors in a SQLite database").Default("true").BoolVar(&c.taskHistory)
-	cmd.Flag("task-history-file", "Path to the server's local SQLite database (task history, notification log, repo registry, UI preferences; default: kopia-server.db in the Kopia config directory)").StringVar(&c.taskHistoryFile)
+	cmd.Flag("task-history-file", "Path to the server's local database directory, via a legacy single-file name used only to find it (default: kopia-server.db in the Kopia config directory) -- the server itself now keeps kopia-config.db and kopia-ops.db alongside it").StringVar(&c.taskHistoryFile)
 	cmd.Flag("task-history-days", "Keep finished tasks this many days (0 keeps them forever)").Default("730").IntVar(&c.taskHistoryDays)
 
 	cmd.Flag("log-server-requests", "Log server requests").Hidden().BoolVar(&c.logServerRequests)
@@ -152,26 +152,32 @@ func (c *commandServerStart) setup(svc advancedAppServices, parent commandParent
 	cmd.Action(svc.baseActionWithContext(c.run))
 }
 
-// openLocalServerDB opens (creating if needed) the server's local SQLite database -- task history,
-// notification log, storage-usage history, the repo registry, and (local_state table) UI preferences and
-// verifier state all live in this one file, rather than each being its own file with its own independently
-// computed default path. Opened unconditionally, regardless of --task-history: the registry and local_state
-// are load-bearing (the startup loop below needs the registry to know which repos to connect, and the UI
-// needs its preferences), not optional features the way task history recording itself still is.
-// --task-history=false means "don't wire this into the task manager for recording" (see
-// serverStartOptions), not "don't create this file at all" -- a real, minor behavior change from before the
-// registry existed, when that flag skipped opening any local database. Returns the resolved path alongside
-// the store so callers that need the directory (LocalStateDir, for the few remaining files owned by other
-// packages) don't have to re-derive the default themselves.
+// openLocalServerDB opens (creating if needed) the server's two local SQLite databases: kopia-config.db
+// for the repo registry, source assignments, and (local_state table) UI preferences and verifier state --
+// rarely-changing, user-authored state the server itself never writes to outside an explicit API call --
+// and kopia-ops.db for task history, notification log, and storage-usage history, which the server writes
+// continuously while running. Before this split both lived in one kopia-server.db file; if that file is
+// still there and neither new file exists yet, taskstore.Open splits it once (see its own doc comment).
+// Both are opened unconditionally, regardless of --task-history: the registry and local_state are
+// load-bearing (the startup loop below needs the registry to know which repos to connect, and the UI needs
+// its preferences), not optional features the way task history recording itself still is. --task-history=false
+// means "don't wire this into the task manager for recording" (see serverStartOptions), not "don't create
+// these files at all". Returns the config database's path alongside the store so callers that need the
+// directory (LocalStateDir, for the few remaining files owned by other packages) don't have to re-derive
+// the default themselves.
 func (c *commandServerStart) openLocalServerDB() (*taskstore.Store, string, error) {
-	dbFile := c.taskHistoryFile
-	if dbFile == "" {
-		dbFile = filepath.Join(ospath.ConfigDir(), "kopia-server.db")
+	legacyPath := c.taskHistoryFile
+	if legacyPath == "" {
+		legacyPath = filepath.Join(ospath.ConfigDir(), "kopia-server.db")
 	}
 
-	db, err := taskstore.Open(dbFile)
+	dir := filepath.Dir(legacyPath)
+	configPath := filepath.Join(dir, "kopia-config.db")
+	opsPath := filepath.Join(dir, "kopia-ops.db")
 
-	return db, dbFile, errors.Wrap(err, "unable to open local server database")
+	db, err := taskstore.Open(configPath, opsPath, legacyPath)
+
+	return db, configPath, errors.Wrap(err, "unable to open local server database")
 }
 
 // seedRepoRegistry returns every registered repo, seeding the registry with one entry for today's
@@ -234,11 +240,13 @@ func (c *commandServerStart) serverStartOptions(ctx context.Context, db *tasksto
 	var (
 		history       *taskstore.Store
 		historyBackup string
+		configBackup  string
 	)
 
 	if c.taskHistory {
 		history = db
 		historyBackup = filepath.Join(ospath.ConfigDir(), "task-history.backup.sqlite")
+		configBackup = filepath.Join(ospath.ConfigDir(), "config.backup.sqlite")
 	}
 
 	return &server.Options{
@@ -246,6 +254,7 @@ func (c *commandServerStart) serverStartOptions(ctx context.Context, db *tasksto
 		TaskHistory:           history,
 		TaskHistoryRetention:  time.Duration(c.taskHistoryDays) * 24 * time.Hour, //nolint:mnd
 		TaskHistoryBackupFile: historyBackup,
+		ConfigBackupFile:      configBackup,
 		LocalDB:               db,                   // always set, independent of --task-history -- see openLocalServerDB
 		LocalStateDir:         filepath.Dir(dbFile), // notification-destinations.json, exclusion-rules.json, ignored-errors.json
 

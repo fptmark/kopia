@@ -67,6 +67,12 @@ func ValidateVerifySchedulingPolicy(p VerifySchedulingPolicy) error {
 		return errors.New("verify percent must be more than 0 and less than 100")
 	}
 
+	// Mode == "" inherits from a parent policy and might still resolve to "sample", so only an explicit,
+	// non-sample mode at this level (i.e. "full") makes the percent unambiguously worthless.
+	if p.Mode != "" && p.Mode != VerifyModeSample && p.Percent != 0 {
+		return errors.Errorf("verify percent only applies when mode is %q, but it is set to %q here", VerifyModeSample, p.Mode)
+	}
+
 	return nil
 }
 

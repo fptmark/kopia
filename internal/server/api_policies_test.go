@@ -238,6 +238,72 @@ func TestPolicyResolveVerifyScheduling(t *testing.T) {
 	require.Empty(t, res.SchedulingError)
 }
 
+// The three validators behind handlePolicyResolve's live preview (SchedulingError/VerifySchedulingError)
+// were never actually called on the save path -- a policy they'd flag saved successfully anyway. This
+// confirms PUT now rejects exactly what ValidatePolicy already knows is invalid or worthless.
+func TestPolicyPutRejectsInvalidPolicy(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	srvInfo := servertesting.StartServer(t, env, false)
+
+	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
+		BaseURL:                             srvInfo.BaseURL,
+		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
+		Username:                            servertesting.TestUIUsername,
+		Password:                            servertesting.TestUIPassword,
+	})
+	require.NoError(t, err)
+	require.NoError(t, cli.FetchCSRFTokenForTesting(ctx))
+
+	dir := testutil.TempDirectory(t)
+	si := env.LocalPathSourceInfo(dir)
+	maxParallel := policy.OptionalInt(2)
+
+	cases := []struct {
+		name string
+		si   snapshot.SourceInfo
+		pol  *policy.Policy
+	}{
+		{
+			name: "manual combined with an interval",
+			si:   si,
+			pol:  &policy.Policy{SchedulingPolicy: policy.SchedulingPolicy{Manual: true, IntervalSeconds: 3600}},
+		},
+		{
+			name: "after-snapshot verify percent set while mode is full",
+			si:   si,
+			pol: &policy.Policy{SchedulingPolicy: policy.SchedulingPolicy{
+				AfterSnapshotVerify:        policy.AfterSnapshotVerifyFull,
+				AfterSnapshotVerifyPercent: 50,
+			}},
+		},
+		{
+			name: "verify percent set while mode is full",
+			si:   si,
+			pol: &policy.Policy{VerifySchedulingPolicy: policy.VerifySchedulingPolicy{
+				Mode:    policy.VerifyModeFull,
+				Percent: 50,
+			}},
+		},
+		{
+			name: "max parallel snapshots on a per-path policy",
+			si:   si,
+			pol:  &policy.Policy{UploadPolicy: policy.UploadPolicy{MaxParallelSnapshots: &maxParallel}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := serverapi.SetPolicy(ctx, cli, tc.si, tc.pol)
+			require.Error(t, err)
+		})
+	}
+
+	// the same max-parallel-snapshots field is valid once it targets the global policy instead of a path
+	require.NoError(t, serverapi.SetPolicy(ctx, cli, policy.GlobalPolicySourceInfo, &policy.Policy{
+		UploadPolicy: policy.UploadPolicy{MaxParallelSnapshots: &maxParallel},
+	}))
+}
+
 // Reproduces the GUI's "When" picker scenario end to end: the global policy has a repeating interval,
 // and this source picks times of day instead. The source's choice should win outright, not combine with
 // the inherited interval.

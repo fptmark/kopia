@@ -31,7 +31,8 @@ func TestSyncSourcesLockedSkipsRetiredSourceButRediscoversOthers(t *testing.T) {
 	require.NoError(t, env.RepositoryWriter.Flush(ctx))
 	require.NoError(t, env.Repository.Refresh(ctx))
 
-	db, err := taskstore.Open(filepath.Join(t.TempDir(), "kopia-server.db"))
+	dir := t.TempDir()
+	db, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

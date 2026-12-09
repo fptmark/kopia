@@ -10,7 +10,7 @@ import (
 )
 
 func TestVerificationsKeepTheLatestOfEachKindWithTheirFailures(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	rec := func(snap, mode string, ok bool, errs int64, failures ...string) int64 {
@@ -78,7 +78,7 @@ func TestVerificationsKeepTheLatestOfEachKindWithTheirFailures(t *testing.T) {
 // source's current latest snapshot," which this deliberately does not try to answer (a source's latest
 // snapshot can change after it was last verified; the caller compares SnapshotID itself if it cares).
 func TestLatestVerificationOfSourcesIgnoresWhichSnapshotItChecked(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	rec := func(snap, source, mode string, finishedAt time.Time) {
@@ -114,7 +114,7 @@ func TestLatestVerificationOfSourcesIgnoresWhichSnapshotItChecked(t *testing.T) 
 }
 
 func TestVerificationCountsCoversEveryModeRecentlyAndNotDismissed(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC()
 
 	rec := func(mode string, ok bool, ago time.Duration) int64 {
@@ -153,7 +153,7 @@ func TestVerificationCountsCoversEveryModeRecentlyAndNotDismissed(t *testing.T) 
 // TestVerificationCountsIsPerRepo proves the same source string in two different repos doesn't have its
 // counts conflated.
 func TestVerificationCountsIsPerRepo(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC()
 
 	rec := func(repoID string, ok bool) {
@@ -179,7 +179,7 @@ func TestVerificationCountsIsPerRepo(t *testing.T) {
 }
 
 func TestFailingVerificationsIsTheNewestBadOneOfEachSourceAndModeUntilDismissed(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	rec := func(src, mode string, ok bool, errs int64) int64 {
@@ -233,7 +233,7 @@ func TestFailingVerificationsIsTheNewestBadOneOfEachSourceAndModeUntilDismissed(
 // TestFailingVerificationsIsPerRepo proves the same source string failing in two different repos doesn't
 // leak between them on the Errors banner.
 func TestFailingVerificationsIsPerRepo(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	rec := func(repoID string, errs int64) {
@@ -261,7 +261,7 @@ func TestFailingVerificationsIsPerRepo(t *testing.T) {
 }
 
 func TestVerificationNamesItsTaskTheWayTheUIDoes(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	_, _, err := s.RecordVerification(taskstore.Verification{
@@ -287,7 +287,7 @@ func TestVerificationNamesItsTaskTheWayTheUIDoes(t *testing.T) {
 }
 
 func TestRecordVerificationReportsWhatItClearedAndFindsItByTask(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	rec := func(mode string, ok bool, taskSeq int, when time.Time) (id, clearedSeq int64) {
@@ -331,7 +331,7 @@ func TestRecordVerificationReportsWhatItClearedAndFindsItByTask(t *testing.T) {
 }
 
 func TestFailingVerificationsSinceNamesEveryModeAndRespectsDismissal(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	id, _, err := s.RecordVerification(taskstore.Verification{
@@ -359,7 +359,7 @@ func TestFailingVerificationsSinceNamesEveryModeAndRespectsDismissal(t *testing.
 // TestFailingVerificationsSinceIsPerRepo proves the same source string failing in two different repos
 // doesn't leak between them.
 func TestFailingVerificationsSinceIsPerRepo(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	rec := func(repoID string) {
@@ -384,7 +384,7 @@ func TestFailingVerificationsSinceIsPerRepo(t *testing.T) {
 }
 
 func TestLastVerificationOfSourceUsesTheSameModeBucketAsFailingVerifications(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	_, ok, err := s.LastVerificationOfSource(repoA, "u@h:/a", "sample")
@@ -432,7 +432,7 @@ func TestLastVerificationOfSourceUsesTheSameModeBucketAsFailingVerifications(t *
 // doesn't leak between them -- a periodic verify schedule in repo A must not see repo B's run as satisfying
 // its own due date.
 func TestLastVerificationOfSourceIsPerRepo(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 
 	aTime := now.Add(-2 * time.Hour)

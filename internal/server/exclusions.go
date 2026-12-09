@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/exclusion"
+	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
@@ -61,12 +61,14 @@ func exclusionTarget(si snapshot.SourceInfo) string {
 }
 
 // localSources lists the snapshot sources of this host and user that are known to the server or have a policy.
+// A source retired from id (see isRetired) is excluded even though its policy is deliberately left in place --
+// otherwise a retired source's drift would keep failing this check forever with no live source to fix it from.
 func (s *Server) exclusionSources(ctx context.Context, id string, rep repo.Repository) ([]snapshot.SourceInfo, error) {
 	opts := rep.ClientOptions()
 	seen := map[snapshot.SourceInfo]bool{}
 
 	add := func(si snapshot.SourceInfo) {
-		if si.Path != "" && si.Host == opts.Hostname && si.UserName == opts.Username {
+		if si.Path != "" && si.Host == opts.Hostname && si.UserName == opts.Username && !isRetired(s, id, si) {
 			seen[si] = true
 		}
 	}
@@ -311,15 +313,23 @@ func (s *Server) exclusionDriftReport(ctx context.Context, id string, rep repo.R
 	return out, nil
 }
 
-// exclusionDriftSummary describes drift in a sentence for the health check.
-func exclusionDriftSummary(d []exclusionDrift) string {
-	parts := make([]string, 0, len(d))
-
-	for _, x := range d {
-		parts = append(parts, fmt.Sprintf("%s: %d missing, %d extra", x.Target, len(x.Missing), len(x.Extra)))
+// exclusionDriftHeadline describes drift in plain language for the health check's one-line summary --
+// no counts and no pattern names here, since those only make sense with the Details dialog's structured
+// per-target breakdown (ExclusionDrift) to back them up; see exclusionDriftDetails.
+func exclusionDriftHeadline(d []exclusionDrift) string {
+	if len(d) == 1 {
+		return exclusionDriftOneLine(d[0].Target)
 	}
 
-	return strings.Join(parts, "; ")
+	return fmt.Sprintf("%d policies don't match their Ignores rules", len(d))
+}
+
+func exclusionDriftOneLine(target string) string {
+	if target == "global" {
+		return "the global policy doesn't match the Ignores rules"
+	}
+
+	return fmt.Sprintf("%s's backup policy doesn't match its Ignores rules", target)
 }
 
 // exclusionCheck is the health check that Kopia's policies still say what the rules say. It reports nothing
@@ -339,10 +349,30 @@ func (s *Server) exclusionCheck(ctx context.Context, id string, rep repo.Reposit
 		return passed(checkExclusions, fmt.Sprintf("%d rules, all in force", len(s.exclusions.Rules()))), true
 	}
 
+	details := exclusionDriftDetails(drift)
+
 	// the rules have never been applied: the difference is expected and is shown on the Ignores page
 	if !s.exclusions.Reconciled() {
-		return passed(checkExclusions, "not applied to the policies yet: "+exclusionDriftSummary(drift)+" (Ignores page, Fix)"), true
+		c := passed(checkExclusions, "not applied to the policies yet -- "+exclusionDriftHeadline(drift))
+		c.ExclusionDrift = details
+
+		return c, true
 	}
 
-	return failed(checkExclusions, exclusionDriftSummary(drift)+" (Ignores page, Fix)"), true
+	c := failed(checkExclusions, exclusionDriftHeadline(drift))
+	c.ExclusionDrift = details
+
+	return c, true
+}
+
+// exclusionDriftDetails converts drift's internal shape to the wire shape the GUI's Details dialog reads
+// -- the actual missing/extra pattern strings, not just exclusionDriftSummary's bare counts.
+func exclusionDriftDetails(d []exclusionDrift) []serverapi.ExclusionDriftDetail {
+	out := make([]serverapi.ExclusionDriftDetail, 0, len(d))
+
+	for _, x := range d {
+		out = append(out, serverapi.ExclusionDriftDetail{Target: x.Target, Missing: x.Missing, Extra: x.Extra})
+	}
+
+	return out
 }

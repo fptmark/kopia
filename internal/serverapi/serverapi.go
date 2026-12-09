@@ -261,6 +261,14 @@ type UnassignSourceRequest struct {
 	KeepSnapshots bool                `json:"keepSnapshots"`
 }
 
+// ForgetSourceRequest deletes a source entirely -- distinct from UnassignSourceRequest, which only ever
+// touches one repo and never removes the source's own record (see schemaConfigKnownSources). The caller
+// is expected to have already unassigned the source from every repo it cared to keep snapshots on or
+// delete data from; this just forgets the source itself, including when it already has zero targets.
+type ForgetSourceRequest struct {
+	Source snapshot.SourceInfo `json:"source"`
+}
+
 // AllSourcesResponse lists every source across every connected repo, grouped by path (multi-repo Stage 6).
 type AllSourcesResponse struct {
 	LocalUsername string `json:"localUsername"`
@@ -270,7 +278,9 @@ type AllSourcesResponse struct {
 	Sources []*SourceGroup `json:"sources"`
 }
 
-// SourceGroup is one source path and every repo it is currently assigned to.
+// SourceGroup is one source path and every repo it is currently assigned to. Repos can be empty -- a
+// source can legitimately have zero targets, e.g. right after its last target was unassigned -- in which
+// case it's still listed, just with nothing in Repos, rather than disappearing.
 type SourceGroup struct {
 	Source snapshot.SourceInfo `json:"source"`
 	Repos  []*RepoSourceStatus `json:"repos"`
@@ -281,6 +291,10 @@ type RepoSourceStatus struct {
 	RepoID      string        `json:"repoId"`
 	DisplayName string        `json:"displayName"`
 	Status      *SourceStatus `json:"status"`
+	// Disconnected is true when RepoID is not currently connected, so Status is its last cached value
+	// (see taskstore.SaveSourceStatus), not a live read -- it can be stale and never reflects a current
+	// upload, pause, or policy change made on a different connected repo.
+	Disconnected bool `json:"disconnected,omitempty"`
 }
 
 // Snapshot describes single snapshot entry.
@@ -555,9 +569,22 @@ type VerifyCheck struct {
 	// Sources are the sources this check's failure is about, when it has one (not every check does); the
 	// banner uses it to show a chip and pick a useful action, e.g. "Snapshot now" for that exact source.
 	Sources []snapshot.SourceInfo `json:"sources,omitempty"`
+	// ExclusionDrift is the "Exclusion rules match the policies" check's own per-target pattern breakdown,
+	// when it has one -- see ExclusionDriftDetail. Detail's "N missing, M extra" count is a summary of this.
+	ExclusionDrift []ExclusionDriftDetail `json:"exclusionDrift,omitempty"`
 	// Dismissed is computed, not stored on the check: true once the user has dismissed this check while it
 	// was failing for this same reason, until it changes or clears.
 	Dismissed bool `json:"dismissed,omitempty"`
+}
+
+// ExclusionDriftDetail is one target's (a source path, or "global") worth of exclusion-rule drift: the
+// patterns the Ignores page's rules expect that the policy doesn't have (Missing), and the ones the policy
+// has that the rules don't know about (Extra) -- the actual content behind the exclusion check's otherwise
+// opaque "N missing, M extra" count.
+type ExclusionDriftDetail struct {
+	Target  string   `json:"target"`
+	Missing []string `json:"missing,omitempty"`
+	Extra   []string `json:"extra,omitempty"`
 }
 
 // FailingSnapshot is one snapshot whose latest verification (of one mode) currently fails: one row in the

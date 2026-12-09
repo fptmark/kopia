@@ -19,7 +19,8 @@ import (
 func notificationServer(t *testing.T) *Server {
 	t.Helper()
 
-	hist, err := taskstore.Open(filepath.Join(t.TempDir(), "h.db"))
+	dir := t.TempDir()
+	hist, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { hist.Close() }) //nolint:errcheck
 

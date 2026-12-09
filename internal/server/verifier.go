@@ -171,6 +171,35 @@ func (v *verifier) lastRunFor(src snapshot.SourceInfo) time.Time {
 // source whose schedule keeps running but keeps finding nothing new to capture (IgnoreIdenticalSnapshots)
 // counts as fresh too: lastRun advances on every successful run, saved or not, so age is measured from
 // whichever is newer, the last saved snapshot or the last run.
+// humanizeDuration formats d coarsely -- days+hours, hours+minutes, or minutes alone -- instead of Go's
+// own Duration.String(), which nobody reads at a glance past an hour or two ("the 80h20m0s is terrible
+// feedback", confirmed directly by the user looking at this exact check's banner text).
+func humanizeDuration(d time.Duration) string {
+	if d < time.Minute {
+		return "under a minute"
+	}
+
+	if d < time.Hour {
+		return fmt.Sprintf("%d min", int(d/time.Minute))
+	}
+
+	if d < 24*time.Hour {
+		h := int(d / time.Hour)
+		if m := int(d%time.Hour) / int(time.Minute); m > 0 {
+			return fmt.Sprintf("%d h %d min", h, m)
+		}
+
+		return fmt.Sprintf("%d h", h)
+	}
+
+	days := int(d / (24 * time.Hour))
+	if hours := int(d%(24*time.Hour)) / int(time.Hour); hours > 0 {
+		return fmt.Sprintf("%d d %d h", days, hours)
+	}
+
+	return fmt.Sprintf("%d d", days)
+}
+
 func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manifest, limit func(snapshot.SourceInfo) time.Duration, lastRun func(snapshot.SourceInfo) time.Time) verifyCheck {
 	const name = checkRecent
 
@@ -190,7 +219,7 @@ func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manife
 
 		age := now.Sub(basis)
 		if age > limit(src) {
-			bad = append(bad, fmt.Sprintf("%v: newest snapshot is %v old", src.Path, age.Round(time.Minute)))
+			bad = append(bad, fmt.Sprintf("%v: newest snapshot is %v old", src.Path, humanizeDuration(age)))
 			badSources = append(badSources, src)
 		}
 	}
@@ -571,6 +600,34 @@ func (v *verifier) localOnly(ms []*snapshot.Manifest) []*snapshot.Manifest {
 	return out
 }
 
+// isRetired reports whether src was deliberately unassigned from repoID with "keep snapshots" (see
+// taskstore.Retire). Its manifests and policy are left in place on purpose, so loadManifests/
+// exclusionSources would otherwise keep finding it and the health checks would nag about it forever --
+// the exact source of a real incident where a retired source kept showing as overdue/exclusion-drifted
+// with a "Snapshot now" action that no longer did anything, since it has no live sourceManager.
+func isRetired(srv *Server, repoID string, src snapshot.SourceInfo) bool {
+	if srv.options.LocalDB == nil {
+		return false
+	}
+
+	retired, err := srv.options.LocalDB.IsRetired(repoID, src.String())
+
+	return err == nil && retired
+}
+
+// excludeRetired drops any manifest whose source has been retired from this repo -- see isRetired.
+func (v *verifier) excludeRetired(ms []*snapshot.Manifest) []*snapshot.Manifest {
+	out := make([]*snapshot.Manifest, 0, len(ms))
+
+	for _, m := range ms {
+		if !isRetired(v.srv, v.id, m.Source) {
+			out = append(out, m)
+		}
+	}
+
+	return out
+}
+
 // recentCheckOverride decides what the "Snapshots are recent" check should report, without running the
 // real freshness check at all, when something already fully explains why a source hasn't snapshotted --
 // returning skip=true in that case. Two such reasons, checked in order:
@@ -603,7 +660,7 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 		return []verifyCheck{failed(checkReadable, err.Error())}, nil
 	}
 
-	ms = v.localOnly(ms)
+	ms = v.excludeRetired(v.localOnly(ms))
 
 	graceUntil := v.srv.wokeUntil()
 	now := clock.Now()

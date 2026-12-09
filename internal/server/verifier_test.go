@@ -349,7 +349,8 @@ func TestVerifierKeepsOptionalCheckResultsBetweenRuns(t *testing.T) {
 }
 
 func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
-	db, err := taskstore.Open(filepath.Join(t.TempDir(), "kopia-server.db"))
+	dir := t.TempDir()
+	db, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
@@ -389,7 +390,8 @@ func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
 // (like checkNewData/checkSample/checkRestore merging into checkVerified): a persisted entry under the old
 // name must not sit in v.known forever showing an ever-staler result nothing will ever refresh or clear.
 func TestLoadStateDropsCheckNamesThisBuildNoLongerComputes(t *testing.T) {
-	db, err := taskstore.Open(filepath.Join(t.TempDir(), "kopia-server.db"))
+	dir := t.TempDir()
+	db, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()

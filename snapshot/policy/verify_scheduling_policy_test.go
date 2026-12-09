@@ -84,6 +84,15 @@ func TestValidateVerifySchedulingPolicy(t *testing.T) {
 			name: "manual skips mode/percent validation",
 			pol:  policy.VerifySchedulingPolicy{SchedulingPolicy: policy.SchedulingPolicy{Manual: true}, Mode: "bogus"},
 		},
+		{
+			name:    "percent set while mode is full -- worthless, EffectivePercent always forces 100",
+			pol:     policy.VerifySchedulingPolicy{Mode: policy.VerifyModeFull, Percent: 50},
+			wantErr: true,
+		},
+		{
+			name: "percent set while mode is unset -- might still resolve to sample via a parent, so not flagged",
+			pol:  policy.VerifySchedulingPolicy{Percent: 50},
+		},
 	}
 
 	for _, tc := range cases {

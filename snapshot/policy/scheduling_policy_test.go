@@ -374,6 +374,15 @@ func TestValidateSchedulingPolicy(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "after-snapshot verify percent set while mode is full -- worthless, never consulted",
+			pol:     policy.SchedulingPolicy{AfterSnapshotVerify: policy.AfterSnapshotVerifyFull, AfterSnapshotVerifyPercent: 50},
+			wantErr: true,
+		},
+		{
+			name: "after-snapshot verify percent set while mode is unset -- might still resolve to sample via a parent, so not flagged",
+			pol:  policy.SchedulingPolicy{AfterSnapshotVerifyPercent: 50},
+		},
+		{
 			name:    "invalid cron expression",
 			pol:     policy.SchedulingPolicy{Cron: []string{"not a cron expression"}},
 			wantErr: true,

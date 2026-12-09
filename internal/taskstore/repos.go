@@ -40,7 +40,7 @@ type RegisteredRepo struct {
 
 // Repos returns every registered repo, ordered by id.
 func (s *Store) Repos() ([]RegisteredRepo, error) {
-	rows, err := s.db.Query(`SELECT id, display_name, config_file, config_data FROM repos ORDER BY id`)
+	rows, err := s.configDB.Query(`SELECT id, display_name, config_file, config_data FROM repos ORDER BY id`)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read repo registry")
 	}
@@ -63,7 +63,7 @@ func (s *Store) Repos() ([]RegisteredRepo, error) {
 
 // GetRepo returns one registered repo by id, or ok=false if nothing is registered under it.
 func (s *Store) GetRepo(id string) (r RegisteredRepo, ok bool, err error) {
-	err = s.db.QueryRow(`SELECT id, display_name, config_file, config_data FROM repos WHERE id = ?`, id).
+	err = s.configDB.QueryRow(`SELECT id, display_name, config_file, config_data FROM repos WHERE id = ?`, id).
 		Scan(&r.ID, &r.DisplayName, &r.ConfigFile, &r.ConfigData)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RegisteredRepo{}, false, nil
@@ -93,7 +93,7 @@ func (s *Store) AddRepo(r RegisteredRepo) error {
 		return ErrRepoAlreadyRegistered
 	}
 
-	_, err := s.db.Exec(`INSERT INTO repos (id, display_name, config_file, config_data) VALUES (?, ?, ?, ?)`,
+	_, err := s.configDB.Exec(`INSERT INTO repos (id, display_name, config_file, config_data) VALUES (?, ?, ?, ?)`,
 		r.ID, r.DisplayName, r.ConfigFile, r.ConfigData)
 
 	return errors.Wrap(err, "unable to register repo")
@@ -102,14 +102,14 @@ func (s *Store) AddRepo(r RegisteredRepo) error {
 // SetRepoConfigData refreshes id's backed-up repository.config bytes. A no-op if id isn't registered --
 // this is a best-effort refresh after a successful connect, never something that should fail startup.
 func (s *Store) SetRepoConfigData(id string, data []byte) error {
-	_, err := s.db.Exec(`UPDATE repos SET config_data = ? WHERE id = ?`, data, id)
+	_, err := s.configDB.Exec(`UPDATE repos SET config_data = ? WHERE id = ?`, data, id)
 
 	return errors.Wrap(err, "unable to back up repo config")
 }
 
 // RemoveRepo unregisters id. A no-op (not an error) if nothing is registered under it.
 func (s *Store) RemoveRepo(id string) error {
-	_, err := s.db.Exec(`DELETE FROM repos WHERE id = ?`, id)
+	_, err := s.configDB.Exec(`DELETE FROM repos WHERE id = ?`, id)
 
 	return errors.Wrap(err, "unable to unregister repo")
 }
@@ -121,7 +121,7 @@ func (s *Store) UpdateRepoDisplayName(id, displayName string) (ok bool, err erro
 		return false, ErrInvalidDisplayName
 	}
 
-	res, err := s.db.Exec(`UPDATE repos SET display_name = ? WHERE id = ?`, displayName, id)
+	res, err := s.configDB.Exec(`UPDATE repos SET display_name = ? WHERE id = ?`, displayName, id)
 	if err != nil {
 		return false, errors.Wrap(err, "unable to rename repo")
 	}

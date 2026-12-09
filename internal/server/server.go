@@ -267,6 +267,10 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/sources/verifications", s.handleUI(handleSourceVerifications), http.MethodPost)
 	registerAPI(m, "/api/v1/sources/unassign", s.handleUI(handleSourcesUnassign), http.MethodPost)
 	registerAPI(m, "/api/v1/sources-all", s.handleUIPossiblyNotConnected(handleSourcesAllList), http.MethodGet)
+	// Forgetting a source is repo-agnostic, like listing them all -- it only ever touches LocalDB, never a
+	// specific connected repo, so it's registered once here rather than through registerAPI's per-repo
+	// {repoID} alias.
+	m.HandleFunc("/api/v1/sources/forget", s.handleUIPossiblyNotConnected(handleSourcesForget)).Methods(http.MethodPost)
 
 	// snapshots
 	registerAPI(m, "/api/v1/snapshots", s.handleUI(handleListSnapshots), http.MethodGet)
@@ -1000,6 +1004,16 @@ func (s *Server) syncSourcesLocked(ctx context.Context, cr *connectedRepo) error
 	oldSourceManagers := maps.Clone(cr.sourceManagers)
 
 	for src := range sources {
+		// Record this (repo, source) pair as real, persistent config every time it's seen live --
+		// independent of whether cr stays connected. This is also how the sources table gets backfilled
+		// the first time each repo is reconnected after this table's introduction: AssignSource is a
+		// no-op once the pair is already recorded. See schemaConfigSources.
+		if s.options.LocalDB != nil {
+			if err := s.options.LocalDB.AssignSource(cr.id, src); err != nil {
+				userLog(ctx).Errorf("unable to record source assignment for %v: %v", src, err)
+			}
+		}
+
 		if sm, ok := oldSourceManagers[src]; ok {
 			// pre-existing source, already has a manager
 			delete(oldSourceManagers, src)
@@ -1012,9 +1026,17 @@ func (s *Server) syncSourcesLocked(ctx context.Context, cr *connectedRepo) error
 		}
 	}
 
-	// whatever is left in oldSourceManagers are managers for sources that don't exist anymore.
-	// stop source manager for sources no longer in the repo.
-	for _, sm := range oldSourceManagers {
+	// whatever is left in oldSourceManagers are managers for sources that don't exist anymore -- gone
+	// from the repo's own manifests and policies, not just retired with "keep snapshots" (those were
+	// already filtered out of "sources" above and so never reach here). Remove their assignment too, and
+	// stop their source manager.
+	for src, sm := range oldSourceManagers {
+		if s.options.LocalDB != nil {
+			if err := s.options.LocalDB.UnassignSource(cr.id, src); err != nil {
+				userLog(ctx).Errorf("unable to remove source assignment for %v: %v", src, err)
+			}
+		}
+
 		sm.stop(ctx)
 	}
 
@@ -1188,8 +1210,11 @@ type Options struct {
 	TaskHistory *taskstore.Store
 	// TaskHistoryRetention is how long finished tasks are kept (zero keeps them forever).
 	TaskHistoryRetention time.Duration
-	// TaskHistoryBackupFile, when set, receives a consistent copy of the history database regularly.
+	// TaskHistoryBackupFile, when set, receives a consistent copy of the operations database regularly.
 	TaskHistoryBackupFile string
+	// ConfigBackupFile, when set, receives a consistent copy of the config database regularly -- the repo
+	// registry and source assignments change far less often than task history, but losing them is worse.
+	ConfigBackupFile string
 	// LocalDB is the server's local SQLite database -- the multi-repo registry, and (local_state table) UI
 	// preferences and the verifier's own persisted state. Always set by the CLI regardless of --task-history,
 	// since the registry and these small blobs are load-bearing (the startup loop and the /api/v1/repos and

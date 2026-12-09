@@ -7,7 +7,7 @@ import (
 )
 
 func TestGetStateMissingKey(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	value, ok, err := s.GetState("ui_preferences")
 	require.NoError(t, err)
@@ -16,7 +16,7 @@ func TestGetStateMissingKey(t *testing.T) {
 }
 
 func TestSetStateThenGet(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.SetState("ui_preferences", []byte(`{"theme":"dark"}`)))
 
@@ -27,7 +27,7 @@ func TestSetStateThenGet(t *testing.T) {
 }
 
 func TestSetStateOverwrites(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.SetState("ui_preferences", []byte(`{"theme":"dark"}`)))
 	require.NoError(t, s.SetState("ui_preferences", []byte(`{"theme":"light"}`)))
@@ -39,7 +39,7 @@ func TestSetStateOverwrites(t *testing.T) {
 }
 
 func TestSetStateKeysAreIndependent(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.SetState("ui_preferences", []byte(`{"theme":"dark"}`)))
 	require.NoError(t, s.SetState("exclusion_rules", []byte(`{"global":[]}`)))

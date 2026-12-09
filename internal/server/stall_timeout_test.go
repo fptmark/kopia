@@ -59,7 +59,8 @@ func TestWakeGraceDurationOnANilServerUsesTheDefault(t *testing.T) {
 func prefsDB(t *testing.T, body string) *taskstore.Store {
 	t.Helper()
 
-	db, err := taskstore.Open(filepath.Join(t.TempDir(), "kopia-server.db"))
+	dir := t.TempDir()
+	db, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

@@ -26,17 +26,22 @@ const (
 	interruptedMessage = "interrupted: the server stopped while this task was running"
 )
 
-// Store is a SQLite database of task history.
+// Store is the server's two local SQLite databases: configDB for rarely-changing, user-authored state
+// (the repo registry, source assignments, retired-source guards, UI preferences), and opsDB for
+// everything the server itself writes continuously while running (task history, verification results,
+// notification log, storage-usage history, cached source status). Splitting them means a task-writing
+// burst can never contend with, grow, or risk the one file that must always stay simple and trustworthy:
+// what repos and sources exist.
 type Store struct {
-	db   *sql.DB
-	path string
+	configDB   *sql.DB
+	opsDB      *sql.DB
+	configPath string
+	opsPath    string
 }
 
-// Open opens (creating if needed) the database at the given path. Tasks that were still running when the
-// server last stopped are marked as failed (interrupted).
-func Open(path string) (*Store, error) {
+func openSQLite(path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, errors.Wrap(err, "unable to create directory for task history")
+		return nil, errors.Wrap(err, "unable to create directory")
 	}
 
 	dsn := "file:" + path +
@@ -44,22 +49,50 @@ func Open(path string) (*Store, error) {
 
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, errors.Wrap(err, "unable to open task history")
+		return nil, errors.Wrap(err, "unable to open database")
 	}
 
 	// WAL lets readers run while one writer writes; a few connections keep a long backup from blocking writes.
 	db.SetMaxOpenConns(4) //nolint:mnd
 
-	s := &Store{db: db, path: path}
+	return db, nil
+}
+
+// Open opens (creating if needed) the config and ops databases at the given paths. If neither exists yet
+// but legacyCombinedPath does (the single kopia-server.db file this fork used before the config/ops
+// split), its tables are copied into the two new files once and the old file is renamed aside as
+// "<legacyCombinedPath>.pre-split-backup" -- never deleted. Pass legacyCombinedPath as "" to skip this
+// (e.g. in tests that don't care about upgrading old data). Tasks that were still running when the server
+// last stopped are marked as failed (interrupted).
+func Open(configPath, opsPath, legacyCombinedPath string) (*Store, error) {
+	if shouldMigrateFromLegacy(configPath, opsPath, legacyCombinedPath) {
+		if err := migrateFromLegacyCombinedDB(legacyCombinedPath, configPath, opsPath); err != nil {
+			return nil, errors.Wrap(err, "unable to split the legacy combined database")
+		}
+	}
+
+	configDB, err := openSQLite(configPath)
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to open config database")
+	}
+
+	opsDB, err := openSQLite(opsPath)
+	if err != nil {
+		_ = configDB.Close()
+
+		return nil, errors.Wrap(err, "unable to open operations database")
+	}
+
+	s := &Store{configDB: configDB, opsDB: opsDB, configPath: configPath, opsPath: opsPath}
 
 	if err := s.migrate(); err != nil {
-		_ = db.Close()
+		_ = s.Close()
 
 		return nil, err
 	}
 
 	if err := s.markInterrupted(); err != nil {
-		_ = db.Close()
+		_ = s.Close()
 
 		return nil, err
 	}
@@ -67,14 +100,119 @@ func Open(path string) (*Store, error) {
 	return s, nil
 }
 
-// Close closes the database.
-func (s *Store) Close() error {
-	return errors.Wrap(s.db.Close(), "unable to close task history")
+// shouldMigrateFromLegacy reports whether a one-time split of an old combined database into configPath +
+// opsPath is needed: both new files are still absent and the legacy file is there to copy from.
+func shouldMigrateFromLegacy(configPath, opsPath, legacyCombinedPath string) bool {
+	if legacyCombinedPath == "" {
+		return false
+	}
+
+	if _, err := os.Stat(configPath); err == nil {
+		return false
+	}
+
+	if _, err := os.Stat(opsPath); err == nil {
+		return false
+	}
+
+	_, err := os.Stat(legacyCombinedPath)
+
+	return err == nil
 }
 
-// Path returns the database file path.
-func (s *Store) Path() string {
-	return s.path
+// legacyConfigTables and legacyOpsTables are the pre-split combined database's own table names, used only
+// to copy rows out of it once. Every one of these tables already exists, at this exact name, in any
+// kopia-server.db this fork has ever written (schemaV1..schemaV15) -- there's nothing older to handle.
+var legacyConfigTables = []string{"repos", "local_state", "retired_sources"} //nolint:gochecknoglobals
+
+var legacyOpsTables = []string{ //nolint:gochecknoglobals
+	"tasks", "task_logs", "snapshot_errors", "storage_usage",
+	"notification_log", "notification_state", "notification_repeat",
+	"snapshot_verifications", "verification_failures", "dismissed_verifications",
+}
+
+// migrateFromLegacyCombinedDB creates fresh configPath/opsPath databases, brings each fully up to its own
+// current schema, copies the relevant legacy tables into each, and sets legacyPath aside (never deletes
+// it) once both copies succeed.
+func migrateFromLegacyCombinedDB(legacyPath, configPath, opsPath string) error {
+	configDB, err := openSQLite(configPath)
+	if err != nil {
+		return errors.Wrap(err, "unable to create config database")
+	}
+	defer configDB.Close() //nolint:errcheck
+
+	if err := runMigrations(configDB, configMigrations); err != nil {
+		return err
+	}
+
+	opsDB, err := openSQLite(opsPath)
+	if err != nil {
+		return errors.Wrap(err, "unable to create operations database")
+	}
+	defer opsDB.Close() //nolint:errcheck
+
+	if err := runMigrations(opsDB, opsMigrations); err != nil {
+		return err
+	}
+
+	if err := copyLegacyTables(configDB, legacyPath, legacyConfigTables); err != nil {
+		return errors.Wrap(err, "unable to copy configuration out of the legacy database")
+	}
+
+	if err := copyLegacyTables(opsDB, legacyPath, legacyOpsTables); err != nil {
+		return errors.Wrap(err, "unable to copy task history out of the legacy database")
+	}
+
+	if err := os.Rename(legacyPath, legacyPath+".pre-split-backup"); err != nil {
+		return errors.Wrap(err, "unable to set aside the legacy database")
+	}
+
+	// best-effort: these WAL sidecar files are harmless left where they are, but move them out of the way
+	// too when present, so nothing on disk still looks like a live database at the old path.
+	_ = os.Rename(legacyPath+"-wal", legacyPath+".pre-split-backup-wal")
+	_ = os.Rename(legacyPath+"-shm", legacyPath+".pre-split-backup-shm")
+
+	return nil
+}
+
+// copyLegacyTables ATTACHes legacyPath to db (already migrated to its own current schema) and copies
+// every named table's rows across. Table names come only from the fixed lists above, never from request
+// or file input.
+func copyLegacyTables(db *sql.DB, legacyPath string, tables []string) error {
+	if _, err := db.Exec(`ATTACH DATABASE ? AS legacy`, legacyPath); err != nil {
+		return errors.Wrap(err, "unable to attach the legacy database")
+	}
+	defer db.Exec(`DETACH DATABASE legacy`) //nolint:errcheck,sqlclosecheck
+
+	for _, t := range tables {
+		if _, err := db.Exec(fmt.Sprintf(`INSERT INTO %s SELECT * FROM legacy.%s`, t, t)); err != nil { //nolint:gosec
+			return errors.Wrapf(err, "unable to copy table %q", t)
+		}
+	}
+
+	return nil
+}
+
+// Close closes both databases.
+func (s *Store) Close() error {
+	errConfig := s.configDB.Close()
+	errOps := s.opsDB.Close()
+
+	if errConfig != nil {
+		return errors.Wrap(errConfig, "unable to close config database")
+	}
+
+	return errors.Wrap(errOps, "unable to close operations database")
+}
+
+// ConfigPath returns the config database's file path.
+func (s *Store) ConfigPath() string {
+	return s.configPath
+}
+
+// OpsPath returns the operations database's file path.
+func (s *Store) OpsPath() string {
+	return s.opsPath
 }
 
 const schemaV1 = `
@@ -300,46 +438,114 @@ const schemaV15 = `
 ALTER TABLE repos ADD COLUMN config_data BLOB;
 `
 
-// migrations are applied in order; the database version is the number applied.
-var migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV12, schemaV13, schemaV14, schemaV15} //nolint:gochecknoglobals
+// schemaV16 adds a cache of each source's own last-known status on each repo it's assigned to (ops
+// database: server-computed telemetry, refreshed on every successful read of the live status, not
+// user-authored). A repo's live sourceManagers map is the *only* other place that status lives, and it
+// exists only while that repo is connected -- so a source whose one assigned repo is unreachable had,
+// before this table, no record of its status anywhere. See schemaConfigSources for the separate, more
+// fundamental fix: the assignment itself (which repo a source belongs to) is no longer reconstructed live
+// at all, it's real config.
+const schemaV16 = `
+CREATE TABLE source_status_cache (
+	repo_id     TEXT NOT NULL,
+	source      TEXT NOT NULL,
+	status_json TEXT NOT NULL,
+	updated_at  INTEGER NOT NULL,
+	PRIMARY KEY (repo_id, source)
+);
+`
 
-func (s *Store) migrate() error {
+// schemaConfigSources (config database) adds the sources table: which (repo, source) pairs are actually
+// assigned, as a fact recorded independently of whether that repo is currently connected. Before this,
+// the only record of an assignment was each connected repo's own live manifest store -- so a source whose
+// one assigned repo went unreachable had no record anywhere and vanished from the Sources page entirely,
+// and a source assigned to several repos silently lost just the unreachable one from its list with no
+// sign it had ever been there. userName/host/path are stored decomposed, not just the "user@host:path"
+// string, so a path containing '@' or ':' (a Windows drive letter) can never be misparsed reconstructing it.
+const schemaConfigSources = `
+CREATE TABLE sources (
+	repo_id     TEXT    NOT NULL,
+	source      TEXT    NOT NULL,
+	user_name   TEXT    NOT NULL,
+	host        TEXT    NOT NULL,
+	path        TEXT    NOT NULL,
+	assigned_at INTEGER NOT NULL,
+	PRIMARY KEY (repo_id, source)
+);
+CREATE INDEX sources_by_source ON sources (source);
+`
+
+// schemaConfigKnownSources (config database) adds a record of every source the user has ever created,
+// independent of whether it is currently assigned to any repo. Before this, a source's only record was
+// its row(s) in the sources table, one per assigned repo -- so unassigning a source's last (or only)
+// target deleted its last row and the source vanished from the Sources page entirely, with no way to
+// tell "this source has no target right now" apart from "this source was never created". A source can
+// legitimately have zero targets (e.g. between removing one target and assigning another, or
+// deliberately left unmanaged for a while), so its existence is now recorded here once, at creation, and
+// only removed by an explicit delete -- never implicitly by unassigning its last target.
+const schemaConfigKnownSources = `
+CREATE TABLE known_sources (
+	source      TEXT    NOT NULL PRIMARY KEY,
+	user_name   TEXT    NOT NULL,
+	host        TEXT    NOT NULL,
+	path        TEXT    NOT NULL,
+	created_at  INTEGER NOT NULL
+);
+`
+
+// configMigrations and opsMigrations are each applied in order, independently, to their own database --
+// see the Store doc comment for which tables belong in which.
+var configMigrations = []string{schemaV12, schemaV13, schemaV14, schemaV15, schemaConfigSources, schemaConfigKnownSources} //nolint:gochecknoglobals
+
+var opsMigrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV16} //nolint:gochecknoglobals
+
+// runMigrations applies list's entries, in order, to db -- starting from whatever PRAGMA user_version
+// says is already applied -- and leaves user_version at len(list).
+func runMigrations(db *sql.DB, list []string) error {
 	var v int
 
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
-		return errors.Wrap(err, "unable to read task history version")
+	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return errors.Wrap(err, "unable to read schema version")
 	}
 
-	if v > len(migrations) {
-		return errors.Errorf("task history was written by a newer version (schema %d, this build understands %d)", v, len(migrations))
+	if v > len(list) {
+		return errors.Errorf("database was written by a newer version (schema %d, this build understands %d)", v, len(list))
 	}
 
-	if v == len(migrations) {
+	if v == len(list) {
 		return nil
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := db.Begin()
 	if err != nil {
-		return errors.Wrap(err, "unable to start task history setup")
+		return errors.Wrap(err, "unable to start schema setup")
 	}
 
 	defer tx.Rollback() //nolint:errcheck
 
-	for _, m := range migrations[v:] {
+	for _, m := range list[v:] {
 		if _, err := tx.Exec(m); err != nil {
-			return errors.Wrap(err, "unable to update task history tables")
+			return errors.Wrap(err, "unable to update schema")
 		}
 	}
 
-	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
-		return errors.Wrap(err, "unable to set task history version")
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(list))); err != nil {
+		return errors.Wrap(err, "unable to set schema version")
 	}
 
-	return errors.Wrap(tx.Commit(), "unable to commit task history setup")
+	return errors.Wrap(tx.Commit(), "unable to commit schema setup")
+}
+
+func (s *Store) migrate() error {
+	if err := runMigrations(s.configDB, configMigrations); err != nil {
+		return errors.Wrap(err, "unable to update config database")
+	}
+
+	return errors.Wrap(runMigrations(s.opsDB, opsMigrations), "unable to update operations database")
 }
 
 func (s *Store) markInterrupted() error {
-	_, err := s.db.Exec(
+	_, err := s.opsDB.Exec(
 		`UPDATE tasks SET status = ?, end_time = ?, error = ? WHERE status IN (?, ?)`,
 		string(uitask.StatusFailed), time.Now().UnixNano(), interruptedMessage,
 		string(uitask.StatusRunning), string(uitask.StatusCanceling))
@@ -376,7 +582,7 @@ func (s *Store) TaskStarted(info uitask.Info) error {
 		return err
 	}
 
-	_, err = s.db.Exec(
+	_, err = s.opsDB.Exec(
 		`INSERT OR REPLACE INTO tasks (seq, repo_id, kind, description, status, start_time, counters) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		seq, info.RepoID, info.Kind, info.Description, string(info.Status), info.StartTime.UnixNano(), countersJSON(info.Counters))
 
@@ -390,7 +596,7 @@ func (s *Store) TaskFinished(info uitask.Info, logLines []json.RawMessage) error
 		return err
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.opsDB.Begin()
 	if err != nil {
 		return errors.Wrap(err, "unable to record task end")
 	}
@@ -444,7 +650,7 @@ func (s *Store) TaskFinished(info uitask.Info, logLines []json.RawMessage) error
 func (s *Store) MaxTaskSeq() (int, error) {
 	var n sql.NullInt64
 
-	if err := s.db.QueryRow(`SELECT MAX(seq) FROM tasks`).Scan(&n); err != nil {
+	if err := s.opsDB.QueryRow(`SELECT MAX(seq) FROM tasks`).Scan(&n); err != nil {
 		return 0, errors.Wrap(err, "unable to read last task number")
 	}
 
@@ -525,7 +731,7 @@ func (s *Store) ListTasks(q uitask.TaskQuery) ([]uitask.Info, int, error) {
 
 	var total int
 
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tasks`+filter, args...).Scan(&total); err != nil {
+	if err := s.opsDB.QueryRow(`SELECT COUNT(*) FROM tasks`+filter, args...).Scan(&total); err != nil {
 		return nil, 0, errors.Wrap(err, "unable to count tasks")
 	}
 
@@ -549,7 +755,7 @@ func (s *Store) ListTasks(q uitask.TaskQuery) ([]uitask.Info, int, error) {
 
 	limit = min(limit, maxListLimit)
 
-	rows, err := s.db.Query(`SELECT `+taskColumns+` FROM tasks`+pageWhere+` ORDER BY seq DESC LIMIT ?`, append(pageArgs, limit)...)
+	rows, err := s.opsDB.Query(`SELECT `+taskColumns+` FROM tasks`+pageWhere+` ORDER BY seq DESC LIMIT ?`, append(pageArgs, limit)...)
 	if err != nil {
 		return nil, 0, errors.Wrap(err, "unable to list tasks")
 	}
@@ -572,7 +778,7 @@ func (s *Store) ListTasks(q uitask.TaskQuery) ([]uitask.Info, int, error) {
 
 // GetTask implements uitask.HistoryStore.
 func (s *Store) GetTask(seq int) (uitask.Info, bool, error) {
-	info, err := scanTask(s.db.QueryRow(`SELECT `+taskColumns+` FROM tasks WHERE seq = ?`, seq))
+	info, err := scanTask(s.opsDB.QueryRow(`SELECT `+taskColumns+` FROM tasks WHERE seq = ?`, seq))
 	if errors.Is(err, sql.ErrNoRows) {
 		return uitask.Info{}, false, nil
 	}
@@ -586,7 +792,7 @@ func (s *Store) GetTask(seq int) (uitask.Info, bool, error) {
 
 // TaskLogs implements uitask.HistoryStore.
 func (s *Store) TaskLogs(seq int) ([]json.RawMessage, error) {
-	rows, err := s.db.Query(`SELECT line FROM task_logs WHERE task_seq = ? ORDER BY n`, seq)
+	rows, err := s.opsDB.Query(`SELECT line FROM task_logs WHERE task_seq = ? ORDER BY n`, seq)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read task log")
 	}
@@ -630,7 +836,7 @@ func (s *Store) RecordSnapshotResult(taskID string, r SnapshotResult) error {
 		return errors.Errorf("invalid task ID %q", taskID)
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.opsDB.Begin()
 	if err != nil {
 		return errors.Wrap(err, "unable to record snapshot result")
 	}
@@ -672,7 +878,7 @@ func (s *Store) SnapshotErrors(taskID string) ([]SnapshotError, error) {
 		return nil, errors.Errorf("invalid task ID %q", taskID)
 	}
 
-	rows, err := s.db.Query(`SELECT path, error FROM snapshot_errors WHERE task_seq = ? ORDER BY path`, seq)
+	rows, err := s.opsDB.Query(`SELECT path, error FROM snapshot_errors WHERE task_seq = ? ORDER BY path`, seq)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read snapshot errors")
 	}
@@ -706,7 +912,7 @@ type StorageUsage struct {
 
 // RecordStorageUsage keeps the result of a repository size calculation.
 func (s *Store) RecordStorageUsage(u StorageUsage) error {
-	_, err := s.db.Exec(
+	_, err := s.opsDB.Exec(
 		`INSERT OR REPLACE INTO storage_usage (repo_id, computed_at, total_bytes, blob_count, elapsed_ms) VALUES (?, ?, ?, ?, ?)`,
 		u.RepoID, u.ComputedAt.UnixNano(), u.TotalBytes, u.BlobCount, u.ElapsedMS)
 
@@ -719,7 +925,7 @@ func (s *Store) StorageUsageHistory(repoID string, limit int) ([]StorageUsage, e
 		limit = defaultListLimit
 	}
 
-	rows, err := s.db.Query(
+	rows, err := s.opsDB.Query(
 		`SELECT repo_id, computed_at, total_bytes, blob_count, elapsed_ms FROM storage_usage WHERE repo_id = ? ORDER BY computed_at DESC LIMIT ?`,
 		repoID, limit)
 	if err != nil {
@@ -750,7 +956,7 @@ func (s *Store) StorageUsageHistory(repoID string, limit int) ([]StorageUsage, e
 // Prune deletes finished tasks (with their logs and snapshot errors) that started before the cutoff
 // and returns how many were deleted.
 func (s *Store) Prune(cutoff time.Time) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM tasks WHERE start_time < ? AND status NOT IN (?, ?)`,
+	res, err := s.opsDB.Exec(`DELETE FROM tasks WHERE start_time < ? AND status NOT IN (?, ?)`,
 		cutoff.UnixNano(), string(uitask.StatusRunning), string(uitask.StatusCanceling))
 	if err != nil {
 		return 0, errors.Wrap(err, "unable to prune task history")
@@ -761,23 +967,33 @@ func (s *Store) Prune(cutoff time.Time) (int64, error) {
 	return n, nil
 }
 
-// BackupTo writes a consistent copy of the database to the given file (replacing it). The copy is a normal
-// SQLite database, safe to include in a file backup even while this one is being written.
+// BackupTo writes a consistent copy of the operations database to the given file (replacing it). The copy
+// is a normal SQLite database, safe to include in a file backup even while this one is being written.
 func (s *Store) BackupTo(ctx context.Context, dest string) error {
+	return backupDBTo(ctx, s.opsDB, dest, "task history")
+}
+
+// BackupConfigTo is BackupTo's counterpart for the config database -- the repo registry and source
+// assignments change far less often, but losing them is worse, so they get the same VACUUM INTO backup.
+func (s *Store) BackupConfigTo(ctx context.Context, dest string) error {
+	return backupDBTo(ctx, s.configDB, dest, "config")
+}
+
+func backupDBTo(ctx context.Context, db *sql.DB, dest, what string) error {
 	tmp := dest + ".tmp"
 
 	_ = os.Remove(tmp)
 
-	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, tmp); err != nil {
-		return errors.Wrap(err, "unable to back up task history")
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, tmp); err != nil {
+		return errors.Wrapf(err, "unable to back up %s", what)
 	}
 
-	return errors.Wrap(os.Rename(tmp, dest), "unable to back up task history")
+	return errors.Wrapf(os.Rename(tmp, dest), "unable to back up %s", what)
 }
 
 // Kinds returns the distinct kinds of tasks recorded (Snapshot, Maintenance, ...), for filtering.
 func (s *Store) Kinds() ([]string, error) {
-	rows, err := s.db.Query(`SELECT DISTINCT kind FROM tasks ORDER BY kind`)
+	rows, err := s.opsDB.Query(`SELECT DISTINCT kind FROM tasks ORDER BY kind`)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read task kinds")
 	}
@@ -807,7 +1023,7 @@ func (s *Store) SnapshotSource(taskID string) (string, error) {
 
 	var src string
 
-	err := s.db.QueryRow(`SELECT source FROM tasks WHERE seq = ?`, seq).Scan(&src)
+	err := s.opsDB.QueryRow(`SELECT source FROM tasks WHERE seq = ?`, seq).Scan(&src)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -824,7 +1040,7 @@ func (s *Store) SnapshotIDOf(taskID string) (string, error) {
 
 	var id string
 
-	err := s.db.QueryRow(`SELECT snapshot_id FROM tasks WHERE seq = ?`, seq).Scan(&id)
+	err := s.opsDB.QueryRow(`SELECT snapshot_id FROM tasks WHERE seq = ?`, seq).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -840,7 +1056,7 @@ func (s *Store) TaskOfSnapshot(snapshotID string) (string, error) {
 
 	var seq int
 
-	err := s.db.QueryRow(
+	err := s.opsDB.QueryRow(
 		`SELECT seq FROM tasks WHERE snapshot_id = ? AND kind = 'Snapshot' ORDER BY seq DESC LIMIT 1`, snapshotID).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -861,7 +1077,7 @@ type SourceError struct {
 
 // LatestSnapshotErrors returns the failed files of the newest finished snapshot of every source in one repo.
 func (s *Store) LatestSnapshotErrors(repoID string) ([]SourceError, error) {
-	rows, err := s.db.Query(`SELECT t.source, e.path, e.error FROM snapshot_errors e JOIN tasks t ON t.seq = e.task_seq
+	rows, err := s.opsDB.Query(`SELECT t.source, e.path, e.error FROM snapshot_errors e JOIN tasks t ON t.seq = e.task_seq
 WHERE t.seq IN (SELECT MAX(seq) FROM tasks WHERE repo_id = ? AND source <> '' AND kind = 'Snapshot' AND status = 'SUCCESS' GROUP BY source)`,
 		repoID)
 	if err != nil {

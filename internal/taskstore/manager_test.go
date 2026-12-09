@@ -21,7 +21,7 @@ func loggerFor(ctx context.Context) logging.Logger {
 func newManager(t *testing.T, path string) (*uitask.Manager, *taskstore.Store) {
 	t.Helper()
 
-	s, err := taskstore.Open(path)
+	s, err := taskstore.Open(path+".config", path+".ops", "")
 	require.NoError(t, err)
 
 	m := uitask.NewManager(false)

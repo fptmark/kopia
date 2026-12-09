@@ -14,7 +14,8 @@ import (
 // regardless of which id it was tearing down, so a second repo's disconnect would call repo.Disconnect and
 // DeletePassword against the FIRST repo's config file instead of its own.
 func TestConfigFileForIsScopedPerRepo(t *testing.T) {
-	db, err := taskstore.Open(filepath.Join(t.TempDir(), "kopia-server.db"))
+	dir := t.TempDir()
+	db, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -39,7 +40,8 @@ func TestConfigFileForFallsBackWithoutRegistry(t *testing.T) {
 // TestConfigFileForFallsBackWhenIDNotRegistered confirms an id the registry doesn't know about still
 // resolves to something sane rather than an empty string.
 func TestConfigFileForFallsBackWhenIDNotRegistered(t *testing.T) {
-	db, err := taskstore.Open(filepath.Join(t.TempDir(), "kopia-server.db"))
+	dir := t.TempDir()
+	db, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

@@ -23,7 +23,7 @@ type NotificationEntry struct {
 
 // RecordNotification keeps the outcome of delivering a notification.
 func (s *Store) RecordNotification(e NotificationEntry) error {
-	_, err := s.db.Exec(
+	_, err := s.opsDB.Exec(
 		`INSERT INTO notification_log (sent_at, repo_id, destination, event, mode, status, attempts, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.SentAt.UnixNano(), e.RepoID, e.Destination, e.Event, e.Mode, e.Status, e.Attempts, e.Error)
 
@@ -36,7 +36,7 @@ func (s *Store) Notifications(limit int) ([]NotificationEntry, error) {
 		limit = defaultListLimit
 	}
 
-	rows, err := s.db.Query(`SELECT sent_at, repo_id, destination, event, mode, status, attempts, error FROM notification_log ORDER BY sent_at DESC, seq DESC LIMIT ?`, limit)
+	rows, err := s.opsDB.Query(`SELECT sent_at, repo_id, destination, event, mode, status, attempts, error FROM notification_log ORDER BY sent_at DESC, seq DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read notification log")
 	}
@@ -74,7 +74,7 @@ type SourceActivity struct {
 
 // SnapshotActivity summarizes snapshot tasks that started in [from, to), by source.
 func (s *Store) SnapshotActivity(from, to time.Time) ([]SourceActivity, error) {
-	rows, err := s.db.Query(
+	rows, err := s.opsDB.Query(
 		`SELECT source, status, total_files, failed_files FROM tasks
 		 WHERE kind = 'Snapshot' AND status IN ('SUCCESS', 'FAILED') AND source <> '' AND start_time >= ? AND start_time < ?
 		 ORDER BY start_time`, from.UnixNano(), to.UnixNano())
@@ -136,7 +136,7 @@ func (s *Store) SnapshotActivity(from, to time.Time) ([]SourceActivity, error) {
 
 // MaintenanceActivity counts maintenance runs that started in [from, to) and how many failed.
 func (s *Store) MaintenanceActivity(from, to time.Time) (runs, failed int, err error) {
-	err = s.db.QueryRow(
+	err = s.opsDB.QueryRow(
 		`SELECT COUNT(*), COALESCE(SUM(status = 'FAILED'), 0) FROM tasks
 		 WHERE kind = 'Maintenance' AND status IN ('SUCCESS', 'FAILED') AND start_time >= ? AND start_time < ?`,
 		from.UnixNano(), to.UnixNano()).Scan(&runs, &failed)
@@ -148,7 +148,7 @@ func (s *Store) MaintenanceActivity(from, to time.Time) (runs, failed int, err e
 func (s *Store) LastRollup(destination string) (time.Time, bool, error) {
 	var at int64
 
-	err := s.db.QueryRow(`SELECT last_rollup_at FROM notification_state WHERE destination = ?`, destination).Scan(&at)
+	err := s.opsDB.QueryRow(`SELECT last_rollup_at FROM notification_state WHERE destination = ?`, destination).Scan(&at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, false, nil
 	}
@@ -162,7 +162,7 @@ func (s *Store) LastRollup(destination string) (time.Time, bool, error) {
 
 // SetLastRollup records when a destination received its periodic summary.
 func (s *Store) SetLastRollup(destination string, at time.Time) error {
-	_, err := s.db.Exec(`INSERT OR REPLACE INTO notification_state (destination, last_rollup_at) VALUES (?, ?)`, destination, at.UnixNano())
+	_, err := s.opsDB.Exec(`INSERT OR REPLACE INTO notification_state (destination, last_rollup_at) VALUES (?, ?)`, destination, at.UnixNano())
 
 	return errors.Wrap(err, "unable to record notification state")
 }
@@ -171,7 +171,7 @@ func (s *Store) SetLastRollup(destination string, at time.Time) error {
 func (s *Store) LastSent(destination, kind, detail string) (time.Time, bool, error) {
 	var at int64
 
-	err := s.db.QueryRow(
+	err := s.opsDB.QueryRow(
 		`SELECT last_sent_at FROM notification_repeat WHERE destination = ? AND kind = ? AND detail = ?`,
 		destination, kind, detail).Scan(&at)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -187,7 +187,7 @@ func (s *Store) LastSent(destination, kind, detail string) (time.Time, bool, err
 
 // SetSent records that a destination was told about a failure.
 func (s *Store) SetSent(destination, kind, detail string, at time.Time) error {
-	_, err := s.db.Exec(
+	_, err := s.opsDB.Exec(
 		`INSERT OR REPLACE INTO notification_repeat (destination, kind, detail, last_sent_at) VALUES (?, ?, ?, ?)`,
 		destination, kind, detail, at.UnixNano())
 
@@ -206,7 +206,7 @@ func (s *Store) TakeSent(destination, kind, detail string) (bool, error) {
 		args = append(args, detail)
 	}
 
-	res, err := s.db.Exec(q, args...)
+	res, err := s.opsDB.Exec(q, args...)
 	if err != nil {
 		return false, errors.Wrap(err, "unable to clear notification repeat state")
 	}

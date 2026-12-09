@@ -64,6 +64,15 @@ func (s *Server) maintainTaskHistory(ctx context.Context) {
 				userLog(ctx).Errorf("unable to back up task history: %v", err)
 			}
 		}
+
+		if f := s.options.ConfigBackupFile; f != "" {
+			bctx, cancel := context.WithTimeout(ctx, taskHistoryBackupTimeout)
+			defer cancel()
+
+			if err := h.BackupConfigTo(bctx, f); err != nil {
+				userLog(ctx).Errorf("unable to back up config database: %v", err)
+			}
+		}
 	}
 
 	run()

@@ -9,7 +9,7 @@ import (
 )
 
 func TestReposStartsEmpty(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	repos, err := s.Repos()
 	require.NoError(t, err)
@@ -21,7 +21,7 @@ func TestReposStartsEmpty(t *testing.T) {
 }
 
 func TestAddRepoThenListAndGet(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
 	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "s3-offsite", DisplayName: "S3", ConfigFile: "/b/s3.config"}))
@@ -40,7 +40,7 @@ func TestAddRepoThenListAndGet(t *testing.T) {
 }
 
 func TestAddRepoRejectsDuplicateID(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
 	require.ErrorIs(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Other", ConfigFile: "/b/other.config"}), taskstore.ErrRepoAlreadyRegistered)
@@ -51,7 +51,7 @@ func TestAddRepoRejectsDuplicateID(t *testing.T) {
 }
 
 func TestAddRepoRejectsInvalidID(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	for _, id := range []string{"", "has space", "has/slash", "has.dot"} {
 		require.ErrorIsf(t, s.AddRepo(taskstore.RegisteredRepo{ID: id, DisplayName: "Name", ConfigFile: "/a/repository.config"}), taskstore.ErrInvalidRepoID, "id %q", id)
@@ -63,7 +63,7 @@ func TestAddRepoRejectsInvalidID(t *testing.T) {
 }
 
 func TestAddRepoRejectsEmptyDisplayName(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.ErrorIs(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", ConfigFile: "/a/repository.config"}), taskstore.ErrInvalidDisplayName)
 
@@ -73,7 +73,7 @@ func TestAddRepoRejectsEmptyDisplayName(t *testing.T) {
 }
 
 func TestRemoveRepo(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
 	require.NoError(t, s.RemoveRepo("default"))
@@ -87,7 +87,7 @@ func TestRemoveRepo(t *testing.T) {
 }
 
 func TestUpdateRepoDisplayNameRenames(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
 
@@ -102,7 +102,7 @@ func TestUpdateRepoDisplayNameRenames(t *testing.T) {
 }
 
 func TestUpdateRepoDisplayNameRejectsEmpty(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
 
@@ -116,7 +116,7 @@ func TestUpdateRepoDisplayNameRejectsEmpty(t *testing.T) {
 }
 
 func TestUpdateRepoDisplayNameNoOpWhenUnregistered(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	ok, err := s.UpdateRepoDisplayName("never-existed", "Something")
 	require.NoError(t, err)
@@ -124,7 +124,7 @@ func TestUpdateRepoDisplayNameNoOpWhenUnregistered(t *testing.T) {
 }
 
 func TestSetRepoConfigData(t *testing.T) {
-	s, _ := openStore(t)
+	s, _, _ := openStore(t)
 
 	require.NoError(t, s.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
 

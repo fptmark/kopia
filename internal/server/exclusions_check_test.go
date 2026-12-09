@@ -70,5 +70,8 @@ func TestExclusionHealthCheckWaitsForTheRulesToBeApplied(t *testing.T) {
 
 	c, _ = srv.exclusionCheck(ctx, LegacyRepoID, env.Repository)
 	require.False(t, c.OK)
-	require.Contains(t, c.Detail, "missing")
+	require.Contains(t, c.Detail, "the global policy doesn't match the Ignores rules")
+	require.Len(t, c.ExclusionDrift, 1)
+	require.Equal(t, "global", c.ExclusionDrift[0].Target)
+	require.Equal(t, []string{"node_modules/"}, c.ExclusionDrift[0].Missing)
 }

@@ -14,7 +14,8 @@ import (
 func openConfigBackupTestStore(t *testing.T) *taskstore.Store {
 	t.Helper()
 
-	s, err := taskstore.Open(filepath.Join(t.TempDir(), "test.db"))
+	dir := t.TempDir()
+	s, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { s.Close() }) //nolint:errcheck
 

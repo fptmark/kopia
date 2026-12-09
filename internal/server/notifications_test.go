@@ -218,7 +218,7 @@ func TestRepositoryOpenIsReportedOnlyWhenItStaysDown(t *testing.T) {
 func TestSetupNotificationsCarriesOverTheIMessageRecipient(t *testing.T) {
 	dir := t.TempDir()
 
-	db, err := taskstore.Open(filepath.Join(dir, "kopia-server.db"))
+	db, err := taskstore.Open(filepath.Join(dir, "kopia-config.db"), filepath.Join(dir, "kopia-ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, db.SetState(uiPreferencesStateKey, []byte(`{"verifierIMessageTo":"+1 555 0100"}`)))

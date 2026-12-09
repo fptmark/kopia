@@ -29,7 +29,7 @@ func newHistoryServer(t *testing.T) (*Server, *taskstore.Store, string) {
 
 	dir := t.TempDir()
 
-	h, err := taskstore.Open(filepath.Join(dir, "task-history.db"))
+	h, err := taskstore.Open(filepath.Join(dir, "task-history-config.db"), filepath.Join(dir, "task-history-ops.db"), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = h.Close() })
 
@@ -207,7 +207,7 @@ func TestSnapshotResultIsRecordedWithItsErrors(t *testing.T) {
 	// the errors stay available for auditing after a restart
 	require.NoError(t, h.Close())
 
-	h2, err := taskstore.Open(h.Path())
+	h2, err := taskstore.Open(h.ConfigPath(), h.OpsPath(), "")
 	require.NoError(t, err)
 
 	defer h2.Close() //nolint:errcheck
@@ -297,7 +297,7 @@ func TestMaintenancePrunesAndBacksUp(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	cp, err := taskstore.Open(filepath.Join(dir, "task-history.backup.sqlite"))
+	cp, err := taskstore.Open(filepath.Join(dir, "unused-config.db"), filepath.Join(dir, "task-history.backup.sqlite"), "")
 	require.NoError(t, err)
 
 	defer cp.Close() //nolint:errcheck

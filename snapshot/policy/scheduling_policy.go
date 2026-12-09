@@ -342,6 +342,12 @@ func ValidateSchedulingPolicy(p SchedulingPolicy) error {
 		return errors.New("after-snapshot verify percent must be more than 0 and less than 100")
 	}
 
+	// AfterSnapshotVerify == "" inherits from a parent policy and might still resolve to "sample", so only
+	// an explicit, non-sample mode at this level makes the percent unambiguously worthless.
+	if p.AfterSnapshotVerify != "" && p.AfterSnapshotVerify != AfterSnapshotVerifySample && p.AfterSnapshotVerifyPercent != 0 {
+		return errors.Errorf("after-snapshot verify percent only applies when after-snapshot verify is %q, but it is set to %q here", AfterSnapshotVerifySample, p.AfterSnapshotVerify)
+	}
+
 	return nil
 }
 

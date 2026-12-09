@@ -61,7 +61,7 @@ type Verification struct {
 // RecordVerification keeps a finished verification and its failures, and returns its id and, when this result
 // is OK and the previous one of the same source and mode was not, that previous verification's id.
 func (s *Store) RecordVerification(v Verification, failures []VerificationFailure) (id, clearedSeq int64, err error) {
-	tx, err := s.db.Begin()
+	tx, err := s.opsDB.Begin()
 	if err != nil {
 		return 0, 0, errors.Wrap(err, "unable to record verification")
 	}
@@ -173,7 +173,7 @@ func (s *Store) LatestVerifications(snapshotIDs []string) ([]Verification, error
 		args = append(args, id)
 	}
 
-	rows, err := s.db.Query(
+	rows, err := s.opsDB.Query(
 		`SELECT `+verificationColumns+` FROM snapshot_verifications v
 		 WHERE v.snapshot_id IN (`+marks+`)
 		   AND v.seq = (SELECT MAX(w.seq) FROM snapshot_verifications w
@@ -215,7 +215,7 @@ func (s *Store) LatestVerificationOfSources(sources []string) ([]Verification, e
 		args = append(args, src)
 	}
 
-	rows, err := s.db.Query(
+	rows, err := s.opsDB.Query(
 		`SELECT `+verificationColumns+` FROM snapshot_verifications v
 		 WHERE v.source IN (`+marks+`)
 		   AND v.seq = (SELECT MAX(w.seq) FROM snapshot_verifications w WHERE w.source = v.source)
@@ -242,7 +242,7 @@ func (s *Store) LatestVerificationOfSources(sources []string) ([]Verification, e
 
 // GetVerification returns one verification.
 func (s *Store) GetVerification(id int64) (Verification, bool, error) {
-	v, err := scanVerification(s.db.QueryRow(`SELECT `+verificationColumns+` FROM snapshot_verifications v WHERE v.seq = ?`, id))
+	v, err := scanVerification(s.opsDB.QueryRow(`SELECT `+verificationColumns+` FROM snapshot_verifications v WHERE v.seq = ?`, id))
 	if err != nil {
 		if strings.Contains(err.Error(), "no rows") {
 			return Verification{}, false, nil
@@ -265,7 +265,7 @@ func (s *Store) VerificationFailures(id int64, limit int) ([]VerificationFailure
 		args = append(args, limit)
 	}
 
-	rows, err := s.db.Query(q, args...)
+	rows, err := s.opsDB.Query(q, args...)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read verification failures")
 	}
@@ -296,7 +296,7 @@ func (s *Store) VerificationFailures(id int64, limit int) ([]VerificationFailure
 // new-data mode separately (a source can have one of each failing at once), but only the ones that currently
 // show a failure and have not been dismissed with DismissVerifications.
 func (s *Store) FailingVerifications(repoID string) ([]Verification, error) {
-	rows, err := s.db.Query(
+	rows, err := s.opsDB.Query(
 		`SELECT `+verificationColumns+` FROM snapshot_verifications v
 		 WHERE v.repo_id = ?
 		   AND v.seq = (SELECT MAX(w.seq) FROM snapshot_verifications w
@@ -331,7 +331,7 @@ func (s *Store) DismissVerifications(seqs []int64) error {
 		return nil
 	}
 
-	tx, err := s.db.Begin()
+	tx, err := s.opsDB.Begin()
 	if err != nil {
 		return errors.Wrap(err, "unable to dismiss verifications")
 	}
@@ -360,7 +360,7 @@ func (s *Store) DismissVerifications(seqs []int64) error {
 func (s *Store) VerificationCounts(repoID string, since time.Time) (total, failed int64, err error) {
 	var bad *int64
 
-	err = s.db.QueryRow(
+	err = s.opsDB.QueryRow(
 		`SELECT COUNT(*), SUM(ok = 0) FROM snapshot_verifications v
 		 WHERE v.repo_id = ? AND v.finished_at >= ?
 		   AND v.seq NOT IN (SELECT verification_seq FROM dismissed_verifications)`,
@@ -375,7 +375,7 @@ func (s *Store) VerificationCounts(repoID string, since time.Time) (total, faile
 // FailingVerificationsSince returns the verifications, of any mode, that failed since the given time and
 // have not been dismissed, so the check that reports them can name the source and snapshot responsible.
 func (s *Store) FailingVerificationsSince(repoID string, since time.Time) ([]Verification, error) {
-	rows, err := s.db.Query(
+	rows, err := s.opsDB.Query(
 		`SELECT `+verificationColumns+` FROM snapshot_verifications v
 		 WHERE v.repo_id = ? AND v.finished_at >= ? AND v.ok = 0
 		   AND v.seq NOT IN (SELECT verification_seq FROM dismissed_verifications)
@@ -404,7 +404,7 @@ func (s *Store) FailingVerificationsSince(repoID string, since time.Time) ([]Ver
 // previous failure of the same source and mode passing again -- so the Tasks list can mark that task as
 // having resolved a problem.
 func (s *Store) RecentlyClearedTaskIDs(since time.Time) ([]string, error) {
-	rows, err := s.db.Query(
+	rows, err := s.opsDB.Query(
 		`SELECT task_seq FROM snapshot_verifications WHERE cleared_seq != 0 AND finished_at >= ? AND task_seq > 0`,
 		since.UnixNano())
 	if err != nil {
@@ -434,7 +434,7 @@ func (s *Store) RecentlyClearedTaskIDs(since time.Time) ([]string, error) {
 func (s *Store) LastVerificationOfSource(repoID, source, mode string) (time.Time, bool, error) {
 	var finishedAt int64
 
-	err := s.db.QueryRow(
+	err := s.opsDB.QueryRow(
 		`SELECT finished_at FROM snapshot_verifications WHERE repo_id = ? AND source = ? AND (mode = 'new') = (? = 'new')
 		 ORDER BY seq DESC LIMIT 1`, repoID, source, mode).Scan(&finishedAt)
 

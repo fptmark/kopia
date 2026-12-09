@@ -157,6 +157,10 @@ func handlePolicyPut(ctx context.Context, rc requestContext) (any, *apiError) {
 
 	sourceInfo := getSnapshotSourceFromURL(rc.req.URL)
 
+	if err := policy.ValidatePolicy(sourceInfo, newPolicy); err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
+	}
+
 	if err := repo.WriteSession(ctx, rc.rep, repo.WriteSessionOptions{
 		Purpose: "PolicyPut",
 	}, func(ctx context.Context, w repo.RepositoryWriter) error {

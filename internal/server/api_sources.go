@@ -92,6 +92,16 @@ func handleSourcesCreate(ctx context.Context, rc requestContext) (any, *apiError
 		return nil, internalServerError(errors.Wrap(err, "unable to set initial policy"))
 	}
 
+	if srv, ok := rc.srv.(*Server); ok && srv.options.LocalDB != nil {
+		if err := srv.options.LocalDB.AssignSource(rc.repoID, sourceInfo); err != nil {
+			return nil, internalServerError(err)
+		}
+
+		if err := srv.options.LocalDB.RememberSource(sourceInfo); err != nil {
+			return nil, internalServerError(err)
+		}
+	}
+
 	manager := rc.srv.getOrCreateSourceManager(ctx, rc.repoID, sourceInfo)
 
 	if req.CreateSnapshot {
@@ -159,33 +169,80 @@ func handleSourcesUnassign(ctx context.Context, rc requestContext) (any, *apiErr
 		if err := srv.options.LocalDB.Retire(rc.repoID, req.Source.String()); err != nil {
 			return nil, internalServerError(err)
 		}
+
+		if err := srv.options.LocalDB.UnassignSource(rc.repoID, req.Source); err != nil {
+			return nil, internalServerError(err)
+		}
+
+		if err := srv.options.LocalDB.DeleteCachedSource(rc.repoID, req.Source.String()); err != nil {
+			return nil, internalServerError(err)
+		}
 	}
 
 	return &serverapi.Empty{}, nil
 }
 
-// handleSourcesAllList lists every source across every connected repo, grouped by path (multi-repo
-// Stage 6) -- repo-agnostic, like handleReposList, since it is explicitly about every repo at once.
-func handleSourcesAllList(_ context.Context, rc requestContext) (any, *apiError) {
+// handleSourcesForget deletes a source's own record entirely (see schemaConfigKnownSources) -- the
+// "delete source" action, distinct from handleSourcesUnassign which only ever touches one repo and never
+// removes the source itself. Repo-agnostic: it does not require, or even look at, a connected repo. The
+// GUI is expected to have already unassigned the source from every repo it cared to keep or delete data
+// on before calling this; it's safe to call even when the source already has zero targets.
+func handleSourcesForget(_ context.Context, rc requestContext) (any, *apiError) {
+	var req serverapi.ForgetSourceRequest
+
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request")
+	}
+
+	srv, ok := rc.srv.(*Server)
+	if !ok || srv.options.LocalDB == nil {
+		return nil, internalServerError(errors.New("no local database configured"))
+	}
+
+	if err := srv.options.LocalDB.ForgetSource(req.Source); err != nil {
+		return nil, internalServerError(err)
+	}
+
+	return &serverapi.Empty{}, nil
+}
+
+// repoSourceKey identifies one (repo, source) pair -- the same granularity as the sources table and the
+// source_status_cache table, used below to look up a connected repo's live status for one specific
+// assignment without re-scanning its whole sourceManagers map per assignment.
+type repoSourceKey struct {
+	repoID string
+	source string
+}
+
+// handleSourcesAllList lists every source assigned to any repo (multi-repo Stage 6) -- repo-agnostic,
+// like handleReposList, since it is explicitly about every repo at once. The authoritative list of what
+// exists is LocalDB's sources table (AllAssignments), not which repos happen to be connected right now:
+// a source assigned only to a disconnected repo must still show up, with its last-cached status and
+// Disconnected set, rather than vanishing -- see schemaConfigSources.
+func handleSourcesAllList(ctx context.Context, rc requestContext) (any, *apiError) {
 	srv, ok := rc.srv.(*Server)
 	if !ok {
 		return nil, internalServerError(errors.New("not a *Server"))
 	}
 
-	displayNames := map[string]string{}
-
-	if srv.options.LocalDB != nil {
-		entries, err := srv.options.LocalDB.Repos()
-		if err != nil {
-			return nil, internalServerError(err)
-		}
-
-		for _, e := range entries {
-			displayNames[e.ID] = e.DisplayName
-		}
+	// The real server always has a LocalDB (cli/command_server_start.go wires one up unconditionally);
+	// only some lower-level unit tests construct a *Server without one, and they don't call this handler.
+	if srv.options.LocalDB == nil {
+		return nil, internalServerError(errors.New("no local database configured"))
 	}
 
-	groups := map[snapshot.SourceInfo]*serverapi.SourceGroup{}
+	displayNames := map[string]string{}
+
+	entries, err := srv.options.LocalDB.Repos()
+	if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	for _, e := range entries {
+		displayNames[e.ID] = e.DisplayName
+	}
+
+	liveStatus := map[repoSourceKey]*serverapi.SourceStatus{}
 
 	srv.serverMutex.RLock()
 
@@ -204,17 +261,13 @@ func handleSourcesAllList(_ context.Context, rc requestContext) (any, *apiError)
 		}
 
 		for _, st := range buildSourceStatuses(rc, id, cr) {
-			g := groups[st.Source]
-			if g == nil {
-				g = &serverapi.SourceGroup{Source: st.Source}
-				groups[st.Source] = g
-			}
+			liveStatus[repoSourceKey{id, st.Source.String()}] = st
 
-			g.Repos = append(g.Repos, &serverapi.RepoSourceStatus{
-				RepoID:      id,
-				DisplayName: displayNames[id],
-				Status:      st,
-			})
+			if b, err := json.Marshal(st); err != nil {
+				userLog(ctx).Errorf("unable to marshal source status for %v on %v: %v", st.Source, id, err)
+			} else if err := srv.options.LocalDB.SaveSourceStatus(id, st.Source.String(), b); err != nil {
+				userLog(ctx).Errorf("unable to cache source status for %v on %v: %v", st.Source, id, err)
+			}
 		}
 	}
 
@@ -225,6 +278,74 @@ func handleSourcesAllList(_ context.Context, rc requestContext) (any, *apiError)
 		LocalUsername: localUsername,
 		MultiUser:     multiUser,
 		Sources:       []*serverapi.SourceGroup{},
+	}
+
+	groups := map[snapshot.SourceInfo]*serverapi.SourceGroup{}
+
+	groupFor := func(src snapshot.SourceInfo) *serverapi.SourceGroup {
+		g := groups[src]
+		if g == nil {
+			g = &serverapi.SourceGroup{Source: src, Repos: []*serverapi.RepoSourceStatus{}}
+			groups[src] = g
+		}
+
+		return g
+	}
+
+	assignments, err := srv.options.LocalDB.AllAssignments()
+	if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	cachedByRepo := map[string]map[string]json.RawMessage{}
+
+	for _, a := range assignments {
+		if !sourceMatchesURLFilter(a.Source, rc.req.URL.Query()) {
+			continue
+		}
+
+		rs := &serverapi.RepoSourceStatus{RepoID: a.RepoID, DisplayName: displayNames[a.RepoID]}
+
+		if st, ok := liveStatus[repoSourceKey{a.RepoID, a.Source.String()}]; ok {
+			rs.Status = st
+		} else {
+			rs.Disconnected = true
+
+			cached, ok := cachedByRepo[a.RepoID]
+			if !ok {
+				cached, err = srv.options.LocalDB.CachedSourcesForRepo(a.RepoID)
+				if err != nil {
+					return nil, internalServerError(err)
+				}
+
+				cachedByRepo[a.RepoID] = cached
+			}
+
+			if raw, ok := cached[a.Source.String()]; ok {
+				var st serverapi.SourceStatus
+				if err := json.Unmarshal(raw, &st); err != nil {
+					userLog(ctx).Errorf("unable to parse cached source status for %v on %v: %v", a.Source, a.RepoID, err)
+				} else {
+					rs.Status = &st
+				}
+			}
+		}
+
+		groupFor(a.Source).Repos = append(groupFor(a.Source).Repos, rs)
+	}
+
+	// A source can be remembered with no assignments at all (every target removed, or none ever added) --
+	// it must still show up, with an empty Repos list, rather than vanishing because it has no assignment
+	// rows to iterate. See schemaConfigKnownSources.
+	known, err := srv.options.LocalDB.KnownSources()
+	if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	for _, src := range known {
+		if sourceMatchesURLFilter(src, rc.req.URL.Query()) {
+			groupFor(src)
+		}
 	}
 
 	for _, g := range groups {
