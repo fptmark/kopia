@@ -42,6 +42,13 @@ export function unassignSource(repoID, source, keepSnapshots) {
   return api.post(repoPath(repoID, "/api/v1/sources/unassign"), { source, keepSnapshots });
 }
 
+/** Deletes a source entirely. Distinct from unassignSource, which only ever touches one target and never
+ * removes the source's own record -- call unassignSource for each of the source's currently assigned
+ * targets first, then this, once, to remove the source itself (it's fine even if it already has none). */
+export function forgetSource(source) {
+  return api.post("/api/v1/sources/forget", { source });
+}
+
 export function startSnapshot(source, repoID) {
   return api.post(repoPath(repoID, "/api/v1/sources/upload") + "?" + sourceQueryStringParams(source), {});
 }

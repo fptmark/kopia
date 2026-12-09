@@ -50,7 +50,7 @@ export function SnapshotFrequency({ sources = [], onSaved = () => {} }) {
       })
       .catch((e) => setStatus({ kind: "error", text: "Not saved: " + errorText(e) }));
 
-  const own = saved !== null && sources.some((s) => (s.schedule?.intervalSeconds || 0) !== saved);
+  const own = saved !== null && sources.some((s) => (s?.schedule?.intervalSeconds || 0) !== saved);
 
   return (
     <div className="d-flex flex-wrap align-items-center gap-1 small" data-testid="snapshot-frequency">

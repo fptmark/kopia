@@ -900,6 +900,15 @@ a.nx-chip:hover {
   white-space: nowrap;
   min-width: 0;
 }
+/* CheckRow's content shape (an icon, then one detail string) doesn't match FailRow's fixed 11rem/9rem/auto
+   grid -- reusing it squeezed the detail text into the 9rem column meant for FailRow's date stamp. */
+.nx-check-left {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .nx-fail-actions {
   display: flex;
   align-items: center;

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
+import Modal from "react-bootstrap/Modal";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { errorMessage } from "../api";
@@ -8,6 +9,7 @@ import { useLoad } from "../hooks";
 import { historyUrl, sourcePathFromString, startSnapshot } from "../snapshots";
 import { dismissVerifications, groupVerifications, loadVerifications, verifySnapshots } from "../verification";
 import { DateTimeText, StatusBadge } from "./Cells";
+import { ExclusionDriftList } from "./ExclusionDrift";
 import { Notice } from "./Feedback";
 import { FromLink } from "./FromLink";
 import { TIP_DELAY, VerifyFailuresDialog, VerifyProgress } from "./Verification";
@@ -161,9 +163,48 @@ function actionFor(check, { onRun }) {
   }
 }
 
+// splitDetail breaks a check's detail string back into its per-item lines (the server joins them with
+// "; ", see exclusionDriftSummary/checkFreshness/checkFailedFiles) and, within each line, splits off the
+// leading "path: " or "global: " label the server always puts first -- so CheckDetailsDialog can show the
+// label and message as two visually distinct parts instead of one run-on sentence.
+function splitDetail(detail) {
+  return detail.split("; ").map((line) => {
+    const i = line.indexOf(": ");
+    return i === -1 ? { label: null, message: line } : { label: line.slice(0, i), message: line.slice(i + 2) };
+  });
+}
+
+function CheckDetailsDialog({ check, onClose }) {
+  return (
+    <Modal show onHide={onClose} size="lg" scrollable>
+      <Modal.Header closeButton>
+        <Modal.Title as="h2" className="fs-5">
+          {check.name}
+        </Modal.Title>
+      </Modal.Header>
+      <Modal.Body data-testid="check-details">
+        {check.exclusionDrift?.length > 0 ? (
+          <ExclusionDriftList drift={check.exclusionDrift} />
+        ) : (
+          <ul className="small">
+            {splitDetail(check.detail).map((item, i) => (
+              // eslint-disable-next-line @eslint-react/no-array-index-key -- lines carry no stable identity of their own
+              <li key={i}>
+                {item.label && <strong>{item.label}: </strong>}
+                {item.message}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Modal.Body>
+    </Modal>
+  );
+}
+
 function CheckRow({ check, onCleared }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [showDetails, setShowDetails] = useState(false);
 
   const dismiss = () => {
     setError("");
@@ -183,9 +224,11 @@ function CheckRow({ check, onCleared }) {
 
   return (
     <div className="nx-fail-row" data-testid="check-banner-row">
-      <div className="nx-fail-left">
+      <div className="nx-check-left">
         <span aria-hidden="true">{CHECK_ICON[check.name] ?? "⚠"}</span>
-        <span className="nx-fail-src">{check.detail}</span>
+        <span className="nx-fail-src" title={check.detail}>
+          {check.detail}
+        </span>
         {error && <span className="text-danger">{error}</span>}
       </div>
       <div className="nx-fail-actions">
@@ -198,6 +241,9 @@ function CheckRow({ check, onCleared }) {
             {busy ? "Starting…" : action.label}
           </Button>
         )}
+        <Button variant="secondary" size="sm" onClick={() => setShowDetails(true)}>
+          Details
+        </Button>
         <button
           type="button"
           className="btn btn-sm nx-icon-btn"
@@ -208,6 +254,7 @@ function CheckRow({ check, onCleared }) {
           &times;
         </button>
       </div>
+      {showDetails && <CheckDetailsDialog check={check} onClose={() => setShowDetails(false)} />}
     </div>
   );
 }

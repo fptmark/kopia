@@ -29,11 +29,13 @@ import {
   CountText,
   DataTable,
   DateTimeText,
+  ExclusionDriftList,
   Loaded,
   Notice,
   Page,
   Panel,
   PathText,
+  PatternVerdict,
   SearchBox,
   SizeText,
   StatusBadge,
@@ -51,6 +53,18 @@ export function PatternKind({ pattern }) {
       <span className="nx-muted">, {d.foldersOnly ? "folders only" : "files and folders"}</span>
     </span>
   );
+}
+
+/** Plain-language summary of drift, no counts -- mirrors the server's own exclusionDriftHeadline so the
+ * health banner and this page read the same way; the real counts and patterns live in ExclusionDriftList. */
+function driftHeadline(drift) {
+  if (drift.length === 1) {
+    const target = drift[0].target;
+    return target === "global"
+      ? "The global policy doesn't match the Ignores rules."
+      : `${target}'s backup policy doesn't match its Ignores rules.`;
+  }
+  return `${drift.length} policies don't match their Ignores rules.`;
 }
 
 function MechanismBadge({ mechanism }) {
@@ -590,9 +604,39 @@ const ADDED_COLUMN = {
   cell: (r) => <AddedCell rule={r} />,
 };
 
-function RulesTable({ rules, showSource, onEdit, onRemove, emptyText }) {
+/** The exclude-mechanism patterns among `rules`, previewed against `matchSource` in one batched call --
+ * an Ignore errors rule never excludes anything, so there's nothing to preview for it. */
+function useMatchesHere(rules, matchSource) {
+  const patterns = useMemo(
+    () => rules.filter((r) => !r.mechanism || r.mechanism === "exclude").map((r) => r.pattern),
+    [rules],
+  );
+  const preview = useLoad(() => previewExclusions(matchSource, patterns), [matchSource, patterns.join("\u0000")], {
+    enabled: !!matchSource && patterns.length > 0,
+  });
+
+  return useMemo(() => {
+    const byPattern = {};
+    for (const r of preview.data?.results ?? []) {
+      byPattern[r.pattern] = r;
+    }
+    return byPattern;
+  }, [preview.data]);
+}
+
+function matchesHereColumn(byPattern) {
+  return {
+    id: "matchesHere",
+    header: "Matches here",
+    cell: (r) =>
+      r.mechanism !== "exclude" ? <span className="nx-muted">—</span> : <PatternVerdict result={byPattern[r.pattern]} />,
+  };
+}
+
+function RulesTable({ rules, showSource, matchSource, onEdit, onRemove, emptyText }) {
   const [filter, setFilter] = useState("");
   const rows = useMemo(() => rules.filter((r) => includesText(r.pattern + " " + r.source, filter)), [rules, filter]);
+  const byPattern = useMatchesHere(rules, matchSource);
 
   const columns = [
     PATTERN_COLUMN,
@@ -611,6 +655,7 @@ function RulesTable({ rules, showSource, onEdit, onRemove, emptyText }) {
           },
         ]
       : []),
+    ...(matchSource ? [matchesHereColumn(byPattern)] : []),
     ADDED_COLUMN,
     {
       id: "actions",
@@ -651,6 +696,7 @@ function RulesTable({ rules, showSource, onEdit, onRemove, emptyText }) {
 function NetRules({ sources }) {
   const [source, setSource] = useState(sources[0]?.path ?? "");
   const state = useLoad(() => loadNetRules(source), [source], { enabled: !!source });
+  const byPattern = useMatchesHere(state.data?.rules ?? [], source);
 
   if (sources.length === 0) {
     return <Notice kind="info">No snapshot sources yet.</Notice>;
@@ -704,6 +750,11 @@ function NetRules({ sources }) {
                   </StatusBadge>
                 ),
               },
+              {
+                id: "matchesHere",
+                header: "Matches here",
+                cell: (r) => <PatternVerdict result={byPattern[r.pattern]} />,
+              },
               ADDED_COLUMN,
             ]}
           />
@@ -718,6 +769,7 @@ export function Ignores() {
   const ignState = useLoad(listIgnoredErrors, []);
   const [tab, setTab] = useState("global");
   const [source, setSource] = useState("");
+  const [globalAgainst, setGlobalAgainst] = useState("");
   const [message, setMessage] = useState(null);
   const [removing, setRemoving] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -813,10 +865,13 @@ export function Ignores() {
                 <>
                   {ex.drift.length > 0 && (
                     <Notice kind="warning" title="Kopia does not follow these rules yet.">
-                      {ex.drift.map((x) => `${x.target}: ${x.missing.length} missing, ${x.extra.length} extra`).join("; ")}.{" "}
-                      <Button size="sm" variant="primary" onClick={() => setFixing(true)}>
-                        Fix
-                      </Button>
+                      <div className="nx-row">
+                        <span>{driftHeadline(ex.drift)}</span>
+                        <Button size="sm" variant="primary" className="nx-end" onClick={() => setFixing(true)}>
+                          Fix
+                        </Button>
+                      </div>
+                      <ExclusionDriftList drift={ex.drift} />
                     </Notice>
                   )}
                   {message && (
@@ -845,7 +900,31 @@ export function Ignores() {
                         onRemoveAffected={removeAffected}
                         label="Add a global rule"
                       />
-                      <RulesTable rules={global} onEdit={setEditing} onRemove={setRemoving} emptyText="No global rules." />
+                      {sources.length > 0 && (
+                        <Toolbar>
+                          <Toolbar.Group label="Check against">
+                            <Form.Select
+                              size="sm"
+                              aria-label="Check against"
+                              value={globalAgainst || sources[0].path}
+                              onChange={(e) => setGlobalAgainst(e.target.value)}
+                            >
+                              {sources.map((s) => (
+                                <option key={s.path} value={s.path}>
+                                  check against {s.path}
+                                </option>
+                              ))}
+                            </Form.Select>
+                          </Toolbar.Group>
+                        </Toolbar>
+                      )}
+                      <RulesTable
+                        rules={global}
+                        matchSource={globalAgainst || sources[0]?.path}
+                        onEdit={setEditing}
+                        onRemove={setRemoving}
+                        emptyText="No global rules."
+                      />
                     </>
                   )}
 
@@ -879,6 +958,7 @@ export function Ignores() {
                       <RulesTable
                         rules={shown}
                         showSource={false}
+                        matchSource={current}
                         onEdit={setEditing}
                         onRemove={setRemoving}
                         emptyText="This source has no rules of its own."
@@ -975,14 +1055,7 @@ export function Ignores() {
                     onConfirm={fix}
                   >
                     <p>These policies change so that Kopia leaves out exactly what the rules say:</p>
-                    <ul>
-                      {ex.drift.map((x) => (
-                        <li key={x.target}>
-                          <b>{x.target}</b>: adds {x.missing.length}, removes {x.extra.length}{" "}
-                          {x.extra.length === 1 ? "rule" : "rules"}
-                        </li>
-                      ))}
-                    </ul>
+                    <ExclusionDriftList drift={ex.drift} />
                     <p>The next snapshot of those sources follows the new lists.</p>
                   </ConfirmDialog>
                 </>
