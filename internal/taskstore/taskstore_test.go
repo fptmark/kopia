@@ -397,6 +397,72 @@ func TestLatestSnapshotErrorsIsPerRepo(t *testing.T) {
 	require.Equal(t, []taskstore.SourceError{{Source: src, SnapshotError: taskstore.SnapshotError{Path: "b", Error: "B failed"}}}, b)
 }
 
+func TestRecentTaskFailuresOnlyReturnsTheNewestPerRepoSource(t *testing.T) {
+	s, _, _ := openStore(t)
+
+	const src1 = "u@h:/d1"
+	const src2 = "u@h:/d2"
+
+	// repoA/src1: a server-initiated cancellation (the stall watchdog) -- shown, with the cancel reason as
+	// its Error, same as the server's own ErrorMessage for a CANCELED task.
+	cancel1 := info(1, "Snapshot", "cancel", uitask.StatusCanceled, t0)
+	cancel1.RepoID = repoA
+	cancel1.ErrorMessage = "no response from storage for 30s"
+	cancel1.CancelReason = "no response from storage for 30s"
+	record(t, s, cancel1)
+	require.NoError(t, s.RecordSnapshotResult("1", taskstore.SnapshotResult{Source: src1}))
+
+	// repoA/src2: the only task failed -- shown, with its error text.
+	fail1 := info(2, "Snapshot", "fail", uitask.StatusFailed, t0)
+	fail1.RepoID = repoA
+	fail1.ErrorMessage = "dial tcp: no route to host"
+	record(t, s, fail1)
+	require.NoError(t, s.RecordSnapshotResult("2", taskstore.SnapshotResult{Source: src2}))
+
+	// repoB/src2: an older failure superseded by a later success -- not shown at all.
+	fail2 := info(3, "Snapshot", "fail", uitask.StatusFailed, t0.Add(time.Hour))
+	fail2.RepoID = repoB
+	fail2.ErrorMessage = "boom"
+	record(t, s, fail2)
+	require.NoError(t, s.RecordSnapshotResult("3", taskstore.SnapshotResult{Source: src2}))
+
+	ok2 := info(4, "Snapshot", "ok", uitask.StatusSuccess, t0.Add(2*time.Hour))
+	ok2.RepoID = repoB
+	record(t, s, ok2)
+	require.NoError(t, s.RecordSnapshotResult("4", taskstore.SnapshotResult{Source: src2}))
+
+	// repoA, Maintenance kind, no source ever recorded against it: never shown -- RecentTaskFailures only
+	// covers Snapshot (see its doc comment).
+	maint := info(5, "Maintenance", "maint", uitask.StatusFailed, t0.Add(3*time.Hour))
+	maint.RepoID = repoA
+	maint.ErrorMessage = "boom"
+	record(t, s, maint)
+
+	got, err := s.RecentTaskFailures()
+	require.NoError(t, err)
+
+	byKey := map[string]taskstore.TaskFailure{}
+	for _, f := range got {
+		byKey[f.RepoID+"/"+f.Source] = f
+	}
+
+	require.Len(t, got, 2, "only repoA/src1 and repoA/src2 should be reported")
+
+	c, ok := byKey[repoA+"/"+src1]
+	require.True(t, ok)
+	require.Equal(t, "Snapshot", c.Kind)
+	require.Equal(t, "CANCELED", c.Status)
+	require.Equal(t, "no response from storage for 30s", c.Error)
+
+	f, ok := byKey[repoA+"/"+src2]
+	require.True(t, ok)
+	require.Equal(t, "FAILED", f.Status)
+	require.Equal(t, "dial tcp: no route to host", f.Error)
+
+	_, stillFailing := byKey[repoB+"/"+src2]
+	require.False(t, stillFailing, "superseded by a later success, must not be reported")
+}
+
 func TestFailedFileCountIsPartOfTheTask(t *testing.T) {
 	s, _, _ := openStore(t)
 	record(t, s, info(1, "Snapshot", "clean", uitask.StatusSuccess, t0))
@@ -707,9 +773,11 @@ func TestConfigDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec("DROP TABLE known_sources")
 	require.NoError(t, err)
-	// schemaV15 ALTERs the schemaV12 "repos" table itself, so undo that column by hand to put "repos"
-	// back the way the first config migration left it.
+	// schemaV15 and schemaV17 each ALTER the schemaV12 "repos" table itself, so undo those columns by
+	// hand to put "repos" back the way the first config migration left it.
 	_, err = db.Exec("ALTER TABLE repos DROP COLUMN config_data")
+	require.NoError(t, err)
+	_, err = db.Exec("ALTER TABLE repos DROP COLUMN stall_timeout_seconds")
 	require.NoError(t, err)
 	_, err = db.Exec("PRAGMA user_version = 1")
 	require.NoError(t, err)

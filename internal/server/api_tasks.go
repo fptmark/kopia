@@ -51,12 +51,24 @@ func parseTaskQuery(v url.Values) (uitask.TaskQuery, *apiError) {
 }
 
 func handleTaskList(ctx context.Context, rc requestContext) (any, *apiError) {
+	return queryTaskList(ctx, rc, rc.repoID)
+}
+
+// handleTaskListAll is handleTaskList's repo-agnostic twin (multi-repo Stage 6, same idea as
+// handleSourcesAllList): repoID left empty queries every repo's task history at once (see
+// uitask.TaskQuery.RepoID's own doc comment), and each returned task's own RepoID (see Info.RepoID) says
+// which repo it ran against, for the GUI to resolve a display name against its own repo list.
+func handleTaskListAll(ctx context.Context, rc requestContext) (any, *apiError) {
+	return queryTaskList(ctx, rc, "")
+}
+
+func queryTaskList(ctx context.Context, rc requestContext, repoID string) (any, *apiError) {
 	q, aerr := parseTaskQuery(rc.req.URL.Query())
 	if aerr != nil {
 		return nil, aerr
 	}
 
-	q.RepoID = rc.repoID
+	q.RepoID = repoID
 
 	tasks, total, err := rc.srv.taskManager().QueryTasks(ctx, q)
 	if err != nil {

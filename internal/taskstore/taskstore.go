@@ -438,6 +438,17 @@ const schemaV15 = `
 ALTER TABLE repos ADD COLUMN config_data BLOB;
 `
 
+// schemaV17 adds a per-repo override of how long a Snapshot/Verify/Maintenance task against that repo may
+// go with no single storage operation completing before the server cancels it on its own (see
+// uitask.Manager.StallTimeout). 0 means "no override" -- storageStallTimeout then falls back to a default
+// based on the repo's own storage type, since a cloud object store (S3, B2, GCS, Azure) can legitimately
+// stall tens of seconds mid-retry/backoff where a local disk or LAN NAS going that long really is stuck;
+// one flat number for every repo was the root cause of a real false-positive cancellation of a healthy S3
+// upload (see setup/docs/todo.md).
+const schemaV17 = `
+ALTER TABLE repos ADD COLUMN stall_timeout_seconds INTEGER NOT NULL DEFAULT 0;
+`
+
 // schemaV16 adds a cache of each source's own last-known status on each repo it's assigned to (ops
 // database: server-computed telemetry, refreshed on every successful read of the live status, not
 // user-authored). A repo's live sourceManagers map is the *only* other place that status lives, and it
@@ -495,7 +506,7 @@ CREATE TABLE known_sources (
 
 // configMigrations and opsMigrations are each applied in order, independently, to their own database --
 // see the Store doc comment for which tables belong in which.
-var configMigrations = []string{schemaV12, schemaV13, schemaV14, schemaV15, schemaConfigSources, schemaConfigKnownSources} //nolint:gochecknoglobals
+var configMigrations = []string{schemaV12, schemaV13, schemaV14, schemaV15, schemaConfigSources, schemaConfigKnownSources, schemaV17} //nolint:gochecknoglobals
 
 var opsMigrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV16} //nolint:gochecknoglobals
 
@@ -1067,6 +1078,64 @@ func (s *Store) TaskOfSnapshot(snapshotID string) (string, error) {
 	}
 
 	return uitask.FormatTaskID(seq), nil
+}
+
+// TaskFailure is the most recent Snapshot task against one (repo, source) that did not succeed. It needs no
+// dismiss/clear state of its own: the moment a later attempt against the same (repo, source) succeeds, that
+// later task becomes the newest one and this stops being returned at all.
+//
+// Snapshot only, not Verify: a Verify task's own tasks row never gets its source column populated (that's
+// only ever set by RecordSnapshotResult) -- Verify's per-source outcome lives in snapshot_verifications
+// instead (see RecordVerification), a separate thing to surface, not added here.
+type TaskFailure struct {
+	RepoID  string
+	Source  string
+	Kind    string // always "Snapshot" today; see doc comment
+	Status  string // "FAILED" or "CANCELED"
+	Error   string
+	EndTime time.Time
+}
+
+// RecentTaskFailures returns, for every (repo, source) with at least one finished Snapshot task on record,
+// the newest one -- but only when that newest task is itself FAILED or CANCELED (a server-initiated
+// cancellation, e.g. the stall watchdog, as well as a user Stop both end up here; Error carries whichever
+// reason applies). A (repo, source) whose newest task succeeded is left out entirely, so this is naturally
+// self-clearing and needs no separate acknowledgement.
+func (s *Store) RecentTaskFailures() ([]TaskFailure, error) {
+	rows, err := s.opsDB.Query(`
+SELECT t.repo_id, t.source, t.kind, t.status, t.error, t.end_time
+FROM tasks t
+JOIN (
+	SELECT repo_id, source, kind, MAX(seq) AS max_seq
+	FROM tasks
+	WHERE kind = 'Snapshot' AND source <> ''
+	GROUP BY repo_id, source, kind
+) latest ON t.seq = latest.max_seq
+WHERE t.status IN ('FAILED', 'CANCELED')`)
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to read recent task failures")
+	}
+	defer rows.Close() //nolint:errcheck
+
+	out := []TaskFailure{}
+
+	for rows.Next() {
+		var f TaskFailure
+
+		var endTimeNanos sql.NullInt64
+
+		if err := rows.Scan(&f.RepoID, &f.Source, &f.Kind, &f.Status, &f.Error, &endTimeNanos); err != nil {
+			return nil, errors.Wrap(err, "unable to read recent task failures")
+		}
+
+		if endTimeNanos.Valid {
+			f.EndTime = time.Unix(0, endTimeNanos.Int64).UTC()
+		}
+
+		out = append(out, f)
+	}
+
+	return out, errors.Wrap(rows.Err(), "unable to read recent task failures")
 }
 
 // SourceError is a failed file of a snapshot, with the source it belongs to.

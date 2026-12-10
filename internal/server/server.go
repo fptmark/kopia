@@ -292,6 +292,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/restore", s.handleUI(handleRestore), http.MethodPost)
 	registerAPI(m, "/api/v1/estimate", s.handleUI(handleEstimate), http.MethodPost)
 	registerAPI(m, "/api/v1/paths/resolve", s.handleUI(handlePathResolve), http.MethodPost)
+	registerAPI(m, "/api/v1/paths/list", s.handleUIPossiblyNotConnected(handlePathList), http.MethodPost)
 	registerAPI(m, "/api/v1/cli", s.handleUI(handleCLIInfo), http.MethodGet)
 	registerAPI(m, "/api/v1/repo/status", s.handleUIPossiblyNotConnected(handleRepoStatus), http.MethodGet)
 	registerAPI(m, "/api/v1/repo/storage-usage", s.handleUI(handleRepoStorageUsage), http.MethodGet)
@@ -329,6 +330,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/repo/sync", s.handleUI(handleRepoSync), http.MethodPost)
 	registerAPI(m, "/api/v1/repo/connect", s.handleUIPossiblyNotConnected(handleRepoConnect), http.MethodPost)
 	registerAPI(m, "/api/v1/repo/exists", s.handleUIPossiblyNotConnected(handleRepoExists), http.MethodPost)
+	registerAPI(m, "/api/v1/repo/s3/bucket", s.handleUIPossiblyNotConnected(handleCreateS3Bucket), http.MethodPost)
 	registerAPI(m, "/api/v1/repo/create", s.handleUIPossiblyNotConnected(handleRepoCreate), http.MethodPost)
 	registerAPI(m, "/api/v1/repo/description", s.handleUI(handleRepoSetDescription), http.MethodPost)
 	registerAPI(m, "/api/v1/repo/disconnect", s.handleUI(handleRepoDisconnect), http.MethodPost)
@@ -354,6 +356,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 
 	registerAPI(m, "/api/v1/tasks-summary", s.handleUIPossiblyNotConnected(handleTaskSummary), http.MethodGet)
 	registerAPI(m, "/api/v1/tasks", s.handleUIPossiblyNotConnected(handleTaskList), http.MethodGet)
+	registerAPI(m, "/api/v1/tasks-all", s.handleUIPossiblyNotConnected(handleTaskListAll), http.MethodGet)
 	registerAPI(m, "/api/v1/tasks/upcoming", s.handleUI(handleTasksUpcoming), http.MethodGet)
 	registerAPI(m, "/api/v1/tasks/{taskID}", s.handleUIPossiblyNotConnected(handleTaskInfo), http.MethodGet)
 	registerAPI(m, "/api/v1/tasks/{taskID}/errors", s.handleUIPossiblyNotConnected(handleTaskErrors), http.MethodGet)
@@ -1383,7 +1386,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 					return inner(ctx, ctrl, &result)
 				})
 		},
-		notifyhub.Event{ID: notifyhub.EventFailed, RepoID: id, Source: src.Path},
+		notifyhub.Event{ID: notifyhub.EventFailed, RepoID: id, TargetName: s.repoDisplayName(id), Source: src.Path},
 	), "snapshot task")
 	if err != nil {
 		result.Error = err.Error()

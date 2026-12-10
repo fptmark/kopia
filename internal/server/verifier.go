@@ -54,7 +54,7 @@ const (
 
 // verifyCheckOrder is the order checks are listed in; unknown names go last.
 var verifyCheckOrder = []string{ //nolint:gochecknoglobals
-	checkReadable, checkRecent, checkFailedFilesName, checkExclusions, checkVerified,
+	checkReadable, checkRecent, checkNoTaskFailure, checkFailedFilesName, checkExclusions, checkVerified,
 }
 
 const (
@@ -66,6 +66,11 @@ const (
 	// one check instead of the three (checkNewData, checkSample, checkRestore) this replaces -- see
 	// verifiedCheck.
 	checkVerified = "Snapshot data verifies"
+	// checkNoTaskFailure is the newest Snapshot attempt against each source actually finishing, rather than
+	// FAILED or CANCELED (e.g. the stall watchdog) -- the one failure mode checkRecent can miss entirely: a
+	// source with no schedule (so there's no cadence to go stale against) can still have its one manual
+	// attempt fail outright with nothing else ever flagging it. See taskstore.RecentTaskFailures.
+	checkNoTaskFailure = "Snapshots finish without error"
 )
 
 // isKnownCheck says whether name is one of the checks this build still computes -- used when loading
@@ -140,11 +145,14 @@ func freshnessLimit(p policy.SchedulingPolicy) time.Duration {
 		return max(verifyMaxSnapshotAge, 2*time.Duration(p.IntervalSeconds)*time.Second+30*time.Minute)
 	case len(p.TimesOfDay) > 0 || len(p.Cron) > 0:
 		return 26 * time.Hour
-	case p.Manual:
+	default:
+		// Explicit Manual and a source left at the zero-value SchedulingPolicy{} (no interval, no times of
+		// day, no cron, Manual never explicitly set) both mean the same thing in practice: nothing runs
+		// automatically. Before this, only explicit Manual got the lenient 8-day grace; a source that was
+		// simply never given a schedule fell through to the 3-hour default meant for a scheduled-but-broken
+		// source, nagging every few hours about a target that was never going to snapshot on its own.
 		return 8 * 24 * time.Hour
 	}
-
-	return verifyMaxSnapshotAge
 }
 
 // limitFor returns the freshness limit of a source, following its current schedule.
@@ -200,10 +208,14 @@ func humanizeDuration(d time.Duration) string {
 	return fmt.Sprintf("%d d", days)
 }
 
-func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manifest, limit func(snapshot.SourceInfo) time.Duration, lastRun func(snapshot.SourceInfo) time.Time) verifyCheck {
+func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manifest, limit func(snapshot.SourceInfo) time.Duration, lastRun func(snapshot.SourceInfo) time.Time, recentFailures []taskstore.TaskFailure) verifyCheck {
 	const name = checkRecent
 
 	if len(by) == 0 {
+		if len(recentFailures) > 0 {
+			return failed(name, "there are no snapshots -- the most recent attempt failed, see \"Snapshots finish without error\"")
+		}
+
 		return failed(name, "there are no snapshots")
 	}
 
@@ -295,14 +307,99 @@ func checkFailedFiles(by map[snapshot.SourceInfo][]*snapshot.Manifest, ignored *
 	return passed(name, "failed files are within limits")
 }
 
-// quickChecks are the checks that only read snapshot manifests.
-func quickChecks(now time.Time, ms []*snapshot.Manifest, checkAge bool, limit func(snapshot.SourceInfo) time.Duration, lastRun func(snapshot.SourceInfo) time.Time, ignored *ignoreerr.Store) []verifyCheck {
+// recentTaskFailuresForRepo returns repoID's own entries from h.RecentTaskFailures(), and whether that query
+// was even possible -- available is false when h is nil (TaskHistory not wired in) or the query itself
+// failed, as opposed to a true, successful empty result (no failures). checkFreshness's zero-manifest
+// wording and taskFailureCheck both treat "not available" as "say nothing extra", never as "no failures".
+func recentTaskFailuresForRepo(h *taskstore.Store, repoID string) (failures []taskstore.TaskFailure, available bool) {
+	if h == nil {
+		return nil, false
+	}
+
+	all, err := h.RecentTaskFailures()
+	if err != nil {
+		return nil, false
+	}
+
+	for _, f := range all {
+		if f.RepoID == repoID {
+			failures = append(failures, f)
+		}
+	}
+
+	return failures, true
+}
+
+// dropRetryingSources removes a source's past failure the moment a new attempt against it is already
+// running -- otherwise "the most recent attempt failed" (both this check's own message and
+// checkFreshness's zero-manifest wording) keeps reading as current for as long as that retry takes, even
+// though the retry is already doing exactly what the check would otherwise be telling the user to do.
+// Once the retry itself finishes, RecentTaskFailures naturally reflects its real outcome either way.
+func dropRetryingSources(failures []taskstore.TaskFailure, managers map[snapshot.SourceInfo]*sourceManager) []taskstore.TaskFailure {
+	out := failures[:0:0]
+
+	for _, f := range failures {
+		if sm, ok := managers[parseSource(f.Source)]; ok && sm.Status().Status == "UPLOADING" {
+			continue
+		}
+
+		out = append(out, f)
+	}
+
+	return out
+}
+
+// taskFailureReason is f's error, prefixed to say so when it was a cancellation (the stall watchdog, or a
+// user Stop) rather than the attempt simply erroring out on its own -- shared by taskFailureCheck and
+// handleSourcesList's own per-source LastAttemptError.
+func taskFailureReason(f taskstore.TaskFailure) string {
+	if f.Status == "CANCELED" {
+		return "canceled: " + f.Error
+	}
+
+	return f.Error
+}
+
+// taskFailureCheck fails when this repo's newest Snapshot attempt against some source ended FAILED or
+// CANCELED rather than actually finishing -- the one failure mode checkFreshness can miss entirely, since a
+// source with no schedule has no cadence to go stale against, so its one manual attempt failing outright
+// would otherwise show up nowhere. Self-clearing: see taskstore.RecentTaskFailures.
+func taskFailureCheck(failures []taskstore.TaskFailure, available bool) (verifyCheck, bool) {
+	if !available {
+		return verifyCheck{}, false
+	}
+
+	var bad []string
+
+	var badSources []snapshot.SourceInfo
+
+	for _, f := range failures {
+		src := parseSource(f.Source)
+		bad = append(bad, fmt.Sprintf("%v: %v", src.Path, taskFailureReason(f)))
+		badSources = append(badSources, src)
+	}
+
+	if len(bad) == 0 {
+		return passed(checkNoTaskFailure, "no failed snapshot attempts"), true
+	}
+
+	sort.Strings(bad)
+
+	c := failed(checkNoTaskFailure, strings.Join(bad, "; "))
+	c.Sources = badSources
+
+	return c, true
+}
+
+// quickChecks are the checks that only read snapshot manifests, plus recentFailures (task history, not a
+// manifest, but already loaded once per run by the caller -- see checkFreshness's zero-manifest wording).
+func quickChecks(now time.Time, ms []*snapshot.Manifest, checkAge bool, limit func(snapshot.SourceInfo) time.Duration, lastRun func(snapshot.SourceInfo) time.Time, ignored *ignoreerr.Store, recentFailures []taskstore.TaskFailure) []verifyCheck {
 	by := newestFirst(ms)
 
 	var checks []verifyCheck
 
 	if checkAge {
-		checks = append(checks, checkFreshness(now, by, limit, lastRun))
+		checks = append(checks, checkFreshness(now, by, limit, lastRun, recentFailures))
 	}
 
 	return append(checks, checkFailedFiles(by, ignored))
@@ -668,13 +765,20 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 
 	checks := []verifyCheck{passed(checkReadable, fmt.Sprintf("%d snapshots from %d sources", len(ms), len(newestFirst(ms))))}
 
+	recentFailures, failuresAvailable := recentTaskFailuresForRepo(v.srv.options.TaskHistory, v.id)
+	recentFailures = dropRetryingSources(recentFailures, v.srv.snapshotAllSourceManagers(v.id))
+
 	checkAge := true
 	if c, skip := recentCheckOverride(now, graceUntil, deferReason); skip {
 		checks = append(checks, c)
 		checkAge = false
 	}
 
-	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.lastRunFor, v.srv.ignoredErrors())...)
+	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.lastRunFor, v.srv.ignoredErrors(), recentFailures)...)
+
+	if c, ok := taskFailureCheck(recentFailures, failuresAvailable); ok {
+		checks = append(checks, c)
+	}
 
 	if c, ok := v.srv.exclusionCheck(ctx, v.id, v.rep); ok {
 		checks = append(checks, c)

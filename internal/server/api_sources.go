@@ -12,6 +12,7 @@ import (
 	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/ospath"
 	"github.com/kopia/kopia/internal/serverapi"
+	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
@@ -27,6 +28,16 @@ func handleSourcesList(_ context.Context, rc requestContext) (any, *apiError) {
 		MultiUser:     multiUser,
 	}
 
+	failuresBySource := map[string]taskstore.TaskFailure{}
+
+	if srv, ok := rc.srv.(*Server); ok {
+		if failures, available := recentTaskFailuresForRepo(srv.options.TaskHistory, rc.repoID); available {
+			for _, f := range failures {
+				failuresBySource[f.Source] = f
+			}
+		}
+	}
+
 	for src, v := range rc.srv.snapshotAllSourceManagers(rc.repoID) {
 		if sourceMatchesURLFilter(src, rc.req.URL.Query()) {
 			st := v.Status()
@@ -36,6 +47,11 @@ func handleSourcesList(_ context.Context, rc requestContext) (any, *apiError) {
 			if !lastRun.IsZero() {
 				st.LastRun = &lastRun
 				st.LastRunUnchanged = lastRunUnchanged
+			}
+
+			if f, ok := failuresBySource[src.String()]; ok {
+				st.LastAttemptFailed = true
+				st.LastAttemptError = taskFailureReason(f)
 			}
 
 			markSourceIgnoredFailures(rc, st)
@@ -119,6 +135,16 @@ func handleSourcesCreate(ctx context.Context, rc requestContext) (any, *apiError
 func buildSourceStatuses(rc requestContext, id string, cr *connectedRepo) []*serverapi.SourceStatus {
 	out := []*serverapi.SourceStatus{}
 
+	failuresBySource := map[string]taskstore.TaskFailure{}
+
+	if srv, ok := rc.srv.(*Server); ok {
+		if failures, available := recentTaskFailuresForRepo(srv.options.TaskHistory, id); available {
+			for _, f := range failures {
+				failuresBySource[f.Source] = f
+			}
+		}
+	}
+
 	for src, v := range cr.sourceManagers {
 		if !sourceMatchesURLFilter(src, rc.req.URL.Query()) {
 			continue
@@ -133,11 +159,14 @@ func buildSourceStatuses(rc requestContext, id string, cr *connectedRepo) []*ser
 			st.LastRunUnchanged = lastRunUnchanged
 		}
 
+		if f, ok := failuresBySource[src.String()]; ok {
+			st.LastAttemptFailed = true
+			st.LastAttemptError = taskFailureReason(f)
+		}
+
 		markSourceIgnoredFailures(rc, st)
 		out = append(out, st)
 	}
-
-	_ = id // id is the repo this loop is scoped to; kept for callers that want it in logging/errors later
 
 	return out
 }

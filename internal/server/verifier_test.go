@@ -47,7 +47,7 @@ func TestFreshnessLimitFollowsTheSchedule(t *testing.T) {
 		{"times of day", policy.SchedulingPolicy{TimesOfDay: []policy.TimeOfDay{{Hour: 17}}}, 26 * time.Hour},
 		{"cron", policy.SchedulingPolicy{Cron: []string{"0 17 * * *"}}, 26 * time.Hour},
 		{"manual", policy.SchedulingPolicy{Manual: true}, 8 * 24 * time.Hour},
-		{"nothing set", policy.SchedulingPolicy{}, 3 * time.Hour},
+		{"nothing set is the same as manual", policy.SchedulingPolicy{}, 8 * 24 * time.Hour},
 	} {
 		require.Equal(t, tc.want, freshnessLimit(tc.pol), tc.name)
 	}
@@ -62,10 +62,10 @@ func TestADailySourceIsNotStaleAfterThreeHours(t *testing.T) {
 	limit := func(s snapshot.SourceInfo) time.Duration { return limits[s] }
 
 	by := newestFirst([]*snapshot.Manifest{manifestAt(hourly, now.Add(-time.Hour), 0), manifestAt(daily, now.Add(-30*time.Hour), 0)})
-	require.True(t, checkFreshness(now, by, limit, noRun).OK)
+	require.True(t, checkFreshness(now, by, limit, noRun, nil).OK)
 
 	by = newestFirst([]*snapshot.Manifest{manifestAt(hourly, now.Add(-time.Hour), 0), manifestAt(daily, now.Add(-50*time.Hour), 0)})
-	c := checkFreshness(now, by, limit, noRun)
+	c := checkFreshness(now, by, limit, noRun, nil)
 	require.False(t, c.OK)
 	require.Contains(t, c.Detail, "/daily")
 	require.NotContains(t, c.Detail, "/hourly")
@@ -78,25 +78,33 @@ func TestVerifyCheckFreshness(t *testing.T) {
 	apps := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/Apps"}
 
 	fresh := newestFirst([]*snapshot.Manifest{manifestAt(home, now.Add(-30*time.Minute), 0), manifestAt(apps, now.Add(-2*time.Hour), 0)})
-	require.True(t, checkFreshness(now, fresh, defaultLimit, noRun).OK)
+	require.True(t, checkFreshness(now, fresh, defaultLimit, noRun, nil).OK)
 
 	// only the newest snapshot of a source counts
 	old := newestFirst([]*snapshot.Manifest{manifestAt(home, now.Add(-30*time.Minute), 0), manifestAt(home, now.Add(-9*time.Hour), 0)})
-	require.True(t, checkFreshness(now, old, defaultLimit, noRun).OK)
+	require.True(t, checkFreshness(now, old, defaultLimit, noRun, nil).OK)
 
 	stale := newestFirst([]*snapshot.Manifest{manifestAt(home, now.Add(-30*time.Minute), 0), manifestAt(apps, now.Add(-5*time.Hour), 0)})
-	c := checkFreshness(now, stale, defaultLimit, noRun)
+	c := checkFreshness(now, stale, defaultLimit, noRun, nil)
 	require.False(t, c.OK)
 	require.Contains(t, c.Detail, "/Apps")
 	require.NotContains(t, c.Detail, "/home")
 	require.Equal(t, []snapshot.SourceInfo{apps}, c.Sources)
 
-	require.False(t, checkFreshness(now, newestFirst(nil), defaultLimit, noRun).OK, "no snapshots at all is a failure")
+	require.False(t, checkFreshness(now, newestFirst(nil), defaultLimit, noRun, nil).OK, "no snapshots at all is a failure")
+	require.Equal(t, "there are no snapshots", checkFreshness(now, newestFirst(nil), defaultLimit, noRun, nil).Detail)
+
+	// when a recent attempt actually failed, say so instead of the bare "there are no snapshots" --
+	// otherwise this reads as "nothing has ever been tried" when the real story is "it was tried and broke".
+	failures := []taskstore.TaskFailure{{RepoID: "r", Source: "u@h:/home", Status: "CANCELED", Error: "no response from storage for 30s"}}
+	withFailure := checkFreshness(now, newestFirst(nil), defaultLimit, noRun, failures)
+	require.False(t, withFailure.OK)
+	require.Contains(t, withFailure.Detail, "the most recent attempt failed")
 
 	// incomplete snapshots are not counted as recent
 	inc := manifestAt(home, now.Add(-10*time.Minute), 0)
 	inc.IncompleteReason = "checkpoint"
-	require.False(t, checkFreshness(now, newestFirst([]*snapshot.Manifest{inc}), defaultLimit, noRun).OK)
+	require.False(t, checkFreshness(now, newestFirst([]*snapshot.Manifest{inc}), defaultLimit, noRun, nil).OK)
 }
 
 // TestVerifyCheckFreshnessCountsASuccessfulSkipAsARun covers IgnoreIdenticalSnapshots: a source whose
@@ -112,12 +120,12 @@ func TestVerifyCheckFreshnessCountsASuccessfulSkipAsARun(t *testing.T) {
 	// ...but the schedule has kept running since then, just finding nothing new to save each time.
 	lastRun := func(snapshot.SourceInfo) time.Time { return now.Add(-20 * time.Minute) }
 
-	c := checkFreshness(now, by, defaultLimit, lastRun)
+	c := checkFreshness(now, by, defaultLimit, lastRun, nil)
 	require.True(t, c.OK, "a successful skip-as-unchanged run counts as the schedule working, not as staleness")
 
 	// a schedule that really has stopped (lastRun is older than the limit too) is still caught
 	stopped := func(snapshot.SourceInfo) time.Time { return now.Add(-9 * time.Hour) }
-	require.False(t, checkFreshness(now, by, defaultLimit, stopped).OK)
+	require.False(t, checkFreshness(now, by, defaultLimit, stopped, nil).OK)
 }
 
 func TestVerifyCheckFailedFiles(t *testing.T) {
@@ -148,14 +156,73 @@ func TestVerifyCheckFailedFiles(t *testing.T) {
 	require.True(t, check(144, 0).OK, "improvement is fine")
 }
 
+func TestRecentTaskFailureCheck(t *testing.T) {
+	dir := t.TempDir()
+
+	db, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	const repoID = "repo-a"
+
+	start := func(seq int, status uitask.Status) uitask.Info {
+		return uitask.Info{TaskID: uitask.FormatTaskID(seq), RepoID: repoID, Kind: "Snapshot", Status: status, StartTime: time.Now()}
+	}
+
+	check := func() (verifyCheck, bool) {
+		failures, available := recentTaskFailuresForRepo(db, repoID)
+		return taskFailureCheck(failures, available)
+	}
+
+	// no tasks at all yet: still a pass, not an error.
+	c, ok := check()
+	require.True(t, ok)
+	require.True(t, c.OK)
+
+	// a FAILED attempt against /home.
+	info := start(1, uitask.StatusRunning)
+	require.NoError(t, db.TaskStarted(info))
+	info.Status = uitask.StatusFailed
+	end := info.StartTime.Add(time.Second)
+	info.EndTime = &end
+	info.ErrorMessage = "dial tcp: no route to host"
+	require.NoError(t, db.TaskFinished(info, nil))
+	require.NoError(t, db.RecordSnapshotResult("1", taskstore.SnapshotResult{Source: "u@h:/home"}))
+
+	c, ok = check()
+	require.True(t, ok)
+	require.False(t, c.OK)
+	require.Contains(t, c.Detail, "/home")
+	require.Contains(t, c.Detail, "no route to host")
+	require.Equal(t, []snapshot.SourceInfo{{UserName: "u", Host: "h", Path: "/home"}}, c.Sources)
+
+	// a later success against the same source clears it.
+	info2 := start(2, uitask.StatusRunning)
+	info2.TaskID = uitask.FormatTaskID(2)
+	require.NoError(t, db.TaskStarted(info2))
+	info2.Status = uitask.StatusSuccess
+	end2 := info2.StartTime.Add(time.Second)
+	info2.EndTime = &end2
+	require.NoError(t, db.TaskFinished(info2, nil))
+	require.NoError(t, db.RecordSnapshotResult("2", taskstore.SnapshotResult{Source: "u@h:/home"}))
+
+	c, ok = check()
+	require.True(t, ok)
+	require.True(t, c.OK)
+
+	// a repo with no TaskHistory at all: not an error, just unavailable.
+	_, available := recentTaskFailuresForRepo(nil, repoID)
+	require.False(t, available)
+}
+
 func TestVerifyQuickChecksSkipsFreshnessDuringGrace(t *testing.T) {
 	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
 	home := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/home"}
 	ms := []*snapshot.Manifest{manifestAt(home, now.Add(-8*time.Hour), 0)}
 
-	require.Len(t, quickChecks(now, ms, true, defaultLimit, noRun, nil), 2)
-	require.False(t, quickChecks(now, ms, true, defaultLimit, noRun, nil)[0].OK)
-	require.Len(t, quickChecks(now, ms, false, defaultLimit, noRun, nil), 1)
+	require.Len(t, quickChecks(now, ms, true, defaultLimit, noRun, nil, nil), 2)
+	require.False(t, quickChecks(now, ms, true, defaultLimit, noRun, nil, nil)[0].OK)
+	require.Len(t, quickChecks(now, ms, false, defaultLimit, noRun, nil, nil), 1)
 }
 
 // TestRecentCheckOverrideDefersInsteadOfFailing is the regression test for notifying about a stale backup
