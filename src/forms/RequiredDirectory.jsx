@@ -6,11 +6,13 @@ import { faFolderOpen } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { stateProperty } from ".";
 import { setDeepStateProperty } from "../utils/deepstate";
+import { DirectoryBrowseButton } from "../next/ui/DirectoryBrowser";
 
 /**
  * This functions returns a directory selector that allows the user to select a directory.
- * The selections is invoked using a button that calls a functions within the electron app.
- * If the electron app is not present, the button is not visible. The path is required.
+ * The selection is invoked using a button that either calls into the Electron desktop app's own
+ * native picker, or -- when that's not present, e.g. the plain web build -- browses the server's
+ * filesystem over the API instead. The path is required.
  *
  * @param {*} component
  * The component that this function is called from
@@ -45,10 +47,12 @@ export function RequiredDirectory(component, label, name, props = {}) {
           onChange={component.handleChange}
           {...props}
         ></FormControl>
-        {window.kopiaUI && (
+        {window.kopiaUI ? (
           <Button size="sm" onClick={() => window.kopiaUI.selectDirectory(onDirectorySelected)}>
             <FontAwesomeIcon icon={faFolderOpen} />
           </Button>
+        ) : (
+          <DirectoryBrowseButton path={stateProperty(component, name)} onSelect={onDirectorySelected} />
         )}
         <Form.Control.Feedback type="invalid">Required field</Form.Control.Feedback>
       </InputGroup>

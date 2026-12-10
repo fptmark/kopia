@@ -600,6 +600,15 @@ a.nx-chip:hover {
   color: var(--nx-muted);
 }
 
+/* a small warning-triangle hint appended after a target's own health (manual/no schedule configured) --
+ * plain colored glyph, not a pill, so it doesn't read as a second, competing status badge. Placed inside
+ * the target's own chip (see the Targets column) so there's no ambiguity about which target it describes. */
+.nx-chip-hint {
+  margin-left: 0.3rem;
+  color: var(--bs-warning);
+  flex: none;
+}
+
 /* a button that reads as inline text (table cells, etc.), not a full Bootstrap button */
 .nx-link-button {
   padding: 0;
@@ -629,6 +638,9 @@ a.nx-chip:hover {
 /* forms */
 .nx-field {
   margin-bottom: 1rem;
+}
+.nx-required {
+  color: var(--bs-danger);
 }
 /* no native up/down stepper on any number input in the app */
 .nx input[type="number"]::-webkit-outer-spin-button,
@@ -921,4 +933,22 @@ a.nx-chip:hover {
     grid-template-columns: 1fr;
     row-gap: 0.2rem;
   }
+}
+.nx-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.6rem;
+}
+.nx-provider-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  width: 100%;
+  min-height: 5.5rem;
+  text-align: center;
+}
+.nx-provider-btn-icon {
+  font-size: 1.4rem;
 }

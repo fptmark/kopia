@@ -27,7 +27,7 @@ import { toAlgorithmOption } from "../utils/uiutil";
 export const supportedProviders = [
   {
     provider: "filesystem",
-    description: "Local Directory or NAS",
+    description: "File System",
     component: SetupRepositoryFilesystem,
   },
   {

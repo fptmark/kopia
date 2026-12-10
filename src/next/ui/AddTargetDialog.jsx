@@ -1,14 +1,60 @@
-import React, { useEffect, useRef, useState } from "react";
+import {
+  faBoxArchive,
+  faBucket,
+  faCloud,
+  faDatabase,
+  faFolder,
+  faGlobe,
+  faKey,
+  faNetworkWired,
+  faServer,
+  faShareNodes,
+} from "@fortawesome/free-solid-svg-icons";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import React, { useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Collapse from "react-bootstrap/Collapse";
 import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
+import OverlayTrigger from "react-bootstrap/OverlayTrigger";
+import Tooltip from "react-bootstrap/Tooltip";
 import { supportedProviders } from "../../components/SetupRepository";
 import { errorMessage } from "../api";
 import { useLoad } from "../hooks";
 import { checkRepoExists, createTarget, repoAlgorithms } from "../repos";
 import { Notice } from "./Feedback";
 import { Field } from "./Form";
+import { PROVIDER_DEFAULTS, ProviderConfigFields, normalizeProviderSettings, validateProviderFields } from "./ProviderConfigFields";
+import { TIP_DELAY } from "./Verification";
+
+// Neither this fork nor upstream Kopia ships real per-provider logos (upstream's own "providerIcon"
+// button class only sets sizing, no image) -- these are our own stand-ins, picked for a reasonable
+// semantic fit rather than brand accuracy.
+const PROVIDER_ICONS = {
+  filesystem: faFolder,
+  gcs: faCloud,
+  s3: faBucket,
+  b2: faBoxArchive,
+  azureBlob: faDatabase,
+  sftp: faServer,
+  rclone: faShareNodes,
+  webdav: faGlobe,
+  _server: faNetworkWired,
+  _token: faKey,
+};
+
+// Shown on hover so a less-obvious option doesn't need a label long enough to explain itself.
+const PROVIDER_TOOLTIPS = {
+  filesystem:
+    "A folder on this machine's disk, or a network share already mounted at the OS level (e.g. a NAS). " +
+    "Kopia just needs the path -- no separate login happens here.",
+  sftp: "Connects over SSH to a remote server -- the usual way to reach a NAS or server that isn't already mounted locally. Needs its own login.",
+  rclone: "Delegates to an already-configured rclone remote, giving access to anything rclone supports (Dropbox, OneDrive, and dozens more).",
+  webdav: "Connects over the WebDAV protocol -- common on NAS devices and some cloud storage. Needs its own login.",
+  _server:
+    "Connects to another Kopia server acting as a gateway, instead of talking to storage directly -- useful for giving this client access without handing it real storage credentials.",
+  _token: "Paste a connection token (from `kopia repository status --show-connection-token`) instead of re-entering storage details and a password by hand.",
+};
 
 /**
  * Add a target: pick a display name and a storage type, fill in that type's own fields (reusing the
@@ -22,6 +68,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
   const [displayName, setDisplayName] = useState("");
   const [provider, setProvider] = useState(null);
   const [providerSettings, setProviderSettings] = useState({});
+  const [configErrors, setConfigErrors] = useState({});
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [verifying, setVerifying] = useState(false);
@@ -35,7 +82,6 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
   const [splitter, setSplitter] = useState("");
   const [formatVersion, setFormatVersion] = useState("2");
 
-  const configRef = useRef(null);
   const algorithms = useLoad(repoAlgorithms, [], { enabled: show });
 
   useEffect(() => {
@@ -44,6 +90,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
       setDisplayName("");
       setProvider(null);
       setProviderSettings({});
+      setConfigErrors({});
       setPassword("");
       setConfirmPassword("");
       setVerifying(false);
@@ -76,17 +123,23 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
     }
     setError(null);
     setProvider(p);
-    setProviderSettings({});
+    setProviderSettings(PROVIDER_DEFAULTS[p] || {});
+    setConfigErrors({});
     setStep("config");
   };
 
   const handleConfigNext = () => {
-    const ed = configRef.current;
-    if (ed?.validate && !ed.validate()) {
+    const settings = normalizeProviderSettings(provider, providerSettings);
+    if (settings !== providerSettings) {
+      setProviderSettings(settings);
+    }
+
+    const errs = validateProviderFields(provider, settings);
+    if (Object.keys(errs).length > 0) {
+      setConfigErrors(errs);
       return;
     }
-    const state = ed ? ed.state : {};
-    setProviderSettings(state);
+    setConfigErrors({});
     setError(null);
 
     if (provider === "_token" || provider === "_server") {
@@ -95,7 +148,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
     }
 
     setVerifying(true);
-    checkRepoExists({ type: provider, config: state })
+    checkRepoExists({ type: provider, config: settings })
       .then((exists) => setStep(exists ? "connect" : "create"))
       .catch((e) => setError(errorMessage(e)))
       .finally(() => setVerifying(false));
@@ -147,12 +200,10 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
     });
   };
 
-  const SelectedProvider = supportedProviders.find((p) => p.provider === provider)?.component;
-
   const title = { type: "Add a target", config: "Storage configuration", create: "Create new repository", connect: "Connect to repository" }[step];
 
   return (
-    <Modal show={show} onHide={onClose}>
+    <Modal show={show} onHide={onClose} size="lg" backdrop="static" keyboard={false}>
       <Modal.Header closeButton>
         <Modal.Title as="h2" className="fs-5">
           {title}
@@ -167,7 +218,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
 
         {step === "type" && (
           <>
-            <Field label="Display name" help="A real, meaningful name -- required, shown everywhere this target appears.">
+            <Field label="Display name" required help="A real, meaningful name, shown everywhere this target appears.">
               {(id) => (
                 <Form.Control
                   id={id}
@@ -181,29 +232,45 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
             <div className="nx-field">
               <Form.Label className="form-label">Storage type</Form.Label>
               <div className="nx-provider-grid">
-                {supportedProviders.map((p) => (
-                  <Button
-                    key={p.provider}
-                    variant={p.provider.startsWith("_") ? "secondary" : "outline-primary"}
-                    size="sm"
-                    className="me-2 mb-2"
-                    onClick={() => chooseProvider(p.provider)}
-                    data-testid={`add-target-provider-${p.provider}`}
-                  >
-                    {p.description}
-                  </Button>
-                ))}
+                {supportedProviders.map((p) => {
+                  const button = (
+                    <Button
+                      key={p.provider}
+                      variant="outline-primary"
+                      className="nx-provider-btn"
+                      onClick={() => chooseProvider(p.provider)}
+                      data-testid={`add-target-provider-${p.provider}`}
+                    >
+                      <FontAwesomeIcon icon={PROVIDER_ICONS[p.provider] || faServer} className="nx-provider-btn-icon" />
+                      <span>{p.description}</span>
+                    </Button>
+                  );
+                  const tip = PROVIDER_TOOLTIPS[p.provider];
+                  if (!tip) return button;
+                  return (
+                    <OverlayTrigger
+                      key={p.provider}
+                      placement="top"
+                      delay={TIP_DELAY}
+                      overlay={<Tooltip>{tip}</Tooltip>}
+                    >
+                      {button}
+                    </OverlayTrigger>
+                  );
+                })}
               </div>
             </div>
           </>
         )}
 
-        {step === "config" && SelectedProvider && <SelectedProvider ref={configRef} initial={providerSettings} />}
+        {step === "config" && (
+          <ProviderConfigFields provider={provider} values={providerSettings} onChange={setProviderSettings} errors={configErrors} />
+        )}
 
         {step === "create" && (
           <>
             <p>This storage doesn&apos;t have a repository yet. Choose a password to create one.</p>
-            <Field label="Repository password" help="Used to encrypt the repository's contents.">
+            <Field label="Repository password" help="Used to encrypt the repository's contents. Optional -- leave blank to skip password protection.">
               {(id) => (
                 <Form.Control
                   id={id}
@@ -226,6 +293,12 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
                 />
               )}
             </Field>
+            {!password && (
+              <Notice kind="warning">
+                No password set -- anyone with access to this storage can read its contents. Only skip this for
+                throwaway or already-otherwise-secured targets.
+              </Notice>
+            )}
             <Button variant="outline-secondary" size="sm" onClick={() => setShowAdvanced((s) => !s)}>
               {showAdvanced ? "Hide" : "Show"} Advanced Options
             </Button>
@@ -286,7 +359,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
             {provider !== "_token" && (
               <Field
                 label={provider === "_server" ? "Server password" : "Repository password"}
-                help="This storage already has a repository -- enter its password to connect."
+                help="This storage already has a repository -- enter its password to connect. Leave blank if it has none."
               >
                 {(id) => (
                   <Form.Control
@@ -310,14 +383,9 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
           </Button>
         )}
         {step === "config" && (
-          <>
-            <Button variant="secondary" onClick={() => setStep("type")}>
-              Back
-            </Button>
-            <Button variant="primary" onClick={handleConfigNext} disabled={verifying} data-testid="add-target-submit">
-              {verifying ? "Checking…" : "Next"}
-            </Button>
-          </>
+          <Button variant="primary" onClick={handleConfigNext} disabled={verifying} data-testid="add-target-submit">
+            {verifying ? "Checking…" : "Next"}
+          </Button>
         )}
         {step === "create" && (
           <>
@@ -327,7 +395,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
             <Button
               variant="primary"
               onClick={submitCreate}
-              disabled={busy || !password || !confirmPassword}
+              disabled={busy}
               data-testid="add-target-submit"
             >
               {busy ? "Creating…" : "Create Target"}
@@ -342,7 +410,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
             <Button
               variant="primary"
               onClick={submitConnect}
-              disabled={busy || (provider !== "_token" && !password)}
+              disabled={busy}
               data-testid="add-target-submit"
             >
               {busy ? "Adding…" : "Add Target"}
