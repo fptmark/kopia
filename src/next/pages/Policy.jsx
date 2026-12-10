@@ -9,6 +9,7 @@ import { cleanPolicy, setPath } from "../policy/helpers";
 import { PolicyFields } from "../policy/PolicyFields";
 import { PolicyTargetPicker, sourceRelationship } from "../policy/PolicyTargetPicker";
 import { usePolicy } from "../policy/usePolicy";
+import { scheduleState } from "../policy/scheduleState";
 import { repoPath } from "../repository";
 import { sourceString } from "../snapshots";
 import { CliCommand, ConfirmDialog, Loading, Notice, Page } from "../ui";
@@ -80,6 +81,9 @@ export function Policy() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   // picked from the blank "Add policy" start, but it turned out this source already has one
   const [switchedToExisting, setSwitchedToExisting] = useState(false);
+  // shown once a save leaves this policy with no snapshot schedule at all -- dismissible, since manual
+  // scheduling is a legitimate choice too; the Sources page's own "no schedule" chip is the real backstop
+  const [noScheduleWarning, setNoScheduleWarning] = useState(false);
   useEffect(() => {
     if (location.state?.fromAdd && state.loaded && !state.isNew) {
       setSwitchedToExisting(true);
@@ -103,7 +107,13 @@ export function Policy() {
 
   const onSave = () => {
     state.valid(); // throws, synchronously, with what's wrong
-    return state.save().then(() => navigate(-1));
+    return state.save().then(() => {
+      if (scheduleState(state.resolved?.effective?.scheduling) === "unscheduled") {
+        setNoScheduleWarning(true);
+      } else {
+        navigate(-1);
+      }
+    });
   };
 
   const doDelete = () => {
@@ -177,7 +187,7 @@ export function Policy() {
       {!isNewPick && state.loaded && (!target.path || sourcesState.data) && (
         <>
           <PolicyFields
-            key={sourceQueryStringParams(target)}
+            key={sourceQueryStringParams(target) + "#" + requestedSection}
             target={target}
             policyState={state}
             hideSourceOnly={hideSourceOnly}
@@ -198,6 +208,32 @@ export function Policy() {
       >
         Settings it defines fall back to the policies above it.
       </ConfirmDialog>
+
+      <Modal show={noScheduleWarning} onHide={() => navigate(-1)}>
+        <Modal.Header closeButton>
+          <Modal.Title as="h2" className="fs-5">
+            No snapshot schedule
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          This policy has no snapshot schedule configured -- nothing will back up automatically until one is
+          set (a manual schedule is fine too, if that's the intent).
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="secondary" onClick={() => navigate(-1)}>
+            Not now
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setNoScheduleWarning(false);
+              navigate(policyEditorURL(target, "scheduling", repoID), { replace: true });
+            }}
+          >
+            Set a schedule
+          </Button>
+        </Modal.Footer>
+      </Modal>
 
       <Modal show={switchedToExisting} onHide={() => setSwitchedToExisting(false)}>
         <Modal.Header closeButton>

@@ -7,10 +7,10 @@ import { Link, useNavigate } from "react-router";
 import { SnapshotFrequency } from "../../components/SnapshotFrequency";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { policyEditorURL } from "../../utils/policyutil";
-import { api, errorMessage } from "../api";
+import { errorMessage } from "../api";
 import { formatLongDateTime } from "../format";
 import { useLoad } from "../hooks";
-import { repoPath } from "../repository";
+import { removePolicy, resolveEffectivePolicy, scheduleState, setPolicy } from "../policy/scheduleState";
 import { loadRepos } from "../repos";
 import {
   cancelSnapshot,
@@ -20,7 +20,6 @@ import {
   historyUrl,
   loadAllSources,
   ownerName,
-  sourceQueryStringParams,
   sourceString,
   startSnapshot,
   syncRepository,
@@ -65,12 +64,21 @@ function rollup(repos) {
   return { totalSize: withSnapshot.length ? totalSize : undefined, newest };
 }
 
-/** green = fresh success, yellow = informational (paused/deferred/checked-unchanged), red = a real
- * problem -- overdue, or never snapshotted at all and not otherwise explained by a pause/deferral
- * (unprotected data, not merely "not yet due"). Drives both a chip's dot color and its tooltip below. */
+/** green = fresh success, yellow = informational (paused/deferred/checked-unchanged), red = a real problem
+ * -- the last attempt failed outright, overdue, or never snapshotted at all and not otherwise explained by
+ * a pause/deferral (unprotected data, not merely "not yet due"). A failed last attempt takes priority over
+ * everything else here: an older successful LastSnapshot can otherwise make a source whose most recent try
+ * actually broke look perfectly healthy. Whether anything runs *on its own* (manual, or no schedule
+ * configured at all) is a separate axis from whether the data itself is healthy right now -- see
+ * scheduleHint, rendered as its own small icon alongside this chip rather than folded into it, so an
+ * otherwise-healthy unscheduled source doesn't get flattened into a bare "no schedule" chip with no health
+ * information at all. Drives both a chip's dot color and its tooltip below. */
 function chipKind(s) {
   if (!s) {
     return "warn";
+  }
+  if (s.lastAttemptFailed) {
+    return "err";
   }
   if (s.overdue) {
     return "err";
@@ -88,6 +96,9 @@ function chipStatusDetail(s) {
   if (!s) {
     return "No status yet";
   }
+  if (s.lastAttemptFailed) {
+    return "Last attempt failed" + (s.lastAttemptError ? " — " + s.lastAttemptError : "");
+  }
   if (s.status === "PAUSED") {
     return "Paused";
   }
@@ -104,6 +115,19 @@ function chipStatusDetail(s) {
     return "Checked, unchanged";
   }
   return "Up to date";
+}
+
+// scheduleHint names why nothing runs on its own, independent of chipKind/chipStatusDetail's health read --
+// null when a schedule is actually configured, in which case there's nothing to add here.
+function scheduleHint(s) {
+  switch (scheduleState(s?.schedule)) {
+    case "manual":
+      return "Manual — only snapshots when started by hand";
+    case "unscheduled":
+      return "No snapshot schedule set — nothing runs automatically";
+    default:
+      return null;
+  }
 }
 
 /** Policy/Verify/Snap/Delete for one target -- history for this target is the row's own click (see
@@ -199,23 +223,6 @@ function SourceActions({ status, source, repoID, repoName, onStart, onCancel, on
         </span>
       );
   }
-}
-
-/** The defined policy of this source on one of its already-assigned targets, or {} if none has one --
- * the seed for a newly-assigned target, so it starts from what the user already configured instead of
- * silently falling through to that target's own independent defaults. Tries each existing target in
- * turn since not every one necessarily has an explicit override. */
-async function copyPolicyFrom(existingRepoIds, source) {
-  const qs = sourceQueryStringParams(source);
-  for (const repoID of existingRepoIds) {
-    try {
-      const r = await api.get(repoPath(repoID, "/api/v1/policy") + "?" + qs);
-      return r.data;
-    } catch {
-      // no defined policy there, or some other failure -- try the next target
-    }
-  }
-  return {};
 }
 
 /** The folder name alone, e.g. "Downloads" from "/Users/me/Downloads" -- what the typed-confirmation
@@ -398,6 +405,10 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
   );
 }
 
+// Sentinel for "Target default" in policyChoice -- a plain string like "default" would collide with a
+// real repo id (Kopia's legacy/first-registered repo is literally id "default").
+const TARGET_DEFAULT = Symbol("target-default");
+
 /** Lets the user add or remove which targets back up an already-created source. Removing a target --
  * even the last one -- only ever unassigns it (through RemoveTargetDialog, one at a time so each gets its
  * own Keep/Delete choice); it never deletes the source itself, which can have zero targets and keep
@@ -408,19 +419,63 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
   const [removeQueue, setRemoveQueue] = useState(null); // repoIds still to confirm removal of, one at a time
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  // Per-target policy choice: TARGET_DEFAULT, another target's id (a one-time snapshot copy of its
+  // current effective policy -- there's no live cross-repo link to reference instead), or undefined (no
+  // choice yet). Already-assigned targets start pointed at themselves, meaning "keep its
+  // current policy as is" -- a real, visible, changeable state, not a hidden default. A newly-checked
+  // target starts with no entry at all, since it has no current policy and nothing should be guessed.
+  const [policyChoice, setPolicyChoiceState] = useState(() => Object.fromEntries(original.map((id) => [id, id])));
+  const setPolicyChoice = (id, value) => setPolicyChoiceState((p) => ({ ...p, [id]: value }));
+  // Targets just added that turned out to have no snapshot schedule at all -- told to the user once
+  // creation succeeds, dismissibly, rather than silently leaving them unprotected (see scheduleState).
+  const [scheduleWarnings, setScheduleWarnings] = useState(null);
 
   const toggle = (id) => setSelected((sel) => (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]));
 
   const added = selected.filter((id) => !original.includes(id));
+  // Policies that actually exist right now to assign from: "Target default" plus any already-assigned
+  // target that's staying assigned (one being removed in this same save can't be relied on as a source).
+  const policyRows = [TARGET_DEFAULT, ...original.filter((id) => selected.includes(id))];
+  const needsPolicyChoice = added.some((id) => !policyChoice[id]);
+
+  const resolvePolicyChoice = async (choice) =>
+    !choice || choice === TARGET_DEFAULT ? {} : resolveEffectivePolicy(group.source, choice);
 
   const finish = async () => {
     setBusy(true);
     setError(null);
     try {
-      const seedPolicy = added.length > 0 ? await copyPolicyFrom(original, group.source) : {};
-      await Promise.all(added.map((id) => createSource(id, { path: group.source.path, createSnapshot: false, policy: seedPolicy })));
-      onSaved();
-      onClose();
+      await Promise.all(
+        added.map(async (id) =>
+          createSource(id, { path: group.source.path, createSnapshot: false, policy: await resolvePolicyChoice(policyChoice[id]) }),
+        ),
+      );
+
+      // Already-assigned targets the user explicitly pointed away from "itself" (keep current).
+      const reassigned = original.filter((id) => selected.includes(id) && policyChoice[id] && policyChoice[id] !== id);
+      await Promise.all(
+        reassigned.map(async (id) =>
+          policyChoice[id] === TARGET_DEFAULT
+            ? removePolicy(group.source, id)
+            : setPolicy(group.source, id, await resolveEffectivePolicy(group.source, policyChoice[id])),
+        ),
+      );
+
+      const unscheduled = [];
+      for (const id of added) {
+        const effective = await resolveEffectivePolicy(group.source, id).catch(() => null);
+        if (effective && scheduleState(effective.scheduling) === "unscheduled") {
+          unscheduled.push(id);
+        }
+      }
+
+      if (unscheduled.length > 0) {
+        setBusy(false);
+        setScheduleWarnings(unscheduled);
+      } else {
+        onSaved();
+        onClose();
+      }
     } catch (e) {
       setBusy(false);
       setError(errorMessage(e));
@@ -459,6 +514,54 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
     );
   }
 
+  if (scheduleWarnings) {
+    return (
+      <Modal show onHide={() => { onSaved(); onClose(); }}>
+        <Modal.Header closeButton>
+          <Modal.Title as="h2" className="fs-5">
+            No snapshot schedule
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          <p>
+            {scheduleWarnings.length === 1 ? "This target has" : "These targets have"} no snapshot schedule
+            configured -- nothing will back up automatically until one is set.
+          </p>
+          <div className="nx-stack">
+            {scheduleWarnings.map((id) => {
+              const name = repos.find((r) => r.id === id)?.displayName || id;
+              return (
+                <span key={id} className="nx-inline">
+                  <strong>{name}</strong>
+                  <FromLink
+                    to={policyEditorURL(group.source, "scheduling", id)}
+                    onClick={() => {
+                      onSaved();
+                      onClose();
+                    }}
+                  >
+                    Set schedule
+                  </FromLink>
+                </span>
+              );
+            })}
+          </div>
+        </Modal.Body>
+        <Modal.Footer>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              onSaved();
+              onClose();
+            }}
+          >
+            Not now
+          </Button>
+        </Modal.Footer>
+      </Modal>
+    );
+  }
+
   return (
     <Modal show onHide={onClose}>
       <Modal.Header closeButton>
@@ -472,10 +575,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
             {error}
           </Notice>
         )}
-        <p className="nx-muted small">
-          Add or remove which targets back up this folder. Removing a target only affects that target -- it never
-          deletes the source itself.
-        </p>
+        <h3 className="fs-6 mb-2">Targets</h3>
         <div className="nx-stack">
           {repos.map((r) => (
             <Form.Check
@@ -493,12 +593,48 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
             />
           ))}
         </div>
+        {original.length > 0 && selected.length > 0 && (
+          <div className="mt-4">
+            <h3 className="fs-6 mb-2">Policy</h3>
+            <table className="table table-sm nx-table" data-testid="assign-policy-matrix">
+              <thead>
+                <tr>
+                  <th />
+                  {selected.map((id) => (
+                    <th key={id} className="text-center fw-normal">
+                      {repos.find((r) => r.id === id)?.displayName || id}
+                      {!original.includes(id) && !policyChoice[id] && <div className="small text-danger">choose one</div>}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {policyRows.map((rowId) => (
+                  <tr key={typeof rowId === "symbol" ? "target-default" : rowId}>
+                    <td className="nx-muted small">{rowId === TARGET_DEFAULT ? "Target default" : repos.find((r) => r.id === rowId)?.displayName || rowId}</td>
+                    {selected.map((colId) => (
+                      <td key={colId} className="text-center">
+                        <Form.Check
+                          type="radio"
+                          name={"policy-col-" + colId}
+                          checked={policyChoice[colId] === rowId}
+                          onChange={() => setPolicyChoice(colId, rowId)}
+                          data-testid={"assign-policy-" + colId + "-" + (typeof rowId === "symbol" ? "target-default" : rowId)}
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Modal.Body>
       <Modal.Footer>
         <Button variant="secondary" onClick={onClose}>
           Cancel
         </Button>
-        <Button variant="primary" disabled={busy} data-testid="assign-save" onClick={save}>
+        <Button variant="primary" disabled={busy || needsPolicyChoice} data-testid="assign-save" onClick={save}>
           Save
         </Button>
       </Modal.Footer>
@@ -548,10 +684,25 @@ export function Snapshots() {
     enabled: sourceStrings.length > 0,
     refreshMs: 5000,
   });
-  const latestBySource = useMemo(
-    () => Object.fromEntries((srcVerif.data?.verifications ?? []).map((v) => [v.source, v])),
+  // keyed by "source|repoId" -- the same source can back up to several independent targets, each with its
+  // own verification history (see LatestVerificationOfSources), so a target's own row must never fall back
+  // to a sibling target's record.
+  const latestByTarget = useMemo(
+    () => Object.fromEntries((srcVerif.data?.verifications ?? []).map((v) => [v.source + "|" + v.repoId, v])),
     [srcVerif.data],
   );
+  // the collapsed row has no single target to key by -- it shows whichever target's verify is most recent,
+  // same spirit as rollup()'s "newest across every target."
+  const latestBySource = useMemo(() => {
+    const m = {};
+    for (const v of srcVerif.data?.verifications ?? []) {
+      const cur = m[v.source];
+      if (!cur || new Date(v.finishedAt) > new Date(cur.finishedAt)) {
+        m[v.source] = v;
+      }
+    }
+    return m;
+  }, [srcVerif.data]);
 
   const act = (promise, failure) =>
     promise.then(state.refresh).catch((e) => setMessage({ kind: "error", text: failure + errorMessage(e) }));
@@ -712,14 +863,20 @@ export function Snapshots() {
                                 g.repos.map((repo) => {
                                   const name = repo.displayName || repo.repoId;
                                   const conn = repoDescriptions[repo.repoId];
+                                  const hint = scheduleHint(repo.status);
                                   return (
                                     <span
                                       key={repo.repoId}
                                       className={"nx-chip nx-chip-" + chipKind(repo.status)}
-                                      title={`${name}${conn ? " — " + conn : ""}\n${chipStatusDetail(repo.status)}`}
+                                      title={`${name}${conn ? " — " + conn : ""}\n${chipStatusDetail(repo.status)}${hint ? "\n" + hint : ""}`}
                                     >
                                       <span className="nx-chip-dot" aria-hidden="true" />
                                       {name}
+                                      {hint && (
+                                        <span className="nx-chip-hint" aria-hidden="true">
+                                          {"⚠"}
+                                        </span>
+                                      )}
                                     </span>
                                   );
                                 })
@@ -818,9 +975,53 @@ export function Snapshots() {
                                       {g.repos.map((repo) => {
                                         const s = repo.status || {};
                                         const paused = s.status === "PAUSED";
+                                        const sched = scheduleState(s.schedule);
                                         const checkedSinceUnchanged = !!(s.lastSnapshot && s.lastRun && s.lastRunUnchanged);
-                                        const v = latestBySource[sourceString(g.source)];
-                                        const supersededSince = s.lastSnapshot && v && v.snapshotId !== s.lastSnapshot.id;
+                                        // the latest verify this exact target has ever recorded for this source, whichever
+                                        // snapshot it checked -- never a sibling target's (see latestByTarget above)
+                                        const v = latestByTarget[sourceString(g.source) + "|" + repo.repoId];
+                                        // this target's verify of its CURRENT snapshot specifically, already correctly
+                                        // scoped since snapshot ids are unique per target (see loadVerifications above)
+                                        const curVerif = verified[s.lastSnapshot?.id]?.latest;
+                                        const autoVerifyOff = !s.schedule?.afterSnapshotVerify || s.schedule.afterSnapshotVerify === "off";
+                                        const verifyInfo = !s.lastSnapshot
+                                          ? null
+                                          : curVerif
+                                            ? curVerif.ok
+                                              ? { date: curVerif, title: "Verified, no issues." }
+                                              : {
+                                                  date: curVerif,
+                                                  badge: "error",
+                                                  title: `The last verify, on this snapshot from ${formatLongDateTime(curVerif.finishedAt)}, found problems -- see Verify history.`,
+                                                }
+                                            : v
+                                              ? !v.ok
+                                                ? {
+                                                    date: v,
+                                                    badge: "error",
+                                                    title: `The last verify, on the snapshot from ${formatLongDateTime(v.finishedAt)}, found problems -- see Verify history.`,
+                                                  }
+                                                : autoVerifyOff
+                                                  ? {
+                                                      date: v,
+                                                      badge: "warning",
+                                                      title: `Passed its last check on ${formatLongDateTime(v.finishedAt)}, but a newer snapshot has been taken since -- nothing will verify it automatically.`,
+                                                    }
+                                                  : {
+                                                      date: v,
+                                                      title: `A newer snapshot has been taken since the last check on ${formatLongDateTime(v.finishedAt)} -- an automatic verify is pending.`,
+                                                    }
+                                              : autoVerifyOff
+                                                ? {
+                                                    date: null,
+                                                    badge: "warning",
+                                                    title:
+                                                      "Not verified, and no automatic verify is configured -- nothing will check this unless you run Verify by hand.",
+                                                  }
+                                                : {
+                                                    date: null,
+                                                    title: "Not verified yet -- an automatic verify will run after the next check.",
+                                                  };
                                         return (
                                           <tr
                                             key={repo.repoId}
@@ -844,37 +1045,71 @@ export function Snapshots() {
                                                   <span className="nx-muted">none yet</span>
                                                 )}
                                                 {paused && <StatusBadge kind="warning">paused</StatusBadge>}
-                                                {!paused && s.deferredReason && (
+                                                {!paused && s.lastAttemptFailed && (
+                                                  <StatusBadge kind="error" title={s.lastAttemptError}>
+                                                    failed
+                                                  </StatusBadge>
+                                                )}
+                                                {!paused && !s.lastAttemptFailed && s.deferredReason && (
                                                   <StatusBadge kind="warning" title={s.deferredReason}>
                                                     deferred
                                                   </StatusBadge>
                                                 )}
-                                                {!paused && s.overdue && <StatusBadge kind="error">overdue</StatusBadge>}
-                                                {!paused && !s.overdue && checkedSinceUnchanged && (
-                                                  <StatusBadge
-                                                    kind="ok"
-                                                    title={`Checked ${formatLongDateTime(s.lastRun)} -- nothing had changed since`}
+                                                {!paused && !s.lastAttemptFailed && !s.deferredReason && s.overdue && (
+                                                  <StatusBadge kind="error">overdue</StatusBadge>
+                                                )}
+                                                {!paused &&
+                                                  !s.lastAttemptFailed &&
+                                                  !s.deferredReason &&
+                                                  !s.overdue &&
+                                                  checkedSinceUnchanged && (
+                                                    <StatusBadge
+                                                      kind="ok"
+                                                      title={`Checked ${formatLongDateTime(s.lastRun)} -- nothing had changed since`}
+                                                    >
+                                                      checked, unchanged
+                                                    </StatusBadge>
+                                                  )}
+                                                {/* independent of the health badges above: whether anything runs on its own at
+                                                    all, separate from whether the data itself is fine right now. */}
+                                                {sched === "manual" && (
+                                                  <span className="nx-chip-hint" title="Only snapshots when started by hand">
+                                                    {"⚠"}
+                                                  </span>
+                                                )}
+                                                {sched === "unscheduled" && (
+                                                  <FromLink
+                                                    to={policyEditorURL(g.source, "scheduling", repo.repoId)}
+                                                    onClick={(e) => e.stopPropagation()}
                                                   >
-                                                    checked, unchanged
-                                                  </StatusBadge>
+                                                    <span className="nx-chip-hint" title="No snapshot schedule set — nothing runs automatically">
+                                                      {"⚠"}
+                                                    </span>
+                                                  </FromLink>
                                                 )}
                                               </span>
                                             </td>
                                             <td>
-                                              {!srcVerif.data ? (
+                                              {!srcVerif.data || !verifyInfo ? (
                                                 <span className="nx-muted">{"—"}</span>
-                                              ) : !v ? (
-                                                <span className="nx-muted">never</span>
+                                              ) : !verifyInfo.date ? (
+                                                <span className="nx-muted" title={verifyInfo.title}>
+                                                  never
+                                                </span>
                                               ) : (
                                                 <span className="nx-inline">
-                                                  <DateTimeText value={v.finishedAt} ago title={verifyTip(v)} />
-                                                  {supersededSince && (
+                                                  <DateTimeText
+                                                    value={verifyInfo.date.finishedAt}
+                                                    ago
+                                                    title={verifyInfo.badge ? verifyTip(verifyInfo.date) : verifyInfo.title}
+                                                  />
+                                                  {verifyInfo.badge && (
                                                     <FromLink
                                                       to={historyUrl(g.source, repo.repoId)}
                                                       onClick={(e) => e.stopPropagation()}
-                                                      title={`Checked the snapshot that was then latest, from ${formatLongDateTime(v.finishedAt)} -- a newer snapshot has been taken since`}
+                                                      title={verifyInfo.title}
                                                     >
-                                                      <StatusBadge kind="ok">{"★"}</StatusBadge>
+                                                      <StatusBadge kind={verifyInfo.badge}>{"★"}</StatusBadge>
                                                     </FromLink>
                                                   )}
                                                 </span>

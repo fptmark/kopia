@@ -7,7 +7,8 @@ import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
 import { loadHealth } from "../health";
 import { useDebounced, useLoad } from "../hooks";
-import { historyUrl, loadSources, sourceString } from "../snapshots";
+import { loadRepos } from "../repos";
+import { historyUrl, loadAllSources, sourceString } from "../snapshots";
 import {
   cancelTask,
   failedWithMessage,
@@ -16,7 +17,7 @@ import {
   isRunning,
   isSuccess,
   loadTaskErrors,
-  loadTasks,
+  loadTasksAll,
   loadUpcomingTasks,
   shortTaskError,
   TASK_STATUSES,
@@ -222,16 +223,22 @@ function TaskHistory() {
   const [dialog, setDialog] = useState(null);
   const [message, setMessage] = useState(null);
 
-  const state = useLoad(() => loadTasks(filters), [filters], { refreshMs: 3000 });
+  const state = useLoad(() => loadTasksAll(filters), [filters], { refreshMs: 3000 });
   const key = JSON.stringify(filters);
 
   // Verify tasks whose result found a previous failure of the same source and mode passing again
   const health = useLoad(loadHealth, [], { refreshMs: 60000 });
   const clearedIds = useMemo(() => new Set(health.data?.clearedTaskIds ?? []), [health.data]);
 
-  // to label and link the Src column, and to tell a deleted source's task from one still listed
-  const sourcesState = useLoad(loadSources, [], { refreshMs: 30000 });
+  // to label and link the Src column, and to tell a deleted source's task from one still listed -- every
+  // repo's sources, now that tasks span every repo too, so a task against a source assigned only to a
+  // non-legacy repo still resolves instead of showing as unknown
+  const sourcesState = useLoad(loadAllSources, [], { refreshMs: 30000 });
   const sources = sourcesState.data?.sources ?? [];
+
+  // to label the Repo column with a display name instead of a bare id
+  const reposState = useLoad(loadRepos, [], { refreshMs: 30000 });
+  const repoName = (id) => reposState.data?.find((r) => r.id === id)?.displayName || id;
 
   const first = state.data?.tasks ?? [];
   const olderTasks = older.key === key ? older.tasks.filter((t) => !first.some((f) => f.id === t.id)) : [];
@@ -245,7 +252,7 @@ function TaskHistory() {
 
   const showOlder = () => {
     setLoadingOlder(true);
-    loadTasks(filters, shown[shown.length - 1].id)
+    loadTasksAll(filters, shown[shown.length - 1].id)
       .then((r) => setOlder({ key, tasks: [...olderTasks, ...r.tasks] }))
       .catch((e) => setMessage(`Could not load older tasks: ${errorMessage(e)}`))
       .finally(() => setLoadingOlder(false));
@@ -306,6 +313,12 @@ function TaskHistory() {
       header: "Kind",
       accessor: (t) => t.kind,
       cell: (t) => (t.healthCheckGroup ? "Health check" : t.kind),
+    },
+    {
+      id: "repo",
+      header: "Repo",
+      accessor: (t) => repoName(t.repoId),
+      cell: (t) => (t.repoId ? repoName(t.repoId) : <span className="nx-muted">{"—"}</span>),
     },
     {
       id: "src",

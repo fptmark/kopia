@@ -35,6 +35,16 @@ export function loadTasks(filters, before) {
   return api.get("/api/v1/tasks", { params }).then((r) => r.data);
 }
 
+/** Same as loadTasks, but across every repo at once (multi-repo Stage 6) instead of just the legacy one --
+ * each returned task's own repoId says which repo it ran against. */
+export function loadTasksAll(filters, before) {
+  const params = taskQuery(filters);
+  if (before) {
+    params.before = before;
+  }
+  return api.get("/api/v1/tasks-all", { params }).then((r) => r.data);
+}
+
 /** The next scheduled snapshots and verifies across every source, soonest first. */
 export function loadUpcomingTasks(limit) {
   return api.get("/api/v1/tasks/upcoming", { params: { limit } }).then((r) => r.data);
@@ -123,7 +133,7 @@ export function groupHealthCheckRuns(tasks) {
     const isHealthCheck = t.kind === "Verify" && t.description === HEALTH_CHECK_DESCRIPTION;
     const prev = out[out.length - 1];
 
-    if (isHealthCheck && prev?.healthCheckGroup && prev.errorMessage === t.errorMessage) {
+    if (isHealthCheck && prev?.healthCheckGroup && prev.errorMessage === t.errorMessage && prev.repoId === t.repoId) {
       prev.groupCount += 1;
       prev.firstStartTime = t.startTime; // tasks arrive newest-first: the last one merged in is the oldest
       continue;
