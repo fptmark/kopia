@@ -27,6 +27,22 @@ type eventSink interface {
 	Emit(ctx context.Context, e notifyhub.Event)
 }
 
+// repoDisplayName resolves repoID to its registered display name (e.g. "S3"), for a failure notification's
+// message body (see notifyhub.Event.TargetName) -- "" if it can't be resolved (no registry, or repoID isn't
+// registered), in which case the message falls back to its old, unqualified wording.
+func (s *Server) repoDisplayName(repoID string) string {
+	if s.options.LocalDB == nil {
+		return ""
+	}
+
+	r, ok, err := s.options.LocalDB.GetRepo(repoID)
+	if err != nil || !ok {
+		return ""
+	}
+
+	return r.DisplayName
+}
+
 func notificationDestinationsFile(dir string) string {
 	if dir == "" {
 		return ""
@@ -124,6 +140,13 @@ func (s *Server) emitTaskOutcome(ctx context.Context, err error, willExhaustRetr
 
 	if strings.Contains(err.Error(), "canceled") || ctx.Err() != nil || s.justWokeFromSleep() || !willExhaustRetriesOnFailure {
 		return
+	}
+
+	// Reason is only meaningful for a bare task failure (Render's EventFailed/EventVerifyFailed cases are
+	// the only ones that use it) -- EventMaint/EventWatchdog already carry their own Problem-specific
+	// wording and must not pick up an unrelated attempt's raw error text.
+	if e.ID == notifyhub.EventFailed || e.ID == notifyhub.EventVerifyFailed {
+		e.Reason = err.Error()
 	}
 
 	s.emit(ctx, e)

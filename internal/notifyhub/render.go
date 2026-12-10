@@ -20,16 +20,16 @@ func Render(e Event) (title, body string) {
 		return renderHealth(e)
 	case EventFailed:
 		if e.Recovered {
-			return "Snapshot works again", fmt.Sprintf("%v was backed up.", e.Source)
+			return "Snapshot works again", fmt.Sprintf("%v%v was backed up.", e.Source, targetSuffix(e))
 		}
 
-		return "Snapshot failed", fmt.Sprintf("%v could not be backed up.", e.Source)
+		return "Snapshot failed", fmt.Sprintf("%v%v could not be backed up%v.", e.Source, targetSuffix(e), reasonSuffix(e))
 	case EventVerifyFailed:
 		if e.Recovered {
-			return "Verify works again", fmt.Sprintf("%v was verified.", e.Source)
+			return "Verify works again", fmt.Sprintf("%v%v was verified.", e.Source, targetSuffix(e))
 		}
 
-		return "Verify failed", fmt.Sprintf("%v could not be verified.", e.Source)
+		return "Verify failed", fmt.Sprintf("%v%v could not be verified%v.", e.Source, targetSuffix(e), reasonSuffix(e))
 	case EventSkipped:
 		if e.Recovered {
 			return "No more skipped files", fmt.Sprintf("%v finished with no skipped files.", e.Source)
@@ -105,6 +105,26 @@ func renderWatchdog(e Event) (title, body string) {
 	return "Backup server is not running", fmt.Sprintf("Not running%v.", since(e.Since))
 }
 
+// targetSuffix is " (NAS)" when e carries a resolved target display name, "" otherwise (a single-target
+// setup, or the caller couldn't resolve one) -- so a source with only ever one target reads exactly as it
+// always did, and one with several says which one broke.
+func targetSuffix(e Event) string {
+	if e.TargetName == "" {
+		return ""
+	}
+
+	return fmt.Sprintf(" (%v)", e.TargetName)
+}
+
+// reasonSuffix is ": <reason>" when e carries the attempt's own error text, "" otherwise.
+func reasonSuffix(e Event) string {
+	if e.Reason == "" {
+		return ""
+	}
+
+	return ": " + e.Reason
+}
+
 func since(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -141,12 +161,12 @@ func SampleImmediate(d Destination, source string) []Message {
 			{ID: EventHealth, Recovered: true},
 		},
 		EventFailed: {
-			{ID: EventFailed, Source: source},
-			{ID: EventFailed, Source: source, Recovered: true},
+			{ID: EventFailed, Source: source, TargetName: "S3", Reason: "no response from storage for 30s"},
+			{ID: EventFailed, Source: source, TargetName: "S3", Recovered: true},
 		},
 		EventVerifyFailed: {
-			{ID: EventVerifyFailed, Source: source},
-			{ID: EventVerifyFailed, Source: source, Recovered: true},
+			{ID: EventVerifyFailed, Source: source, TargetName: "S3", Reason: "object not found"},
+			{ID: EventVerifyFailed, Source: source, TargetName: "S3", Recovered: true},
 		},
 		EventSkipped: {{ID: EventSkipped, Source: source, Skipped: 6, Files: 662141}},
 		EventMaint: {

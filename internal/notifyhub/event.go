@@ -51,10 +51,21 @@ const (
 type Event struct {
 	ID EventID
 
-	// RepoID is which connected repo this came from, purely for the audit log's own display -- it never
-	// reaches a message's title or body, and never affects delivery, repeat-suppression, or the digest,
-	// which stay shared across every connected repo.
+	// RepoID is which connected repo this came from -- the audit log's own display, delivery,
+	// repeat-suppression, and the digest all stay keyed/shared the same way regardless (every connected
+	// repo shares one), but TargetName (below) is resolved from this for the message body itself.
 	RepoID string
+
+	// TargetName is RepoID's display name, resolved by the caller before constructing the event (Render
+	// has no registry lookup of its own) -- shown in the failed/verify-failed message body so it's clear
+	// which target broke now that one source can have several. Empty if the caller couldn't resolve it.
+	TargetName string
+
+	// Reason is why a failed/verify-failed event happened -- the attempt's own error text (set by
+	// emitTaskOutcome right before the event is emitted, from the error executeScheduledTask's caller
+	// returned), shown in the message body alongside TargetName. Empty for events that aren't a bare task
+	// failure (health, maint, watchdog already carry their own Problem-specific wording).
+	Reason string
 
 	// Source is the folder a snapshot was taken of (failed, verify-failed, skipped, done).
 	Source string

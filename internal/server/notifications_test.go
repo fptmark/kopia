@@ -88,9 +88,16 @@ func TestEmitTaskOutcome(t *testing.T) {
 			s.emitTaskOutcome(ctx, errors.New("dial tcp: no route to host"), false, e)
 			require.Empty(t, l.events(), "suppressed while an automatic retry is pending")
 
-			// a genuine failure with nothing else suppressing it fires
+			// a genuine failure with nothing else suppressing it fires -- carrying the attempt's own error
+			// text as Reason for a bare task failure (Failed/VerifyFailed), but not for Maint, which has
+			// its own Problem-specific wording instead (see emitTaskOutcome's doc comment).
+			want := e
+			if e.ID == notifyhub.EventFailed || e.ID == notifyhub.EventVerifyFailed {
+				want.Reason = "dial tcp: no route to host"
+			}
+
 			s.emitTaskOutcome(ctx, errors.New("dial tcp: no route to host"), true, e)
-			require.Equal(t, []notifyhub.Event{e}, l.events())
+			require.Equal(t, []notifyhub.Event{want}, l.events())
 		})
 	}
 }

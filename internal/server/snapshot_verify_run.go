@@ -179,10 +179,10 @@ func (s *Server) runVerifyTask(ctx context.Context, id string, rep repo.Reposito
 		func(ctx context.Context) error {
 			return s.runQueuedVerifyOnce(ctx, id, rep, m, mode, percent)
 		},
-		notifyhub.Event{ID: notifyhub.EventVerifyFailed, RepoID: id, Source: src},
+		notifyhub.Event{ID: notifyhub.EventVerifyFailed, RepoID: id, TargetName: s.repoDisplayName(id), Source: src},
 	)
 	if err == nil {
-		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventVerifyFailed, RepoID: id, Source: src, Recovered: true})
+		s.emit(ctx, notifyhub.Event{ID: notifyhub.EventVerifyFailed, RepoID: id, TargetName: s.repoDisplayName(id), Source: src, Recovered: true})
 	}
 
 	return err
