@@ -137,14 +137,17 @@ type sourceVerificationsRequest struct {
 }
 
 type sourceVerificationsResponse struct {
-	// Verifications are the single latest verification of each source, in any mode, whichever snapshot it
-	// happened to check -- not necessarily the source's current latest snapshot (see LatestVerificationOfSources).
+	// Verifications are the single latest verification of each (source, repo) pair that has ever verified
+	// it, in any mode, whichever snapshot it happened to check -- not necessarily that repo's current
+	// latest snapshot (see LatestVerificationOfSources). The same source can back up to several repos, each
+	// with its own history, so callers must key by (Source, RepoID), not Source alone.
 	Verifications []taskstore.Verification `json:"verifications"`
 }
 
-// handleSourceVerifications reports, for the given sources, when each one was last verified at all --
-// separate from handleSnapshotVerifications, which only knows about the exact snapshot ids it's given and
-// so can't tell a stale answer (the last snapshot changed since) from no verification having happened yet.
+// handleSourceVerifications reports, for the given sources, when each one was last verified at all, on
+// every repo that has ever verified it -- separate from handleSnapshotVerifications, which only knows about
+// the exact snapshot ids it's given and so can't tell a stale answer (the last snapshot changed since) from
+// no verification having happened yet.
 func handleSourceVerifications(_ context.Context, rc requestContext) (any, *apiError) {
 	srv, apiErr := verifyServer(rc)
 	if apiErr != nil {

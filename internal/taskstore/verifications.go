@@ -199,10 +199,14 @@ func (s *Store) LatestVerifications(snapshotIDs []string) ([]Verification, error
 	return out, errors.Wrap(rows.Err(), "unable to read verifications")
 }
 
-// LatestVerificationOfSources returns the single most recent verification of each of the given sources --
-// any mode, whichever snapshot it happened to check. A source's latest snapshot can change (a new one
-// taken) after it was last verified, so this is deliberately not "the verification of the latest snapshot":
-// callers that need to know whether the two still match should compare the result's SnapshotID themselves.
+// LatestVerificationOfSources returns the single most recent verification of each of the given sources, on
+// each repo that has ever verified it -- any mode, whichever snapshot it happened to check. The same source
+// path can be backed up to several independent repos (multi-target), each with its own verification
+// history, so grouping by source alone would silently return only the single most-recently-verified repo's
+// row and misattribute it to every target; callers key the result by (Source, RepoID), not Source alone. A
+// source's latest snapshot can change (a new one taken) after it was last verified, so this is deliberately
+// not "the verification of the latest snapshot": callers that need to know whether the two still match
+// should compare the result's SnapshotID themselves.
 func (s *Store) LatestVerificationOfSources(sources []string) ([]Verification, error) {
 	if len(sources) == 0 {
 		return []Verification{}, nil
@@ -218,7 +222,10 @@ func (s *Store) LatestVerificationOfSources(sources []string) ([]Verification, e
 	rows, err := s.opsDB.Query(
 		`SELECT `+verificationColumns+` FROM snapshot_verifications v
 		 WHERE v.source IN (`+marks+`)
-		   AND v.seq = (SELECT MAX(w.seq) FROM snapshot_verifications w WHERE w.source = v.source)
+		   AND v.seq = (
+		     SELECT MAX(w.seq) FROM snapshot_verifications w
+		     WHERE w.source = v.source AND w.repo_id = v.repo_id
+		   )
 		 ORDER BY v.seq`, args...)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read verifications")

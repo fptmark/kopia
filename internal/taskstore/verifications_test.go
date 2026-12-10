@@ -113,6 +113,42 @@ func TestLatestVerificationOfSourcesIgnoresWhichSnapshotItChecked(t *testing.T) 
 	require.Empty(t, empty)
 }
 
+// TestLatestVerificationOfSourcesIsPerRepo is the regression case for the multi-target bug: the same source
+// path backed up to two different repos must each keep their own latest verification, not have the
+// more-recently-verified repo's row silently returned for both (which misattributes one target's
+// verification history to the other on the Sources page).
+func TestLatestVerificationOfSourcesIsPerRepo(t *testing.T) {
+	s, _, _ := openStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	rec := func(repoID, snap, source string, ok bool, finishedAt time.Time) {
+		_, _, err := s.RecordVerification(taskstore.Verification{
+			RepoID: repoID, SnapshotID: snap, Source: source, Mode: "full", Percent: 100,
+			StartedAt: finishedAt, FinishedAt: finishedAt, OK: ok,
+		}, nil)
+		require.NoError(t, err)
+	}
+
+	// "repo-a" was verified an hour ago and passed; "repo-b" (same source) was verified more recently and
+	// failed. Grouping by source alone would return only repo-b's row for both.
+	rec("repo-a", "s-a", "u@h:/shared", true, now.Add(-time.Hour))
+	rec("repo-b", "s-b", "u@h:/shared", false, now)
+
+	got, err := s.LatestVerificationOfSources([]string{"u@h:/shared"})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+
+	byRepo := map[string]taskstore.Verification{}
+	for _, v := range got {
+		byRepo[v.RepoID] = v
+	}
+
+	require.Equal(t, "s-a", byRepo["repo-a"].SnapshotID)
+	require.True(t, byRepo["repo-a"].OK)
+	require.Equal(t, "s-b", byRepo["repo-b"].SnapshotID)
+	require.False(t, byRepo["repo-b"].OK)
+}
+
 func TestVerificationCountsCoversEveryModeRecentlyAndNotDismissed(t *testing.T) {
 	s, _, _ := openStore(t)
 	now := time.Now().UTC()
