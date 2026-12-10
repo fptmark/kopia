@@ -5,23 +5,79 @@ import (
 	"time"
 
 	"github.com/kopia/kopia/internal/clock"
+	"github.com/kopia/kopia/repo"
 )
 
-// defaultStorageStallTimeout is used when the StorageStallTimeoutSeconds UI preference is unset (0): the
-// same 30s default uitask.Manager itself falls back to, spelled out here so a bad/negative stored value
-// degrades to the same safe default rather than disabling the watchdog outright.
+// defaultStorageStallTimeout is the stall grace period for a local/LAN-attached repo (filesystem, SFTP,
+// WebDAV) with no explicit per-repo override: the same 30s default uitask.Manager itself falls back to,
+// spelled out here so a bad/negative stored value degrades to the same safe default rather than disabling
+// the watchdog outright. A stall this long with no response from a local disk or LAN NAS really does mean
+// something's broken.
 const defaultStorageStallTimeout = 30 * time.Second
 
-// storageStallTimeout is read fresh for every running task (see uitask.Manager.StallTimeout), so changing
-// the preference in the GUI takes effect on the very next Snapshot/Verify/Maintenance without a server
-// restart.
-func (s *Server) storageStallTimeout() time.Duration {
-	p, err := getUIPreferencesOrEmpty(s)
-	if err != nil || p.StorageStallTimeoutSeconds <= 0 {
-		return defaultStorageStallTimeout
+// cloudStorageStallTimeout is the stall grace period for a cloud object-store repo with no explicit
+// per-repo override. Talking to S3/B2/GCS/Azure over the open internet, a single operation stalling tens
+// of seconds mid-retry/backoff is routine, not a hang -- a flat 30s applied to every repo regardless of
+// storage type was the root cause of a real false-positive cancellation of a healthy, mid-progress S3
+// upload (580MB/8.8GB uploaded, see setup/docs/todo.md); 90s gives that normal backoff room to resolve
+// before the watchdog assumes something is actually stuck.
+const cloudStorageStallTimeout = 90 * time.Second
+
+// cloudStorageTypes are blob.ConnectionInfo.Type values for storage reached over the open internet rather
+// than a local disk or LAN-attached NAS -- see cloudStorageStallTimeout's doc comment for why that
+// distinction changes the right default. rclone is included since it most commonly wraps a cloud remote.
+var cloudStorageTypes = map[string]bool{ //nolint:gochecknoglobals
+	"s3":        true,
+	"b2":        true,
+	"gcs":       true,
+	"azureBlob": true,
+	"rclone":    true,
+}
+
+// defaultStallTimeoutForStorageType is the stall grace period a repo of this storage type gets before any
+// explicit per-repo override (set from the Targets page) is in play. storageType is a
+// blob.ConnectionInfo.Type value (e.g. "s3", "filesystem"), or "" if not currently known (not connected) --
+// treated the same as a local/LAN type, the more conservative (shorter) choice.
+func defaultStallTimeoutForStorageType(storageType string) time.Duration {
+	if cloudStorageTypes[storageType] {
+		return cloudStorageStallTimeout
 	}
 
-	return time.Duration(p.StorageStallTimeoutSeconds) * time.Second
+	return defaultStorageStallTimeout
+}
+
+// repoStorageType returns repoID's connected blob storage type (e.g. "s3", "filesystem"), or "" if it
+// isn't currently connected.
+func (s *Server) repoStorageType(repoID string) string {
+	s.serverMutex.RLock()
+	cr := s.repos[repoID]
+	s.serverMutex.RUnlock()
+
+	if cr == nil || cr.rep == nil {
+		return ""
+	}
+
+	dr, ok := cr.rep.(repo.DirectRepository)
+	if !ok {
+		return ""
+	}
+
+	return dr.BlobReader().ConnectionInfo().Type
+}
+
+// storageStallTimeout is read fresh for every running task (see uitask.Manager.StallTimeout), so an edit
+// to a target's stall-timeout override in the Targets page takes effect on the very next
+// Snapshot/Verify/Maintenance against that repo without a server restart. An explicit per-repo override
+// (RegisteredRepo.StallTimeoutSeconds) always wins; otherwise this falls back to a default based on the
+// repo's own storage type (see defaultStallTimeoutForStorageType).
+func (s *Server) storageStallTimeout(repoID string) time.Duration {
+	if s.options.LocalDB != nil {
+		if r, ok, err := s.options.LocalDB.GetRepo(repoID); err == nil && ok && r.StallTimeoutSeconds > 0 {
+			return time.Duration(r.StallTimeoutSeconds) * time.Second
+		}
+	}
+
+	return defaultStallTimeoutForStorageType(s.repoStorageType(repoID))
 }
 
 // defaultWakeGrace is used when the WakeGraceSeconds UI preference is unset (0) or invalid, and whenever s is

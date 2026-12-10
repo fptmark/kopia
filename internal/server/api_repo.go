@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -21,6 +22,7 @@ import (
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
+	"github.com/kopia/kopia/repo/blob/s3"
 	"github.com/kopia/kopia/repo/blob/throttling"
 	"github.com/kopia/kopia/repo/compression"
 	"github.com/kopia/kopia/repo/content"
@@ -61,6 +63,7 @@ func handleRepoStatus(_ context.Context, rc requestContext) (any, *apiError) {
 			MaxPackSize:                mp.MaxPackSize,
 			Splitter:                   dr.ObjectFormat().Splitter,
 			Storage:                    dr.BlobReader().ConnectionInfo().Type,
+			StorageLocation:            blobConnectionLocation(dr.BlobReader().ConnectionInfo()),
 			ClientOptions:              dr.ClientOptions(),
 			SupportsContentCompression: dr.ContentReader().SupportsContentCompression(),
 		}, nil
@@ -189,6 +192,29 @@ func handleRepoExists(ctx context.Context, rc requestContext) (any, *apiError) {
 		}
 
 		return nil, internalServerError(err)
+	}
+
+	return serverapi.Empty{}, nil
+}
+
+func handleCreateS3Bucket(ctx context.Context, rc requestContext) (any, *apiError) {
+	var req serverapi.CreateS3BucketRequest
+
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, unableToDecodeRequest(err)
+	}
+
+	if req.Storage.Type != "s3" {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "storage type must be s3")
+	}
+
+	opt, ok := req.Storage.Config.(*s3.Options)
+	if !ok {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "invalid s3 storage config")
+	}
+
+	if err := s3.CreateBucket(ctx, opt); err != nil {
+		return nil, repoErrorToAPIError(err)
 	}
 
 	return serverapi.Empty{}, nil
@@ -453,14 +479,23 @@ func handleReposList(_ context.Context, rc requestContext) (any, *apiError) {
 	}
 
 	srv.serverMutex.RLock()
-	defer srv.serverMutex.RUnlock()
+	connected := make(map[string]bool, len(srv.repos))
+	for id := range srv.repos {
+		connected[id] = true
+	}
+	srv.serverMutex.RUnlock()
 
 	for _, e := range entries {
+		storageType := srv.repoStorageType(e.ID)
+
 		resp.Repos = append(resp.Repos, serverapi.RegisteredRepoStatus{
-			ID:          e.ID,
-			DisplayName: e.DisplayName,
-			ConfigFile:  e.ConfigFile,
-			Connected:   srv.repos[e.ID] != nil,
+			ID:                           e.ID,
+			DisplayName:                  e.DisplayName,
+			ConfigFile:                   e.ConfigFile,
+			Connected:                    connected[e.ID],
+			StorageType:                  storageType,
+			StallTimeoutSeconds:          e.StallTimeoutSeconds,
+			EffectiveStallTimeoutSeconds: int(srv.storageStallTimeout(e.ID).Seconds()),
 		})
 	}
 
@@ -570,8 +605,17 @@ func handleReposRemove(ctx context.Context, rc requestContext) (any, *apiError) 
 	return &serverapi.Empty{}, nil
 }
 
-// handleReposUpdate renames an already-registered repo's display name. Id and config file are
-// immutable once registered -- this is the only mutable field in the registry.
+// minStallTimeoutSeconds and maxStallTimeoutSeconds bound an explicit per-repo stall-timeout override
+// (serverapi.UpdateRepoRequest.StallTimeoutSeconds), matching the range the Targets page's own field
+// enforces.
+const (
+	minStallTimeoutSeconds = 5
+	maxStallTimeoutSeconds = 600
+)
+
+// handleReposUpdate renames an already-registered repo's display name and/or sets its stall-timeout
+// override. Id and config file are immutable once registered -- these are the only mutable fields in the
+// registry.
 func handleReposUpdate(_ context.Context, rc requestContext) (any, *apiError) {
 	srv, ok := rc.srv.(*Server)
 	if !ok {
@@ -591,6 +635,13 @@ func handleReposUpdate(_ context.Context, rc requestContext) (any, *apiError) {
 		return nil, requestError(serverapi.ErrorMalformedRequest, taskstore.ErrInvalidDisplayName.Error())
 	}
 
+	if req.StallTimeoutSeconds != nil {
+		if v := *req.StallTimeoutSeconds; v != 0 && (v < minStallTimeoutSeconds || v > maxStallTimeoutSeconds) {
+			return nil, requestError(serverapi.ErrorMalformedRequest,
+				fmt.Sprintf("stall timeout must be 0 (use the default) or between %v and %v seconds", minStallTimeoutSeconds, maxStallTimeoutSeconds))
+		}
+	}
+
 	ok, err := srv.options.LocalDB.UpdateRepoDisplayName(rc.repoID, req.DisplayName)
 	if err != nil {
 		return nil, internalServerError(err)
@@ -598,6 +649,12 @@ func handleReposUpdate(_ context.Context, rc requestContext) (any, *apiError) {
 
 	if !ok {
 		return nil, notFoundError("repo not registered: " + rc.repoID)
+	}
+
+	if req.StallTimeoutSeconds != nil {
+		if _, err := srv.options.LocalDB.UpdateRepoStallTimeout(rc.repoID, *req.StallTimeoutSeconds); err != nil {
+			return nil, internalServerError(err)
+		}
 	}
 
 	return &serverapi.Empty{}, nil

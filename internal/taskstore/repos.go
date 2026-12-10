@@ -36,11 +36,17 @@ type RegisteredRepo struct {
 	DisplayName string `json:"displayName"`
 	ConfigFile  string `json:"configFile"`
 	ConfigData  []byte `json:"-"`
+
+	// StallTimeoutSeconds overrides how long a Snapshot/Verify/Maintenance task against this repo may go
+	// with no single storage operation completing before the server cancels it on its own (see
+	// uitask.Manager.StallTimeout). 0 means "no override" -- the caller falls back to a default based on
+	// this repo's own storage type (see Server.storageStallTimeout).
+	StallTimeoutSeconds int `json:"stallTimeoutSeconds"`
 }
 
 // Repos returns every registered repo, ordered by id.
 func (s *Store) Repos() ([]RegisteredRepo, error) {
-	rows, err := s.configDB.Query(`SELECT id, display_name, config_file, config_data FROM repos ORDER BY id`)
+	rows, err := s.configDB.Query(`SELECT id, display_name, config_file, config_data, stall_timeout_seconds FROM repos ORDER BY id`)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to read repo registry")
 	}
@@ -51,7 +57,7 @@ func (s *Store) Repos() ([]RegisteredRepo, error) {
 	for rows.Next() {
 		var r RegisteredRepo
 
-		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ConfigFile, &r.ConfigData); err != nil {
+		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ConfigFile, &r.ConfigData, &r.StallTimeoutSeconds); err != nil {
 			return nil, errors.Wrap(err, "unable to read repo registry")
 		}
 
@@ -63,8 +69,8 @@ func (s *Store) Repos() ([]RegisteredRepo, error) {
 
 // GetRepo returns one registered repo by id, or ok=false if nothing is registered under it.
 func (s *Store) GetRepo(id string) (r RegisteredRepo, ok bool, err error) {
-	err = s.configDB.QueryRow(`SELECT id, display_name, config_file, config_data FROM repos WHERE id = ?`, id).
-		Scan(&r.ID, &r.DisplayName, &r.ConfigFile, &r.ConfigData)
+	err = s.configDB.QueryRow(`SELECT id, display_name, config_file, config_data, stall_timeout_seconds FROM repos WHERE id = ?`, id).
+		Scan(&r.ID, &r.DisplayName, &r.ConfigFile, &r.ConfigData, &r.StallTimeoutSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RegisteredRepo{}, false, nil
 	}
@@ -93,8 +99,8 @@ func (s *Store) AddRepo(r RegisteredRepo) error {
 		return ErrRepoAlreadyRegistered
 	}
 
-	_, err := s.configDB.Exec(`INSERT INTO repos (id, display_name, config_file, config_data) VALUES (?, ?, ?, ?)`,
-		r.ID, r.DisplayName, r.ConfigFile, r.ConfigData)
+	_, err := s.configDB.Exec(`INSERT INTO repos (id, display_name, config_file, config_data, stall_timeout_seconds) VALUES (?, ?, ?, ?, ?)`,
+		r.ID, r.DisplayName, r.ConfigFile, r.ConfigData, r.StallTimeoutSeconds)
 
 	return errors.Wrap(err, "unable to register repo")
 }
@@ -129,6 +135,27 @@ func (s *Store) UpdateRepoDisplayName(id, displayName string) (ok bool, err erro
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, errors.Wrap(err, "unable to rename repo")
+	}
+
+	return n > 0, nil
+}
+
+// UpdateRepoStallTimeout sets or clears id's stall-timeout override. seconds <= 0 clears the override
+// (fall back to the storage-type default); the caller is responsible for range-validating a positive
+// value before calling this (see the HTTP handler). Returns ok=false (not an error) if id isn't registered.
+func (s *Store) UpdateRepoStallTimeout(id string, seconds int) (ok bool, err error) {
+	if seconds < 0 {
+		seconds = 0
+	}
+
+	res, err := s.configDB.Exec(`UPDATE repos SET stall_timeout_seconds = ? WHERE id = ?`, seconds, id)
+	if err != nil {
+		return false, errors.Wrap(err, "unable to set repo stall timeout")
+	}
+
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, errors.Wrap(err, "unable to set repo stall timeout")
 	}
 
 	return n > 0, nil

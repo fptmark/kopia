@@ -59,7 +59,7 @@ func TestServerRepoRegistry(t *testing.T) {
 	var repos []serverapi.RegisteredRepoStatus
 	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append([]string{"server", "repo", "list", "--json"}, ctl...)...), &repos)
 	require.Equal(t, []serverapi.RegisteredRepoStatus{
-		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true},
+		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
 	}, repos)
 
 	// add the second repo.
@@ -73,8 +73,8 @@ func TestServerRepoRegistry(t *testing.T) {
 
 	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append([]string{"server", "repo", "list", "--json"}, ctl...)...), &repos)
 	require.ElementsMatch(t, []serverapi.RegisteredRepoStatus{
-		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true},
-		{ID: "second", DisplayName: "Second", ConfigFile: secondConfigFile, Connected: true},
+		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
+		{ID: "second", DisplayName: "Second", ConfigFile: secondConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
 	}, repos)
 
 	// remove the second repo -- must not touch its data, and must not disturb "default".
@@ -82,7 +82,7 @@ func TestServerRepoRegistry(t *testing.T) {
 
 	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append([]string{"server", "repo", "list", "--json"}, ctl...)...), &repos)
 	require.Equal(t, []serverapi.RegisteredRepoStatus{
-		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true},
+		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
 	}, repos, "removing \"second\" must leave \"default\" untouched and still connected")
 
 	// the removed repo's own config/data must be intact -- connecting to it again (outside the server)

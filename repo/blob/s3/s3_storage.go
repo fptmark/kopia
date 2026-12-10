@@ -342,7 +342,7 @@ func New(ctx context.Context, opt *Options, isCreate bool) (blob.Storage, error)
 	return retrying.NewWrapper(s), nil
 }
 
-func newStorage(ctx context.Context, opt *Options) (*s3Storage, error) {
+func buildCredentials(opt *Options) (*credentials.Credentials, error) {
 	creds := credentials.NewChainCredentials(
 		[]credentials.Provider{
 			&credentials.Static{
@@ -385,7 +385,57 @@ func newStorage(ctx context.Context, opt *Options) (*s3Storage, error) {
 		}
 	}
 
+	return creds, nil
+}
+
+func newStorage(ctx context.Context, opt *Options) (*s3Storage, error) {
+	creds, err := buildCredentials(opt)
+	if err != nil {
+		return nil, err
+	}
+
 	return newStorageWithCredentials(ctx, creds, opt)
+}
+
+// CreateBucket creates the bucket described by opt, treating "already exists and owned by this
+// caller" as success -- the Add Target dialog calls this so a brand-new bucket can be provisioned
+// without leaving Kopia's own UI, instead of requiring the user to create it via the cloud
+// provider's own console or CLI first.
+func CreateBucket(ctx context.Context, opt *Options) error {
+	creds, err := buildCredentials(opt)
+	if err != nil {
+		return err
+	}
+
+	minioOpts := &minio.Options{
+		Creds:  creds,
+		Secure: !opt.DoNotUseTLS,
+		Region: opt.Region,
+	}
+
+	minioOpts.Transport, err = getCustomTransport(opt)
+	if err != nil {
+		return err
+	}
+
+	cli, err := minio.New(opt.Endpoint, minioOpts)
+	if err != nil {
+		return errors.Wrap(err, "unable to create client")
+	}
+
+	err = cli.MakeBucket(ctx, opt.BucketName, minio.MakeBucketOptions{Region: opt.Region})
+	if err != nil {
+		// BucketAlreadyOwnedByYou means this exact caller already created it -- treat as success so
+		// clicking "Create bucket" again (e.g. after a later step failed) is harmless. BucketAlreadyExists
+		// means some OTHER account owns this globally-unique name -- a real conflict, not swallowed.
+		if minio.ToErrorResponse(err).Code == minio.BucketAlreadyOwnedByYou {
+			return nil
+		}
+
+		return translateError(err)
+	}
+
+	return nil
 }
 
 func newStorageWithCredentials(ctx context.Context, creds *credentials.Credentials, opt *Options) (*s3Storage, error) {

@@ -29,7 +29,7 @@ func TestRunCancelsATaskThatStalls(t *testing.T) {
 	withShortStallPolling(t)
 
 	m := NewManager(false)
-	m.StallTimeout = func() time.Duration { return 20 * time.Millisecond }
+	m.StallTimeout = func(string) time.Duration { return 20 * time.Millisecond }
 
 	canceledCtx := make(chan struct{})
 
@@ -64,7 +64,7 @@ func TestRunDoesNotCancelATaskThatKeepsTicking(t *testing.T) {
 	withShortStallPolling(t)
 
 	m := NewManager(false)
-	m.StallTimeout = func() time.Duration { return 15 * time.Millisecond }
+	m.StallTimeout = func(string) time.Duration { return 15 * time.Millisecond }
 
 	const ticks = 8
 
@@ -94,7 +94,7 @@ func TestRunTurnsAReasonedCancellationIntoAFailure(t *testing.T) {
 	withShortStallPolling(t)
 
 	m := NewManager(false)
-	m.StallTimeout = func() time.Duration { return 20 * time.Millisecond }
+	m.StallTimeout = func(string) time.Duration { return 20 * time.Millisecond }
 
 	canceled := make(chan struct{})
 
@@ -150,7 +150,7 @@ func TestRunDoesNotFailAPlainUserCancel(t *testing.T) {
 // defaultStallTimeout, not a 0s (immediately-stall-everything) or infinite timeout.
 func TestRunWithoutStallTimeoutUsesTheDefault(t *testing.T) {
 	m := NewManager(false)
-	require.Equal(t, defaultStallTimeout, m.stallTimeout())
+	require.Equal(t, defaultStallTimeout, m.stallTimeout("repo1"))
 }
 
 // TestRunRetryingIndefinitelyIsNotCanceledByAStall is the regression test for a disconnected repo staying
@@ -160,7 +160,7 @@ func TestRunRetryingIndefinitelyIsNotCanceledByAStall(t *testing.T) {
 	withShortStallPolling(t)
 
 	m := NewManager(false)
-	m.StallTimeout = func() time.Duration { return 20 * time.Millisecond }
+	m.StallTimeout = func(string) time.Duration { return 20 * time.Millisecond }
 
 	err := m.RunRetryingIndefinitely(context.Background(), "r1", "Repository", "Open", func(ctx context.Context, ctrl Controller) error {
 		time.Sleep(100 * time.Millisecond) // well past StallTimeout, with no Reporter tick at all
@@ -182,7 +182,7 @@ func TestWatchForStallStopsItsGoroutineWhenTheTaskFinishesNormally(t *testing.T)
 	withShortStallPolling(t)
 
 	m := NewManager(false)
-	m.StallTimeout = func() time.Duration { return time.Hour } // would never fire within this test
+	m.StallTimeout = func(string) time.Duration { return time.Hour } // would never fire within this test
 
 	err := m.Run(context.Background(), "r1", "Snapshot", "finishes fast", func(context.Context, Controller) error {
 		return errors.New("boom")

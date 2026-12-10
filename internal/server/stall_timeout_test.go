@@ -10,23 +10,57 @@ import (
 	"github.com/kopia/kopia/internal/taskstore"
 )
 
-func TestStorageStallTimeoutDefaultsWhenPreferenceIsUnsetOrInvalid(t *testing.T) {
-	for _, body := range []string{
-		``,                                   // no local database at all
-		`{}`,                                 // stored, field never set
-		`{"storageStallTimeoutSeconds": 0}`,  // explicitly zero
-		`{"storageStallTimeoutSeconds": -5}`, // nonsensical stored value
-	} {
-		s := &Server{options: Options{LocalDB: prefsDB(t, body)}}
+func TestStorageStallTimeoutWithNoLocalDB(t *testing.T) {
+	s := &Server{options: Options{}}
 
-		require.Equal(t, defaultStorageStallTimeout, s.storageStallTimeout(), "for body %q", body)
+	require.Equal(t, defaultStorageStallTimeout, s.storageStallTimeout("repo1"))
+}
+
+func TestStorageStallTimeoutFallsBackToStorageTypeDefaultWhenNoOverride(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		register bool
+	}{
+		{"repo not registered at all", false},
+		{"registered, no override set", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := prefsDB(t, "")
+
+			if tc.register {
+				require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "repo1", DisplayName: "Repo 1", ConfigFile: "x"}))
+			}
+
+			s := &Server{options: Options{LocalDB: db}}
+
+			// not connected (s.repos is nil/empty), so the storage type is unknown -- treated the same
+			// as a local/LAN type, the more conservative default.
+			require.Equal(t, defaultStorageStallTimeout, s.storageStallTimeout("repo1"))
+		})
 	}
 }
 
-func TestStorageStallTimeoutUsesTheStoredValue(t *testing.T) {
-	s := &Server{options: Options{LocalDB: prefsDB(t, `{"storageStallTimeoutSeconds": 90}`)}}
+func TestStorageStallTimeoutUsesTheRepoOverrideWhenSet(t *testing.T) {
+	db := prefsDB(t, "")
+	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "repo1", DisplayName: "Repo 1", ConfigFile: "x"}))
 
-	require.Equal(t, 90*time.Second, s.storageStallTimeout())
+	ok, err := db.UpdateRepoStallTimeout("repo1", 120)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	s := &Server{options: Options{LocalDB: db}}
+
+	require.Equal(t, 120*time.Second, s.storageStallTimeout("repo1"))
+}
+
+func TestDefaultStallTimeoutForStorageType(t *testing.T) {
+	for _, st := range []string{"s3", "b2", "gcs", "azureBlob", "rclone"} {
+		require.Equal(t, cloudStorageStallTimeout, defaultStallTimeoutForStorageType(st), st)
+	}
+
+	for _, st := range []string{"filesystem", "sftp", "webdav", "", "unknown-type"} {
+		require.Equal(t, defaultStorageStallTimeout, defaultStallTimeoutForStorageType(st), st)
+	}
 }
 
 func TestWakeGraceDurationDefaultsWhenPreferenceIsUnsetOrInvalid(t *testing.T) {

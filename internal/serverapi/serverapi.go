@@ -67,6 +67,9 @@ type StatusResponse struct {
 	Splitter                   string         `json:"splitter,omitempty"`
 	MaxPackSize                int            `json:"maxPackSize,omitempty"`
 	Storage                    string         `json:"storage,omitempty"`
+	// StorageLocation is a short, human-readable rendering of where Storage actually points -- a
+	// filesystem path, a bucket, an sftp/webdav address -- for display, never parsed back.
+	StorageLocation            string         `json:"storageLocation,omitempty"`
 	APIServerURL               string         `json:"apiServerURL,omitempty"`
 	SupportsContentCompression bool           `json:"supportsContentCompression"`
 
@@ -116,6 +119,14 @@ type SourceStatus struct {
 	// internal/server/power.go) -- naming why, for display. LastSnapshot/LastRun are untouched: a
 	// deferred attempt never happened, so there is nothing to update them to.
 	DeferredReason string `json:"deferredReason,omitempty"`
+	// LastAttemptFailed is true when the newest Snapshot attempt against this source ended FAILED or
+	// CANCELED rather than succeeding. LastSnapshot/LastRun might still show an older, successful attempt
+	// from before -- without this, the source's chip would read as healthy even though the most recent
+	// try actually broke. Self-clearing the moment a later attempt succeeds, same as the backup health
+	// check this is shared with (see taskstore.RecentTaskFailures). LastAttemptError is empty when this
+	// is false.
+	LastAttemptFailed bool   `json:"lastAttemptFailed,omitempty"`
+	LastAttemptError  string `json:"lastAttemptError,omitempty"`
 }
 
 // PolicyListEntry describes single policy.
@@ -179,6 +190,12 @@ type CheckRepositoryExistsRequest struct {
 	Storage blob.ConnectionInfo `json:"storage"`
 }
 
+// CreateS3BucketRequest asks the server to create the S3 bucket described by Storage, so the Add
+// Target dialog can provision brand-new storage without the user leaving Kopia's own UI.
+type CreateS3BucketRequest struct {
+	Storage blob.ConnectionInfo `json:"storage"`
+}
+
 // ConnectRepositoryRequest contains request to connect to a repository.
 type ConnectRepositoryRequest struct {
 	Storage             blob.ConnectionInfo `json:"storage"`
@@ -195,6 +212,15 @@ type RegisteredRepoStatus struct {
 	DisplayName string `json:"displayName"`
 	ConfigFile  string `json:"configFile"`
 	Connected   bool   `json:"connected"`
+	// StorageType is this repo's connected blob storage type (e.g. "s3", "filesystem"), or "" if not
+	// currently connected. Purely informational -- explains why EffectiveStallTimeoutSeconds is what it is.
+	StorageType string `json:"storageType,omitempty"`
+	// StallTimeoutSeconds is this repo's explicit stall-timeout override (see
+	// taskstore.RegisteredRepo.StallTimeoutSeconds), 0 if none is set.
+	StallTimeoutSeconds int `json:"stallTimeoutSeconds"`
+	// EffectiveStallTimeoutSeconds is what actually applies right now: StallTimeoutSeconds if set, else the
+	// storage-type default (see Server.storageStallTimeout).
+	EffectiveStallTimeoutSeconds int `json:"effectiveStallTimeoutSeconds"`
 }
 
 // ReposResponse lists every repo the server knows about.
@@ -213,10 +239,14 @@ type AddRepoRequest struct {
 	Password    string `json:"password,omitempty"`
 }
 
-// UpdateRepoRequest renames an already-registered repo's display name. Nothing else about a registered
-// repo can be changed this way -- id and config file are immutable once registered.
+// UpdateRepoRequest renames an already-registered repo's display name and/or sets its stall-timeout
+// override. Id and config file are immutable once registered -- these are the only mutable fields.
 type UpdateRepoRequest struct {
 	DisplayName string `json:"displayName"`
+	// StallTimeoutSeconds, when non-nil, sets this repo's stall-timeout override: 0 clears it (fall back
+	// to the storage-type default), a positive value (range-validated server-side) sets it explicitly. nil
+	// leaves the current override untouched.
+	StallTimeoutSeconds *int `json:"stallTimeoutSeconds,omitempty"`
 }
 
 // CreateTargetRequest creates or connects a brand-new target -- a second (or Nth) repository, registered
@@ -518,6 +548,29 @@ type ResolvePathResponse struct {
 	SourceInfo snapshot.SourceInfo `json:"source"`
 }
 
+// ListDirectoryRequest asks the server to list the subdirectories of a path on the machine the
+// server runs on -- used to browse for a filesystem storage location without a native file picker.
+// An empty Path lists a sensible starting point (the server process's home directory).
+type ListDirectoryRequest struct {
+	Path string `json:"path"`
+}
+
+// DirectoryEntry is one subdirectory returned by ListDirectoryRequest.
+type DirectoryEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// ListDirectoryResponse is the response to ListDirectoryRequest.
+type ListDirectoryResponse struct {
+	// Path is the resolved, absolute directory that was listed.
+	Path string `json:"path"`
+	// Parent is Path's parent directory, or "" if Path is already a filesystem root.
+	Parent string `json:"parent"`
+	// Entries lists Path's subdirectories, alphabetically, excluding dotfiles.
+	Entries []DirectoryEntry `json:"entries"`
+}
+
 // CLIInfo contains CLI information.
 type CLIInfo struct {
 	Executable string `json:"executable"`
@@ -535,10 +588,6 @@ type UIPreferences struct {
 	KeepAwake              string `json:"keepAwake"`              // Prevent macOS sleep while snapshots run: "" or "never", "idle" (any power source), "ac" (only on AC power)
 	VerifierIMessageTo     string `json:"verifierIMessageTo"`     // Phone number or Apple ID that receives an iMessage when the backup health check fails ("" sends none)
 	DateFormat             string `json:"dateFormat"`             // How summary pages write dates: "medium" (Oct 26, 2026, 7:00 AM), "numeric" (10/26/2026, 7:00 AM) or "iso" (2026-10-26 07:00)
-	// StorageStallTimeoutSeconds quits a Snapshot/Verify/Maintenance task if a single storage operation
-	// (listing, reading, writing) goes this long with no response -- a dead/unreachable NAS otherwise just
-	// looks like a task that is still quietly running. 0 (unset) uses the default, 30s.
-	StorageStallTimeoutSeconds int `json:"storageStallTimeoutSeconds"`
 	// WakeGraceSeconds is how long, after the server detects a gap consistent with the machine having just
 	// woken from sleep, it defers starting new Snapshot/Verify/Maintenance work and holds off reporting
 	// snapshots as stale -- the connection is often still settling right after a real wake. 0 (unset) uses

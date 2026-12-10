@@ -49,19 +49,20 @@ type Manager struct {
 	// +checklocks:mu
 	history HistoryStore
 
-	// StallTimeout, called fresh for each running task (so a preference change applies to the very next task
-	// without a restart), returns how long a task may go with no single storage operation completing before
-	// Run cancels it on its own, with a reason distinguishing this from a user Stop (see CancelTaskWithReason).
-	// nil uses defaultStallTimeout. +checklocksignore
-	StallTimeout func() time.Duration
+	// StallTimeout, called fresh for each running task with the connected-repo id it runs against (so a
+	// per-repo preference change applies to the very next task on that repo without a restart), returns how
+	// long a task may go with no single storage operation completing before Run cancels it on its own, with
+	// a reason distinguishing this from a user Stop (see CancelTaskWithReason). nil uses defaultStallTimeout.
+	// +checklocksignore
+	StallTimeout func(repoID string) time.Duration
 }
 
-func (m *Manager) stallTimeout() time.Duration {
+func (m *Manager) stallTimeout(repoID string) time.Duration {
 	if m.StallTimeout == nil {
 		return defaultStallTimeout
 	}
 
-	return m.StallTimeout()
+	return m.StallTimeout(repoID)
 }
 
 // Controller allows the task to communicate with task manager and receive signals.
@@ -115,7 +116,7 @@ func (m *Manager) run(ctx context.Context, id, kind, description string, task Ta
 	ctx = taskprogress.WithReporter(ctx, reporter)
 
 	if watchForStall {
-		stopWatchdog := m.watchForStall(r.TaskID, reporter)
+		stopWatchdog := m.watchForStall(r.TaskID, id, reporter)
 		defer stopWatchdog()
 	}
 
@@ -129,7 +130,7 @@ func (m *Manager) run(ctx context.Context, id, kind, description string, task Ta
 // normally" to anyone watching the task (every retry/reconnect involved is Debug-level logging; see
 // taskprogress's doc comment). Returns a function that must be called once the task finishes on its own, to
 // stop the watchdog goroutine.
-func (m *Manager) watchForStall(taskID string, reporter *taskprogress.Reporter) func() {
+func (m *Manager) watchForStall(taskID, repoID string, reporter *taskprogress.Reporter) func() {
 	done := make(chan struct{})
 
 	go func() {
@@ -142,7 +143,7 @@ func (m *Manager) watchForStall(taskID string, reporter *taskprogress.Reporter) 
 				return
 			case <-ticker.C:
 				// clock.Now(), not the real wall-clock tick time, so a test can drive this with a fake clock.
-				if stalled := reporter.StalledFor(clock.Now()); stalled >= m.stallTimeout() {
+				if stalled := reporter.StalledFor(clock.Now()); stalled >= m.stallTimeout(repoID) {
 					m.CancelTaskWithReason(taskID, fmt.Sprintf("no response from storage for %v", stalled.Round(time.Second)))
 					return
 				}
