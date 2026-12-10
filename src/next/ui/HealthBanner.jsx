@@ -4,7 +4,7 @@ import Modal from "react-bootstrap/Modal";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { errorMessage } from "../api";
-import { dismissChecks, loadHealth, otherFailingChecks, runHealthCheck } from "../health";
+import { dismissChecks, loadHealthAcrossRepos, otherFailingChecks, runHealthCheck } from "../health";
 import { useLoad } from "../hooks";
 import { historyUrl, sourcePathFromString, startSnapshot } from "../snapshots";
 import { dismissVerifications, groupVerifications, loadVerifications, verifySnapshots } from "../verification";
@@ -62,7 +62,10 @@ function FailRow({ item, running, onVerify, onDetails, onClear, verifying }) {
 }
 
 /** The redesigned part of the banner: one row per failing snapshot, each with its own Verify, Details and
- * clear, a header Clear all, and a "Show N more" for anything past the first two. */
+ * clear, a header Clear all, and a "Show N more" for anything past the first two. Legacy-repo-only for now:
+ * items always comes from HealthBanner's "default" result, since loadVerifications/dismissVerifications/
+ * verifySnapshots here aren't given a repoID to group by -- a second target's own failing verifications
+ * don't reach this list yet (OtherChecks, below, covers every target). */
 function SnapshotFailures({ items, onCleared }) {
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState("");
@@ -140,6 +143,7 @@ function SnapshotFailures({ items, onCleared }) {
 // CHECK_ICON gives each check a small glyph; anything not listed falls back to a plain warning mark.
 const CHECK_ICON = {
   "Snapshots are recent": "⏱",
+  "Snapshots finish without error": "✕",
 };
 
 /** The action a check's row offers: either a client-side route (to) or something to run (run). Checks tied
@@ -149,12 +153,13 @@ const CHECK_ICON = {
 function actionFor(check, { onRun }) {
   switch (check.name) {
     case "Snapshots are recent":
+    case "Snapshots finish without error":
       return check.sources?.length === 1
-        ? { label: "Snapshot now", run: () => startSnapshot(check.sources[0]) }
+        ? { label: "Snapshot now", run: () => startSnapshot(check.sources[0], check.repoID) }
         : { label: "View sources", to: "/snapshots" };
     case "Snapshots skip no unexpected files":
       return check.sources?.length === 1
-        ? { label: "Review files", to: historyUrl(check.sources[0]) }
+        ? { label: "Review files", to: historyUrl(check.sources[0], check.repoID) }
         : { label: "View sources", to: "/snapshots" };
     case "Exclusion rules match the policies":
       return { label: "Open Ignores", to: "/exclusions" };
@@ -208,7 +213,7 @@ function CheckRow({ check, onCleared }) {
 
   const dismiss = () => {
     setError("");
-    dismissChecks([check.name])
+    dismissChecks([check.name], check.repoID)
       .then(onCleared)
       .catch((e) => setError("Not dismissed: " + errorMessage(e)));
   };
@@ -216,7 +221,7 @@ function CheckRow({ check, onCleared }) {
   const action = actionFor(check, {
     onRun: () => {
       setBusy(true);
-      runHealthCheck()
+      runHealthCheck(check.repoID)
         .catch((e) => setError("Not started: " + errorMessage(e)))
         .finally(() => setBusy(false));
     },
@@ -227,6 +232,7 @@ function CheckRow({ check, onCleared }) {
       <div className="nx-check-left">
         <span aria-hidden="true">{CHECK_ICON[check.name] ?? "⚠"}</span>
         <span className="nx-fail-src" title={check.detail}>
+          {check.repoName ? `${check.repoName}: ` : ""}
           {check.detail}
         </span>
         {error && <span className="text-danger">{error}</span>}
@@ -264,9 +270,15 @@ function CheckRow({ check, onCleared }) {
 function OtherChecks({ checks, onCleared }) {
   const [error, setError] = useState("");
 
+  // Grouped by repo: each target has its own dismissed-check state server-side (see verifier.go), so
+  // dismissing "every check shown here" is really one dismissChecks call per target involved.
   const dismissAll = () => {
     setError("");
-    dismissChecks(checks.map((c) => c.name))
+    const byRepo = new Map();
+    for (const c of checks) {
+      byRepo.set(c.repoID, [...(byRepo.get(c.repoID) ?? []), c.name]);
+    }
+    Promise.all([...byRepo].map(([repoID, names]) => dismissChecks(names, repoID)))
       .then(onCleared)
       .catch((e) => setError("Not dismissed: " + errorMessage(e)));
   };
@@ -281,7 +293,7 @@ function OtherChecks({ checks, onCleared }) {
       </div>
       <div className="nx-fail-list">
         {checks.map((c) => (
-          <CheckRow key={c.name} check={c} onCleared={onCleared} />
+          <CheckRow key={c.repoID + "/" + c.name} check={c} onCleared={onCleared} />
         ))}
       </div>
       {error && <span className="text-danger">{error}</span>}
@@ -290,22 +302,32 @@ function OtherChecks({ checks, onCleared }) {
 }
 
 /**
- * A red banner shown on every page while a backup health check fails: one row per failing snapshot (Verify,
- * Details and a clear act on that snapshot alone), a header Clear all, and a "Show N more" past the first
- * two. Falls back to OtherChecks -- one row per failing check with no snapshot of its own (staleness, failed
- * files, exclusion drift, the two repo-wide checks), each with its own action and dismiss. Never in the way:
- * no status, no banner.
+ * A red banner shown on every page while a backup health check fails against any connected target, not just
+ * the legacy/default one -- a problem with a second or third target (e.g. a Snapshot failing against an S3
+ * copy of a source that backs up fine to its other targets) is otherwise invisible, since verify/status is
+ * itself scoped to one repo at a time (see loadHealthAcrossRepos). One row per failing snapshot (Verify,
+ * Details and a clear act on that snapshot alone -- still the legacy repo only, see SnapshotFailures), a
+ * header Clear all, and a "Show N more" past the first two; below that (both can show at once) OtherChecks --
+ * one row per failing check with no snapshot of its own (staleness, failed files, exclusion drift, the two
+ * repo-wide checks, Snapshots finish without error), each tagged with its target's name, with its own action
+ * and dismiss. Never in the way: no status, no banner.
  */
 export function HealthBanner() {
-  const state = useLoad(loadHealth, [], { refreshMs: 60000 });
-  const status = state.data;
+  const state = useLoad(loadHealthAcrossRepos, [], { refreshMs: 60000 });
+  const results = state.data;
 
-  if (!status) {
+  if (!results) {
     return null;
   }
 
-  const items = status.failingSnapshots ?? [];
-  const others = otherFailingChecks(status);
+  // Dismiss/clear and the Verify button act on the legacy repo's own stored ids, so the one-snapshot-at-a-
+  // time failure list stays scoped there for now -- see SnapshotFailures' own doc comment.
+  const legacy = results.find((r) => r.repo.id === "default");
+  const items = legacy?.status.failingSnapshots ?? [];
+
+  const others = results.flatMap((r) =>
+    otherFailingChecks(r.status).map((c) => ({ ...c, repoID: r.repo.id, repoName: r.repo.displayName })),
+  );
 
   if (items.length === 0 && others.length === 0) {
     return null;
@@ -313,11 +335,8 @@ export function HealthBanner() {
 
   return (
     <Notice kind="error" data-testid="verify-banner">
-      {items.length > 0 ? (
-        <SnapshotFailures items={items} onCleared={() => state.reload()} />
-      ) : (
-        <OtherChecks checks={others} onCleared={() => state.reload()} />
-      )}
+      {items.length > 0 && <SnapshotFailures items={items} onCleared={() => state.reload()} />}
+      {others.length > 0 && <OtherChecks checks={others} onCleared={() => state.reload()} />}
     </Notice>
   );
 }
