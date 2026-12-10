@@ -9,7 +9,6 @@ function toDraft(prefs) {
     pageSize: prefs.pageSize,
     dateFormat: prefs.dateFormat || "medium",
     keepAwake: prefs.keepAwake === "ac" ? "ac" : "idle",
-    storageStallTimeoutSeconds: prefs.storageStallTimeoutSeconds || 30,
     wakeGraceMinutes: Math.round((prefs.wakeGraceSeconds || 300) / 60),
     retryTierThresholdHours: prefs.retryTierThresholdHours || 1,
     oftenRetryCount: prefs.oftenRetryCount || 3,
@@ -66,9 +65,6 @@ export function useSettingsDraft() {
     }
     if (draft.keepAwake !== persisted.keepAwake) {
       prefs.setKeepAwake(draft.keepAwake);
-    }
-    if (draft.storageStallTimeoutSeconds !== persisted.storageStallTimeoutSeconds) {
-      prefs.setStorageStallTimeoutSeconds(draft.storageStallTimeoutSeconds);
     }
     if (draft.wakeGraceMinutes !== persisted.wakeGraceMinutes) {
       prefs.setWakeGraceSeconds(draft.wakeGraceMinutes * 60);

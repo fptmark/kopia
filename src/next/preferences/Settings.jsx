@@ -17,7 +17,6 @@ export function Settings({ draft, change }) {
     pageSize,
     keepAwake,
     dateFormat,
-    storageStallTimeoutSeconds,
     wakeGraceMinutes,
     retryTierThresholdHours,
     oftenRetryCount,
@@ -125,31 +124,6 @@ export function Settings({ draft, change }) {
                     onChange={(n) => change({ wakeGraceMinutes: n })}
                   />
                   <span>minutes</span>
-                </div>
-              )}
-            </Field>
-          </div>
-        </div>
-      </FormSection>
-      <FormSection title="Storage connection">
-        <div className="row">
-          <div className="col-lg-8">
-            <Field
-              label="Quit a task if storage stops responding for"
-              help="Applies to Snapshot, Verify and Maintenance tasks. A listing, read or write that goes this long with no response (an unreachable NAS, for example) ends the task instead of it sitting unresponsive."
-            >
-              {(id) => (
-                <div className="nx-row">
-                  <NumberField
-                    id={id}
-                    size="sm"
-                    min={5}
-                    max={600}
-                    style={{ width: "6rem" }}
-                    value={storageStallTimeoutSeconds}
-                    onChange={(n) => change({ storageStallTimeoutSeconds: n })}
-                  />
-                  <span>seconds</span>
                 </div>
               )}
             </Field>

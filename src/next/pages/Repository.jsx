@@ -21,7 +21,7 @@ import {
   repoFacts,
   setRepoDescription,
 } from "../repository";
-import { loadRepos, removeRepo, updateRepo } from "../repos";
+import { loadRepos, removeRepo, updateRepo, updateRepoStallTimeout } from "../repos";
 import {
   AddTargetDialog,
   ConfirmDialog,
@@ -32,11 +32,15 @@ import {
   Loading,
   LogView,
   Notice,
+  NumberField,
   Page,
   Panel,
   SizeText,
   StatusBadge,
 } from "../ui";
+
+const MIN_STALL_TIMEOUT_SECONDS = 5;
+const MAX_STALL_TIMEOUT_SECONDS = 600;
 
 function ClipboardGlyph() {
   return (
@@ -116,7 +120,7 @@ function PencilGlyph() {
 
 /** A target's display name, with an inline rename control -- the name is a persisted registry field
  * (never a stand-in for the repo's own, separate "description"), so this is the one place it's edited. */
-function TargetName({ repo, onRenamed }) {
+function TargetName({ repo, onUpdated }) {
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(repo.displayName);
   const [busy, setBusy] = useState(false);
@@ -141,7 +145,7 @@ function TargetName({ repo, onRenamed }) {
     updateRepo(repo.id, draft)
       .then(() => {
         setRenaming(false);
-        onRenamed();
+        onUpdated();
       })
       .catch((e) => setError(errorMessage(e)))
       .finally(() => setBusy(false));
@@ -296,7 +300,7 @@ function Initializing({ taskId }) {
 
 /** One row of the Targets table, plus its own expand row -- everything the single-repo page used to show,
  * now scoped to repo.id so N of these can load and poll independently. */
-function TargetRow({ repo, expanded, onToggle, onRemove, removing, onRenamed }) {
+function TargetRow({ repo, expanded, onToggle, onRemove, removing, onUpdated }) {
   const shell = use(NextContext);
   const state = useLoad(() => loadRepoStatus(repo.id), [repo.id], { refreshMs: 3000 });
   // "Snapshot Size" is a synchronous read of the already-loaded content index, cheap enough to just show as
@@ -322,6 +326,8 @@ function TargetRow({ repo, expanded, onToggle, onRemove, removing, onRenamed }) 
   const health = useLoad(() => loadHealth(repo.id), [repo.id], { refreshMs: 5000 });
   const { kind: healthKind, label: healthLabel } = healthBadgeKind(health.data ?? {});
   const [description, setDescription] = useState(null);
+  const [stallTimeoutDraft, setStallTimeoutDraft] = useState(null);
+  const [stallTimeoutBusy, setStallTimeoutBusy] = useState(false);
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -339,6 +345,24 @@ function TargetRow({ repo, expanded, onToggle, onRemove, removing, onRenamed }) 
       })
       .catch((e) => setMessage({ kind: "error", text: "Not saved: " + errorMessage(e) }))
       .finally(() => setBusy(false));
+  };
+
+  // The field always shows a real, effective number -- repo.effectiveStallTimeoutSeconds, the storage-type
+  // default when there's no explicit override -- never a blank/zero field, the same "show the real current
+  // state, don't guess" choice this page already makes for the Description field above.
+  const shownStallTimeout = stallTimeoutDraft ?? String(repo.effectiveStallTimeoutSeconds);
+  const hasOverride = repo.stallTimeoutSeconds > 0;
+
+  const saveStallTimeout = (seconds) => {
+    setStallTimeoutBusy(true);
+    updateRepoStallTimeout(repo.id, repo.displayName, seconds)
+      .then(() => {
+        setMessage({ kind: "success", text: seconds === 0 ? "Back to the default for this storage type." : "Stall timeout saved." });
+        setStallTimeoutDraft(null);
+        onUpdated();
+      })
+      .catch((e) => setMessage({ kind: "error", text: "Not saved: " + errorMessage(e) }))
+      .finally(() => setStallTimeoutBusy(false));
   };
 
   const rescanStorage = () =>
@@ -400,7 +424,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, removing, onRenamed }) 
     return (
       <tr data-testid="repository-row">
         <td>
-          <TargetName repo={repo} onRenamed={onRenamed} />
+          <TargetName repo={repo} onUpdated={onUpdated} />
           <div className="nx-muted" style={{ fontSize: "0.82rem" }}>{repo.configFile}</div>
         </td>
         <td>
@@ -433,9 +457,9 @@ function TargetRow({ repo, expanded, onToggle, onRemove, removing, onRenamed }) 
       )}
       <tr className={"nx-clickable" + (expanded ? " selected" : "")} onClick={onToggle} data-testid="repository-row">
         <td>
-          <TargetName repo={repo} onRenamed={onRenamed} />
+          <TargetName repo={repo} onUpdated={onUpdated} />
           <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
-            {s.apiServerURL || s.username + "@" + s.hostname}
+            {s.apiServerURL || s.storageLocation || s.username + "@" + s.hostname}
           </div>
         </td>
         <td>
@@ -515,6 +539,55 @@ function TargetRow({ repo, expanded, onToggle, onRemove, removing, onRenamed }) 
                       >
                         Update description
                       </Button>
+                    </InputGroup>
+                  )}
+                </Field>
+                <Field
+                  label="Quit a task if storage stops responding for"
+                  help={
+                    hasOverride
+                      ? "Applies to Snapshot, Verify and Maintenance tasks against this target. Custom value, " +
+                        "overriding the default for its storage type."
+                      : `Applies to Snapshot, Verify and Maintenance tasks against this target. This is the default ` +
+                        `for ${repo.storageType || "this storage type"} -- edit it to set a custom value for just ` +
+                        `this target.`
+                  }
+                >
+                  {(id) => (
+                    <InputGroup size="sm" style={{ maxWidth: "20rem" }}>
+                      <NumberField
+                        id={id}
+                        size="sm"
+                        min={MIN_STALL_TIMEOUT_SECONDS}
+                        max={MAX_STALL_TIMEOUT_SECONDS}
+                        style={{ width: "6rem" }}
+                        value={shownStallTimeout}
+                        onChange={(n) => setStallTimeoutDraft(String(n))}
+                        data-testid="stall-timeout-input"
+                      />
+                      <InputGroup.Text>seconds</InputGroup.Text>
+                      <Button
+                        variant="primary"
+                        data-testid="stall-timeout-save"
+                        disabled={
+                          stallTimeoutBusy ||
+                          Number(shownStallTimeout) === repo.effectiveStallTimeoutSeconds ||
+                          !Number(shownStallTimeout)
+                        }
+                        onClick={() => saveStallTimeout(Number(shownStallTimeout))}
+                      >
+                        Save
+                      </Button>
+                      {hasOverride && (
+                        <Button
+                          variant="secondary"
+                          data-testid="stall-timeout-reset"
+                          disabled={stallTimeoutBusy}
+                          onClick={() => saveStallTimeout(0)}
+                        >
+                          Use default
+                        </Button>
+                      )}
                     </InputGroup>
                   )}
                 </Field>
@@ -651,7 +724,7 @@ export function Repository() {
                       onToggle={() => setExpandedId((id) => (id === repo.id ? null : repo.id))}
                       onRemove={() => setRemoveTarget(repo)}
                       removing={removeBusy && removeTarget?.id === repo.id}
-                      onRenamed={() => {
+                      onUpdated={() => {
                         repos.reload();
                         shell.refreshRepo();
                       }}

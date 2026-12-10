@@ -13,7 +13,6 @@ const DEFAULT_PREFERENCES = {
   preferWebDav: false,
   fontSize: "fs-6",
   keepAwake: "never",
-  storageStallTimeoutSeconds: 30,
   wakeGraceSeconds: 300,
   retryTierThresholdHours: 1,
   oftenRetryCount: 3,
@@ -37,7 +36,6 @@ export interface UIPreferences {
   get keepAwake(): KeepAwake;
   get verifierIMessageTo(): string;
   get dateFormat(): string;
-  get storageStallTimeoutSeconds(): number;
   get wakeGraceSeconds(): number;
   get retryTierThresholdHours(): number;
   get oftenRetryCount(): number;
@@ -52,7 +50,6 @@ export interface UIPreferences {
   setKeepAwake: (keepAwake: string) => void;
   setVerifierIMessageTo: (to: string) => void;
   setDateFormat: (format: string) => void;
-  setStorageStallTimeoutSeconds: (seconds: number) => void;
   setWakeGraceSeconds: (seconds: number) => void;
   setRetryTiers: (settings: {
     retryTierThresholdHours: number;
@@ -72,7 +69,6 @@ interface SerializedUIPreferences {
   keepAwake?: KeepAwake;
   verifierIMessageTo?: string;
   dateFormat?: string;
-  storageStallTimeoutSeconds?: number;
   wakeGraceSeconds?: number;
   retryTierThresholdHours?: number;
   oftenRetryCount?: number;
@@ -158,11 +154,6 @@ export function UIPreferenceProvider(props: UIPreferenceProviderProps) {
   const setVerifierIMessageTo = (input: string) =>
     setPreferences((oldPreferences) => {
       return { ...oldPreferences, verifierIMessageTo: input };
-    });
-
-  const setStorageStallTimeoutSeconds = (seconds: number) =>
-    setPreferences((oldPreferences) => {
-      return { ...oldPreferences, storageStallTimeoutSeconds: seconds };
     });
 
   const setWakeGraceSeconds = (seconds: number) =>
@@ -255,7 +246,6 @@ export function UIPreferenceProvider(props: UIPreferenceProviderProps) {
     setKeepAwake,
     setVerifierIMessageTo,
     setDateFormat,
-    setStorageStallTimeoutSeconds,
     setWakeGraceSeconds,
     setRetryTiers,
   } as UIPreferences;

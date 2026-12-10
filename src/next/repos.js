@@ -13,6 +13,15 @@ export const removeRepo = (id) => api.delete(`/api/v1/repos/${encodeURIComponent
 export const updateRepo = (id, displayName) =>
   api.patch(`/api/v1/repos/${encodeURIComponent(id)}`, { displayName }).then((r) => r.data);
 
+/**
+ * Sets or clears a repo's stall-timeout override: how long a Snapshot/Verify/Maintenance task against it
+ * may go with no single storage operation completing before the server cancels it on its own. seconds = 0
+ * clears the override (fall back to the default for this repo's storage type, e.g. longer for S3/B2/GCS/
+ * Azure than for a local disk or LAN NAS -- see loadRepos' effectiveStallTimeoutSeconds).
+ */
+export const updateRepoStallTimeout = (id, displayName, seconds) =>
+  api.patch(`/api/v1/repos/${encodeURIComponent(id)}`, { displayName, stallTimeoutSeconds: seconds }).then((r) => r.data);
+
 /** True if a repository already exists in the given storage, false if it's not yet initialized. */
 export const checkRepoExists = (storage) =>
   api.post("/api/v1/repo/exists", { storage }).then(
@@ -28,3 +37,8 @@ export const repoAlgorithms = () => api.get("/api/v1/repo/algorithms").then((r) 
 
 /** Creates or connects a brand-new target under a server-generated id, and connects it. */
 export const createTarget = (req) => api.post("/api/v1/repos/create", req).then((r) => r.data);
+
+/** Creates the S3 bucket described by config, so the Add Target dialog can provision brand-new
+ * storage without leaving Kopia's UI. Succeeds if the bucket already exists and is owned by these
+ * credentials. */
+export const createS3Bucket = (config) => api.post("/api/v1/repo/s3/bucket", { storage: { type: "s3", config } }).then((r) => r.data);
