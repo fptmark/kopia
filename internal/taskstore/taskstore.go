@@ -17,6 +17,7 @@ import (
 	_ "modernc.org/sqlite" // pure Go SQLite driver
 
 	"github.com/kopia/kopia/internal/uitask"
+	"github.com/kopia/kopia/snapshot"
 )
 
 const (
@@ -699,6 +700,13 @@ func scanTask(row interface{ Scan(...any) error }) (uitask.Info, error) {
 
 const taskColumns = `seq, repo_id, kind, description, status, start_time, end_time, error, counters, failed_files, cancel_reason`
 
+// escapeLike escapes a literal value for safe use inside a SQLite LIKE pattern (with ESCAPE '\'), so a
+// source path that happens to contain a literal % or _ can't corrupt the match.
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
 // ListTasks implements uitask.HistoryStore.
 func (s *Store) ListTasks(q uitask.TaskQuery) ([]uitask.Info, int, error) {
 	var (
@@ -733,6 +741,20 @@ func (s *Store) ListTasks(q uitask.TaskQuery) ([]uitask.Info, int, error) {
 
 	if q.Text != "" {
 		add("(instr(lower(description), lower(?)) > 0 OR instr(lower(error), lower(?)) > 0)", q.Text, q.Text)
+	}
+
+	if q.Source != "" {
+		// Mirrors uitask.SourceMatches exactly (same two description prefixes), as a SQL predicate instead
+		// of a Go string check, so the DB can filter and paginate correctly in one pass instead of a page
+		// being filtered down after the fact. A Snapshot's own source is only ever a prefix of its
+		// description; a Verify's description only ever names the path, not user@host.
+		if si, err := snapshot.ParseSourceInfo(q.Source, "", ""); err == nil && si.Path != "" {
+			add("((kind = 'Snapshot' AND description LIKE ? ESCAPE '\\') OR (kind = 'Verify' AND description LIKE ? ESCAPE '\\'))",
+				escapeLike(q.Source)+" at %", "Verify snapshot of "+escapeLike(si.Path)+" from %")
+		} else {
+			// an unparseable filter value can never match a real task -- fail closed, not open
+			add("0 = 1")
+		}
 	}
 
 	filter := ""

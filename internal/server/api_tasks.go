@@ -13,9 +13,11 @@ import (
 
 func parseTaskQuery(v url.Values) (uitask.TaskQuery, *apiError) {
 	q := uitask.TaskQuery{
+		RepoID: v.Get("repoId"),
 		Status: v.Get("status"),
 		Kind:   v.Get("kind"),
 		Text:   v.Get("q"),
+		Source: v.Get("source"),
 	}
 
 	for name, dst := range map[string]*time.Time{"from": &q.From, "to": &q.To} {
@@ -68,7 +70,10 @@ func queryTaskList(ctx context.Context, rc requestContext, repoID string) (any, 
 		return nil, aerr
 	}
 
-	q.RepoID = repoID
+	if repoID != "" {
+		// the single-repo-aliased route's own {repoID} always wins over any repoId query param
+		q.RepoID = repoID
+	}
 
 	tasks, total, err := rc.srv.taskManager().QueryTasks(ctx, q)
 	if err != nil {

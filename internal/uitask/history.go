@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kopia/kopia/snapshot"
 )
 
 // TaskQuery selects tasks from the task history. Zero values mean "no restriction".
@@ -18,10 +20,44 @@ type TaskQuery struct {
 	From   time.Time // tasks started at or after this time
 	To     time.Time // tasks started at or before this time
 
+	// Source, when set, matches only a Snapshot or Verify task whose own description names exactly this
+	// source, written as snapshot.SourceInfo.String() does (user@host:path) -- see SourceMatches. Neither
+	// kind carries a separate, always-populated structured source field (a Snapshot's is only recorded
+	// once it finishes, via taskstore.RecordSnapshotResult; a Verify's never is), so this is derived from
+	// the description, the one field both a running and a finished task always have. Every other kind
+	// (Maintenance, Repository, a repo-wide health check) has no single source and never matches.
+	Source string
+
 	// BeforeSeq returns only tasks older than the task with this sequence number (for paging).
 	BeforeSeq int
 	// Limit is the maximum number of tasks returned.
 	Limit int
+}
+
+// SourceMatches reports whether a task's own kind/description names exactly filterSource (written as
+// user@host:path, same form snapshot.SourceInfo.String() produces). Exported so taskstore's SQL-backed
+// ListTasks can build an equivalent predicate instead of duplicating this logic.
+func SourceMatches(filterSource, kind, description string) bool {
+	if filterSource == "" {
+		return true
+	}
+
+	switch kind {
+	case "Snapshot":
+		// written by source_manager.go as "user@host:path at <RFC3339-ish start time>"
+		return strings.HasPrefix(description, filterSource+" at ")
+	case "Verify":
+		// a Verify's description only ever names the path, not user@host -- see taskSource's JS twin
+		// (gui/src/next/tasks.js) for the same restriction on the display side
+		si, err := snapshot.ParseSourceInfo(filterSource, "", "")
+		if err != nil || si.Path == "" {
+			return false
+		}
+
+		return strings.HasPrefix(description, "Verify snapshot of "+si.Path+" from ")
+	default:
+		return false
+	}
 }
 
 // HistoryStore keeps finished tasks permanently, so they survive a server restart and the in-memory limit.
@@ -173,6 +209,10 @@ func (q TaskQuery) matches(i Info) bool {
 	}
 
 	if q.Text != "" && !containsFold(i.Description+"\n"+i.ErrorMessage, q.Text) {
+		return false
+	}
+
+	if !SourceMatches(q.Source, i.Kind, i.Description) {
 		return false
 	}
 

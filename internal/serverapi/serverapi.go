@@ -531,6 +531,7 @@ type UpcomingTask struct {
 	Time   time.Time           `json:"time"`
 	Kind   string              `json:"kind"` // Snapshot or Verify
 	Source snapshot.SourceInfo `json:"source"`
+	RepoID string              `json:"repoId"` // which of the source's assigned repos this task runs against
 }
 
 // UpcomingTasksResponse lists the next scheduled tasks across every source, soonest first.

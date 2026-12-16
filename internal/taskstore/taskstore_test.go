@@ -290,6 +290,48 @@ func TestListFiltersAndPaging(t *testing.T) {
 	require.Equal(t, 30, stillThere)
 }
 
+// TestListTasksFiltersBySource proves the Source filter (added for the Tasks page's Kind/Source/Target
+// filter row) matches a Snapshot by its "user@host:path at ..." description prefix and a Verify by its
+// "Verify snapshot of path from ..." one, never matches a kind with no single source (Maintenance), never
+// matches a different source, and that a path containing literal SQL LIKE wildcard characters (% and _)
+// doesn't corrupt the match -- see escapeLike.
+func TestListTasksFiltersBySource(t *testing.T) {
+	s, _, _ := openStore(t)
+
+	const filterSource = "alice@host:/data"
+
+	record(t, s, info(1, "Snapshot", filterSource+" at 2026-10-01T12:00:00Z", uitask.StatusSuccess, t0))
+	record(t, s, info(2, "Verify", "Verify snapshot of /data from 2026-10-01 12:00 (data it added)", uitask.StatusSuccess, t0))
+	record(t, s, info(3, "Snapshot", "alice@host:/other at 2026-10-01T12:00:00Z", uitask.StatusSuccess, t0))
+	record(t, s, info(4, "Maintenance", "Periodic maintenance (quick)", uitask.StatusSuccess, t0))
+
+	const weirdSource = "alice@host:/da%ta/thing_here"
+	record(t, s, info(5, "Snapshot", weirdSource+" at 2026-10-01T12:00:00Z", uitask.StatusSuccess, t0))
+	// a source that only differs by treating the literal % as a wildcard must NOT match the weird one
+	record(t, s, info(6, "Snapshot", "alice@host:/daXta/thing_here at 2026-10-01T12:00:00Z", uitask.StatusSuccess, t0))
+
+	matched, total, err := s.ListTasks(uitask.TaskQuery{Source: filterSource, Limit: 1000})
+	require.NoError(t, err)
+	require.Equal(t, 2, total, "the Snapshot and the Verify for this source, nothing else")
+
+	var ids []string
+	for _, m := range matched {
+		ids = append(ids, m.TaskID)
+	}
+
+	require.ElementsMatch(t, []string{"1", "2"}, ids)
+
+	weird, total, err := s.ListTasks(uitask.TaskQuery{Source: weirdSource, Limit: 1000})
+	require.NoError(t, err)
+	require.Equal(t, 1, total, "the literal %/_ in the path must not act as a SQL wildcard")
+	require.Equal(t, "5", weird[0].TaskID)
+
+	none, total, err := s.ListTasks(uitask.TaskQuery{Source: "nobody@nowhere:/nope", Limit: 1000})
+	require.NoError(t, err)
+	require.Zero(t, total)
+	require.Empty(t, none)
+}
+
 // TestListTasksIsPerRepo proves RepoID actually filters (it has existed on uitask.TaskQuery since Stage 3b
 // step 2, but nothing read it until now) and that an empty RepoID still means "every repo", matching its
 // documented meaning (see uitask.TaskQuery.RepoID).

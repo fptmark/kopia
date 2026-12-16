@@ -358,7 +358,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/tasks-summary", s.handleUIPossiblyNotConnected(handleTaskSummary), http.MethodGet)
 	registerAPI(m, "/api/v1/tasks", s.handleUIPossiblyNotConnected(handleTaskList), http.MethodGet)
 	registerAPI(m, "/api/v1/tasks-all", s.handleUIPossiblyNotConnected(handleTaskListAll), http.MethodGet)
-	registerAPI(m, "/api/v1/tasks/upcoming", s.handleUI(handleTasksUpcoming), http.MethodGet)
+	registerAPI(m, "/api/v1/tasks/upcoming", s.handleUIPossiblyNotConnected(handleTasksUpcoming), http.MethodGet)
 	registerAPI(m, "/api/v1/tasks/{taskID}", s.handleUIPossiblyNotConnected(handleTaskInfo), http.MethodGet)
 	registerAPI(m, "/api/v1/tasks/{taskID}/errors", s.handleUIPossiblyNotConnected(handleTaskErrors), http.MethodGet)
 	registerAPI(m, "/api/v1/repo/storage-usage-history", s.handleUI(handleStorageUsageHistory), http.MethodGet)
