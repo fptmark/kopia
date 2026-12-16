@@ -7,7 +7,7 @@ import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
 import { loadHealth } from "../health";
 import { useDebounced, useLoad } from "../hooks";
-import { loadRepos } from "../repos";
+import { useRepoNames } from "../repos";
 import { historyUrl, loadAllSources, sourceString } from "../snapshots";
 import {
   cancelTask,
@@ -109,6 +109,16 @@ function resolveTaskSource(task, sources) {
   return parsed.host ? { source: parsed, listed: false } : { source: null, listed: false, path: parsed.path };
 }
 
+/** A source as a small chip labeled with its last path segment, hover for the full path -- the one visual
+ * shared by every page that shows a source (History's SrcCell, Future's Source column). */
+function SourceChip({ source, to, title, ...rest }) {
+  return (
+    <Link className="nx-chip" to={to} title={title} {...rest}>
+      {lastPathSegment(source.path)}
+    </Link>
+  );
+}
+
 /** The source a task is tied to, as a small chip labeled with its last path segment; hover for the full
  * path. Unresolved (deleted source, or a Verify whose host/userName can't be matched) renders as "?". */
 function SrcCell({ task, sources }) {
@@ -121,9 +131,7 @@ function SrcCell({ task, sources }) {
     return (
       <span className="nx-inline">
         {hcSources.map((src) => (
-          <Link key={sourceString(src)} className="nx-chip" to={historyUrl(src)} title={"Open " + src.path}>
-            {lastPathSegment(src.path)}
-          </Link>
+          <SourceChip key={sourceString(src)} source={src} to={historyUrl(src)} title={"Open " + src.path} />
         ))}
       </span>
     );
@@ -135,20 +143,68 @@ function SrcCell({ task, sources }) {
       </span>
     );
   }
-  const title = r.listed ? "Open " + r.source.path : `${r.source.path} — no longer listed on Sources (deleted)`;
-  return (
-    <Link className={"nx-chip" + (r.listed ? "" : " nx-chip-unresolved")} to={historyUrl(r.source)} title={title}>
-      {r.listed ? lastPathSegment(r.source.path) : "?"}
-    </Link>
-  );
+  if (!r.listed) {
+    return (
+      <Link
+        className="nx-chip nx-chip-unresolved"
+        to={historyUrl(r.source)}
+        title={`${r.source.path} — no longer listed on Sources (deleted)`}
+      >
+        ?
+      </Link>
+    );
+  }
+  return <SourceChip source={r.source} to={historyUrl(r.source)} title={"Open " + r.source.path} />;
 }
 
 const UPCOMING_LIMITS = [10, 25, 50, 100];
+const TASK_KINDS = ["Snapshot", "Verify"];
+
+/**
+ * The Kind/Source/Target filter row shared verbatim by History and Future -- same options, same order,
+ * same "All" sentinel -- so the two tabs feel like one component wherever the underlying data lets them.
+ * History additionally has Status/From/To/Search; Future has nothing further at all.
+ */
+function CommonTaskFilters({ kind, onKind, kinds, source, onSource, sources, repoId, onRepoId, repos }) {
+  return (
+    <>
+      <Form.Select size="sm" aria-label="Kind" value={kind} onChange={(e) => onKind(e.target.value)}>
+        <option value="All">Any kind</option>
+        {kinds.map((k) => (
+          <option key={k} value={k}>
+            {k}
+          </option>
+        ))}
+      </Form.Select>
+      <Form.Select size="sm" aria-label="Source" value={source} onChange={(e) => onSource(e.target.value)}>
+        <option value="All">Any source</option>
+        {sources.map((s) => (
+          <option key={sourceString(s.source)} value={sourceString(s.source)}>
+            {s.source.path}
+          </option>
+        ))}
+      </Form.Select>
+      <Form.Select size="sm" aria-label="Target" value={repoId} onChange={(e) => onRepoId(e.target.value)}>
+        <option value="All">Any target</option>
+        {repos.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.displayName}
+          </option>
+        ))}
+      </Form.Select>
+    </>
+  );
+}
 
 /** What's scheduled next across every source, soonest first; "Show" picks how many to ask the server for. */
-function FutureTasks() {
+function FutureTasks({ sources, repos, repoName }) {
   const [limit, setLimit] = useState(UPCOMING_LIMITS[0]);
-  const state = useLoad(() => loadUpcomingTasks(limit), [limit], { refreshMs: 60000 });
+  const [kind, setKind] = useState("All");
+  const [source, setSource] = useState("All");
+  const [repoId, setRepoId] = useState("All");
+  const filters = useMemo(() => ({ kind, source, repoId }), [kind, source, repoId]);
+
+  const state = useLoad(() => loadUpcomingTasks(filters, limit), [filters, limit], { refreshMs: 60000 });
   const tasks = state.data?.tasks ?? [];
 
   const columns = [
@@ -156,24 +212,48 @@ function FutureTasks() {
       id: "time",
       header: "Scheduled for",
       accessor: (t) => t.time,
-      cell: (t) => <DateTimeText long value={t.time} />,
+      cell: (t) => <DateTimeText value={t.time} />,
     },
     { id: "kind", header: "Kind", accessor: (t) => t.kind },
+    {
+      id: "target",
+      header: "Target",
+      accessor: (t) => repoName(t.repoId),
+      cell: (t) => (t.repoId ? repoName(t.repoId) : <span className="nx-muted">{"—"}</span>),
+    },
     {
       id: "source",
       header: "Source",
       accessor: (t) => sourceString(t.source),
       cell: (t) => (
-        <Link to={policyEditorURL(t.source)} data-testid="future-task-source">
-          {sourceString(t.source)}
-        </Link>
+        <SourceChip
+          source={t.source}
+          to={policyEditorURL(t.source)}
+          title={"Open " + t.source.path}
+          data-testid="future-task-source"
+        />
       ),
     },
   ];
 
+  const filtering = kind !== "All" || source !== "All" || repoId !== "All";
+
   return (
     <>
       <Toolbar>
+        <Toolbar.Group label="Filter" grow>
+          <CommonTaskFilters
+            kind={kind}
+            onKind={setKind}
+            kinds={TASK_KINDS}
+            source={source}
+            onSource={setSource}
+            sources={sources}
+            repoId={repoId}
+            onRepoId={setRepoId}
+            repos={repos}
+          />
+        </Toolbar.Group>
         <Toolbar.Group label="Show">
           <Form.Select
             size="sm"
@@ -192,13 +272,17 @@ function FutureTasks() {
       <Loaded state={state}>
         {() =>
           tasks.length === 0 ? (
-            <EmptyState>Nothing is scheduled: every source is manual, or has no schedule set.</EmptyState>
+            <EmptyState>
+              {filtering
+                ? "Nothing scheduled matches the filters."
+                : "Nothing is scheduled: every source is manual, or has no schedule set."}
+            </EmptyState>
           ) : (
             <DataTable
               label="upcoming tasks"
               data={tasks}
               columns={columns}
-              getRowId={(t) => t.kind + "/" + sourceString(t.source) + "/" + t.time}
+              getRowId={(t) => t.repoId + "/" + t.kind + "/" + sourceString(t.source) + "/" + t.time}
               initialSort={{ id: "time", desc: false }}
               emptyText="Nothing is scheduled."
             />
@@ -209,14 +293,19 @@ function FutureTasks() {
   );
 }
 
-function TaskHistory() {
+function TaskHistory({ sources, repos, repoName }) {
   const [status, setStatus] = useState("All");
   const [kind, setKind] = useState("All");
+  const [source, setSource] = useState("All");
+  const [repoId, setRepoId] = useState("All");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [search, setSearch] = useState("");
   const typed = useDebounced(search, 300);
-  const filters = useMemo(() => ({ status, kind, search: typed, from, to }), [status, kind, typed, from, to]);
+  const filters = useMemo(
+    () => ({ status, kind, source, repoId, search: typed, from, to }),
+    [status, kind, source, repoId, typed, from, to],
+  );
 
   const [older, setOlder] = useState({ key: "", tasks: [] });
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -230,16 +319,6 @@ function TaskHistory() {
   const health = useLoad(loadHealth, [], { refreshMs: 60000 });
   const clearedIds = useMemo(() => new Set(health.data?.clearedTaskIds ?? []), [health.data]);
 
-  // to label and link the Src column, and to tell a deleted source's task from one still listed -- every
-  // repo's sources, now that tasks span every repo too, so a task against a source assigned only to a
-  // non-legacy repo still resolves instead of showing as unknown
-  const sourcesState = useLoad(loadAllSources, [], { refreshMs: 30000 });
-  const sources = sourcesState.data?.sources ?? [];
-
-  // to label the Repo column with a display name instead of a bare id
-  const reposState = useLoad(loadRepos, [], { refreshMs: 30000 });
-  const repoName = (id) => reposState.data?.find((r) => r.id === id)?.displayName || id;
-
   const first = state.data?.tasks ?? [];
   const olderTasks = older.key === key ? older.tasks.filter((t) => !first.some((f) => f.id === t.id)) : [];
   // grouping needs the server's own newest-first order, before the older page (already filtered above) is
@@ -248,7 +327,7 @@ function TaskHistory() {
   const total = state.data?.total ?? shown.length;
   const history = !!state.data?.history;
   const kinds = state.data?.kinds?.length ? state.data.kinds : [...new Set(first.map((t) => t.kind))];
-  const filtering = status !== "All" || kind !== "All" || typed || from || to;
+  const filtering = status !== "All" || kind !== "All" || source !== "All" || repoId !== "All" || typed || from || to;
 
   const showOlder = () => {
     setLoadingOlder(true);
@@ -315,8 +394,8 @@ function TaskHistory() {
       cell: (t) => (t.healthCheckGroup ? "Health check" : t.kind),
     },
     {
-      id: "repo",
-      header: "Repo",
+      id: "target",
+      header: "Target",
       accessor: (t) => repoName(t.repoId),
       cell: (t) => (t.repoId ? repoName(t.repoId) : <span className="nx-muted">{"—"}</span>),
     },
@@ -374,14 +453,17 @@ function TaskHistory() {
               </option>
             ))}
           </Form.Select>
-          <Form.Select size="sm" aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="All">Any kind</option>
-            {kinds.map((k) => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </Form.Select>
+          <CommonTaskFilters
+            kind={kind}
+            onKind={setKind}
+            kinds={kinds}
+            source={source}
+            onSource={setSource}
+            sources={sources}
+            repoId={repoId}
+            onRepoId={setRepoId}
+            repos={repos}
+          />
           <Form.Control
             size="sm"
             type="date"
@@ -457,10 +539,20 @@ const TASK_TABS = [
 export function Tasks() {
   const [tab, setTab] = useState("history");
 
+  // Shared by both tabs' Source/Target filters (and History's Src/Repo columns), loaded once here instead
+  // of once per tab -- see CommonTaskFilters above.
+  const sourcesState = useLoad(loadAllSources, [], { refreshMs: 30000 });
+  const sources = sourcesState.data?.sources ?? [];
+  const { repos, repoName } = useRepoNames();
+
   return (
     <Page title="Tasks">
       <TabNav tabs={TASK_TABS} active={tab} onChange={setTab} />
-      {tab === "history" ? <TaskHistory /> : <FutureTasks />}
+      {tab === "history" ? (
+        <TaskHistory sources={sources} repos={repos} repoName={repoName} />
+      ) : (
+        <FutureTasks sources={sources} repos={repos} repoName={repoName} />
+      )}
     </Page>
   );
 }

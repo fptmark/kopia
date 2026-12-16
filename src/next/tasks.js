@@ -6,8 +6,9 @@ export { shortTaskError, taskDescription, taskErrorHint } from "../utils/taskuti
 export const TASK_PAGE_SIZE = 100;
 export const TASK_STATUSES = ["Running", "Success", "Failed", "Canceled"];
 
-/** Query parameters asking the server for the tasks that match the filters. */
-export function taskQuery({ status, kind, search, from, to }) {
+/** Query parameters asking the server for the tasks that match the filters. Kind/Source/Repo are shared by
+ * History and Future (see CommonTaskFilters in pages/Tasks.jsx); Status/Search/From/To are History-only. */
+export function taskQuery({ status, kind, search, from, to, source, repoId }) {
   const q = { limit: TASK_PAGE_SIZE };
   if (status && status !== "All") {
     q.status = status.toUpperCase();
@@ -23,6 +24,12 @@ export function taskQuery({ status, kind, search, from, to }) {
   }
   if (to) {
     q.to = new Date(to + "T23:59:59.999").toISOString();
+  }
+  if (source && source !== "All") {
+    q.source = source;
+  }
+  if (repoId && repoId !== "All") {
+    q.repoId = repoId;
   }
   return q;
 }
@@ -45,9 +52,13 @@ export function loadTasksAll(filters, before) {
   return api.get("/api/v1/tasks-all", { params }).then((r) => r.data);
 }
 
-/** The next scheduled snapshots and verifies across every source, soonest first. */
-export function loadUpcomingTasks(limit) {
-  return api.get("/api/v1/tasks/upcoming", { params: { limit } }).then((r) => r.data);
+/** The next scheduled snapshots and verifies across every source, soonest first, limited to "Show" many
+ * and to any Kind/Source/Repo filters -- reuses taskQuery's own params, just with its own limit instead of
+ * TASK_PAGE_SIZE and no status/search/from/to (Future has none of those). */
+export function loadUpcomingTasks(filters, limit) {
+  const q = taskQuery(filters || {});
+  q.limit = limit;
+  return api.get("/api/v1/tasks/upcoming", { params: q }).then((r) => r.data);
 }
 
 export function loadTask(id) {
