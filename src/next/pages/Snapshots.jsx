@@ -56,23 +56,30 @@ const ALL = "all";
  * already carry it, one per target, so a single aggregate would only duplicate or conflict with them. */
 function rollup(repos) {
   const withSnapshot = repos.filter((r) => r.status?.lastSnapshot);
-  const totalSize = withSnapshot.reduce((n, r) => n + (r.status.lastSnapshot.stats?.totalSize ?? 0), 0);
+  // An incomplete (e.g. canceled mid-upload) snapshot's stats are a checkpoint's byte count, not real
+  // completed data -- summing it into the collapsed row's one Logical size figure would overstate what's
+  // actually backed up. The per-target row still shows it, annotated, so it isn't hidden -- just not
+  // folded into this aggregate.
+  const complete = withSnapshot.filter((r) => !r.status.lastSnapshot.incomplete);
+  const totalSize = complete.reduce((n, r) => n + (r.status.lastSnapshot.stats?.totalSize ?? 0), 0);
   const newest = withSnapshot.reduce(
     (best, r) => (!best || r.status.lastSnapshot.startTime > best ? r.status.lastSnapshot.startTime : best),
     null,
   );
-  return { totalSize: withSnapshot.length ? totalSize : undefined, newest };
+  return { totalSize: complete.length ? totalSize : undefined, newest };
 }
 
-/** green = fresh success, yellow = informational (paused/deferred/checked-unchanged), red = a real problem
- * -- the last attempt failed outright, overdue, or never snapshotted at all and not otherwise explained by
- * a pause/deferral (unprotected data, not merely "not yet due"). A failed last attempt takes priority over
- * everything else here: an older successful LastSnapshot can otherwise make a source whose most recent try
- * actually broke look perfectly healthy. Whether anything runs *on its own* (manual, or no schedule
- * configured at all) is a separate axis from whether the data itself is healthy right now -- see
- * scheduleHint, rendered as its own small icon alongside this chip rather than folded into it, so an
- * otherwise-healthy unscheduled source doesn't get flattened into a bare "no schedule" chip with no health
- * information at all. Drives both a chip's dot color and its tooltip below. */
+/** green = healthy (including a checked-and-nothing-changed run -- that's a normal outcome, not something
+ * needing attention, and matches the "checked, unchanged" badge's own kind="ok" in the expanded per-target
+ * row below), yellow = informational (paused/deferred), red = a real problem -- the last attempt failed
+ * outright, overdue, or never snapshotted at all and not otherwise explained by a pause/deferral
+ * (unprotected data, not merely "not yet due"). A failed last attempt takes priority over everything else
+ * here: an older successful LastSnapshot can otherwise make a source whose most recent try actually broke
+ * look perfectly healthy. Whether anything runs *on its own* (manual, or no schedule configured at all) is
+ * a separate axis from whether the data itself is healthy right now -- see scheduleHint, rendered as its
+ * own small icon alongside this chip rather than folded into it, so an otherwise-healthy unscheduled source
+ * doesn't get flattened into a bare "no schedule" chip with no health information at all. Drives both a
+ * chip's dot color and its tooltip below. */
 function chipKind(s) {
   if (!s) {
     return "warn";
@@ -86,10 +93,10 @@ function chipKind(s) {
   if (s.status === "PAUSED" || s.deferredReason) {
     return "warn";
   }
-  if (!s.lastSnapshot) {
+  if (!s.lastSnapshot || s.lastSnapshot.incomplete) {
     return "err";
   }
-  return s.lastRun && s.lastRunUnchanged ? "warn" : "ok";
+  return "ok";
 }
 
 function chipStatusDetail(s) {
@@ -110,6 +117,9 @@ function chipStatusDetail(s) {
   }
   if (!s.lastSnapshot) {
     return "No snapshot yet";
+  }
+  if (s.lastSnapshot.incomplete) {
+    return "Last attempt didn't finish — " + s.lastSnapshot.incomplete;
   }
   if (s.lastRun && s.lastRunUnchanged) {
     return "Checked, unchanged";
@@ -185,11 +195,13 @@ function SourceActions({ status, source, repoID, repoName, onStart, onCancel, on
               variant="secondary"
               data-testid="verify-source"
               title={
-                verifyRunning
-                  ? "A verify is already running for this source"
-                  : "Read back this source's latest snapshot to confirm it's intact"
+                status.lastSnapshot.incomplete
+                  ? `The last attempt didn't finish (${status.lastSnapshot.incomplete}) -- nothing complete to verify yet`
+                  : verifyRunning
+                    ? "A verify is already running for this source"
+                    : "Read back this source's latest snapshot to confirm it's intact"
               }
-              disabled={verifyRunning}
+              disabled={verifyRunning || !!status.lastSnapshot.incomplete}
               onClick={(e) => {
                 e.stopPropagation();
                 onVerify(status, repoID);
@@ -405,7 +417,7 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
   );
 }
 
-// Sentinel for "Target default" in policyChoice -- a plain string like "default" would collide with a
+// Sentinel for "Existing policies" in policyChoice -- a plain string like "default" would collide with a
 // real repo id (Kopia's legacy/first-registered repo is literally id "default").
 const TARGET_DEFAULT = Symbol("target-default");
 
@@ -433,7 +445,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
   const toggle = (id) => setSelected((sel) => (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]));
 
   const added = selected.filter((id) => !original.includes(id));
-  // Policies that actually exist right now to assign from: "Target default" plus any already-assigned
+  // Policies that actually exist right now to assign from: "Existing policies" plus any already-assigned
   // target that's staying assigned (one being removed in this same save can't be relied on as a source).
   const policyRows = [TARGET_DEFAULT, ...original.filter((id) => selected.includes(id))];
   const needsPolicyChoice = added.some((id) => !policyChoice[id]);
@@ -611,7 +623,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
               <tbody>
                 {policyRows.map((rowId) => (
                   <tr key={typeof rowId === "symbol" ? "target-default" : rowId}>
-                    <td className="nx-muted small">{rowId === TARGET_DEFAULT ? "Target default" : repos.find((r) => r.id === rowId)?.displayName || rowId}</td>
+                    <td className="nx-muted small">{rowId === TARGET_DEFAULT ? "Existing policies" : repos.find((r) => r.id === rowId)?.displayName || rowId}</td>
                     {selected.map((colId) => (
                       <td key={colId} className="text-center">
                         <Form.Check
@@ -1032,7 +1044,16 @@ export function Snapshots() {
                                             <td>{repo.displayName || repo.repoId}</td>
                                             <td className="end">
                                               {s.lastSnapshot ? (
-                                                <SizeText bytes={s.lastSnapshot.stats?.totalSize} />
+                                                s.lastSnapshot.incomplete ? (
+                                                  <span
+                                                    className="nx-muted"
+                                                    title={`This attempt didn't finish (${s.lastSnapshot.incomplete}) -- not a completed snapshot`}
+                                                  >
+                                                    <SizeText bytes={s.lastSnapshot.stats?.totalSize} /> (incomplete)
+                                                  </span>
+                                                ) : (
+                                                  <SizeText bytes={s.lastSnapshot.stats?.totalSize} />
+                                                )
                                               ) : (
                                                 <span className="nx-muted">{"—"}</span>
                                               )}
@@ -1045,21 +1066,29 @@ export function Snapshots() {
                                                   <span className="nx-muted">none yet</span>
                                                 )}
                                                 {paused && <StatusBadge kind="warning">paused</StatusBadge>}
+                                                {!paused && !s.lastAttemptFailed && s.lastSnapshot?.incomplete && (
+                                                  <StatusBadge kind="error" title={`Didn't finish (${s.lastSnapshot.incomplete})`}>
+                                                    incomplete
+                                                  </StatusBadge>
+                                                )}
                                                 {!paused && s.lastAttemptFailed && (
                                                   <StatusBadge kind="error" title={s.lastAttemptError}>
                                                     failed
                                                   </StatusBadge>
                                                 )}
-                                                {!paused && !s.lastAttemptFailed && s.deferredReason && (
+                                                {!paused && !s.lastAttemptFailed && !s.lastSnapshot?.incomplete && s.deferredReason && (
                                                   <StatusBadge kind="warning" title={s.deferredReason}>
                                                     deferred
                                                   </StatusBadge>
                                                 )}
-                                                {!paused && !s.lastAttemptFailed && !s.deferredReason && s.overdue && (
-                                                  <StatusBadge kind="error">overdue</StatusBadge>
-                                                )}
                                                 {!paused &&
                                                   !s.lastAttemptFailed &&
+                                                  !s.lastSnapshot?.incomplete &&
+                                                  !s.deferredReason &&
+                                                  s.overdue && <StatusBadge kind="error">overdue</StatusBadge>}
+                                                {!paused &&
+                                                  !s.lastAttemptFailed &&
+                                                  !s.lastSnapshot?.incomplete &&
                                                   !s.deferredReason &&
                                                   !s.overdue &&
                                                   checkedSinceUnchanged && (

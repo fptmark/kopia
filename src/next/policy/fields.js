@@ -154,7 +154,7 @@ export const SECTIONS = [
       {
         path: "files.ignore",
         label: "Left out",
-        help: "Patterns of what is not backed up. They are managed on the Ignores page.",
+        help: "Patterns of what is not backed up. They are managed on the Backup Rules page.",
         type: "readonly",
         link: "/exclusions",
       },

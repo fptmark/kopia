@@ -111,7 +111,7 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
       </Form.Group>
       <div className="nx-help">
         Ignored errors stay in the snapshot record, but no longer count as failures or cause alerts. Manage them on
-        the Ignores page.
+        the Backup Rules page.
       </div>
       {error && <Notice kind="error">{error}</Notice>}
     </ConfirmDialog>

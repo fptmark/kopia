@@ -9,7 +9,7 @@ import { TaskStatus } from "./tasks";
 import { HealthBanner } from "./ui";
 import { UIPreferenceProvider, UIPreferencesContext } from "../contexts/UIPreferencesContext";
 import { Spec } from "./pages/Spec";
-import { Ignores } from "./pages/Ignores";
+import { BackupRules } from "./pages/BackupRules";
 import { Snapshots } from "./pages/Snapshots";
 import { SnapshotHistory } from "./pages/SnapshotHistory";
 import { SnapshotDiff } from "./pages/SnapshotDiff";
@@ -31,7 +31,7 @@ setupApi();
 const TABS = [
   { to: "/snapshots", label: "Sources", needsRepo: true },
   { to: "/files", label: "Files", needsRepo: true },
-  { to: "/exclusions", label: "Ignores", needsRepo: true },
+  { to: "/exclusions", label: "Backup Rules", needsRepo: true },
   { to: "/policies", label: "Policies", needsRepo: true },
   { to: "/tasks", label: "Tasks", needsRepo: true },
   { to: "/repo", label: "Targets" },
@@ -157,7 +157,7 @@ const router = createBrowserRouter([
       { path: "snapshots", element: <Snapshots /> },
       { path: "snapshots/single-source", element: <SnapshotHistory /> },
       { path: "snapshots/diff", element: <SnapshotDiff /> },
-      { path: "exclusions", element: <Ignores /> },
+      { path: "exclusions", element: <BackupRules /> },
       { path: "files", element: <Files /> },
       { path: "preferences", element: <Preferences /> },
       { path: "about", element: <About /> },

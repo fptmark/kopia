@@ -23,14 +23,24 @@ export function scheduleState(p) {
 
 /** The fully resolved (parent-merged) policy in effect for one source on one target -- what will actually
  * run, not just what's explicitly defined there (which may be nothing at all, relying entirely on that
- * target's own global policy). */
+ * target's own global policy). The only callers of this (AssignReposDialog) go on to write the result back
+ * as an explicit per-path policy, where maxParallelSnapshots is rejected outright (it's only valid at
+ * global/user@host/@host scope) -- strip it here rather than silently carrying forward a merged value that
+ * can never legally be re-saved at this scope. */
 export function resolveEffectivePolicy(source, repoID) {
   return api
     .post(repoPath(repoID, "/api/v1/policy/resolve") + "?" + sourceQueryStringParams(source), {
       updates: null,
       numUpcomingSnapshotTimes: 0,
     })
-    .then((r) => r.data.effective);
+    .then((r) => {
+      const effective = { ...r.data.effective };
+      if (effective.upload) {
+        const { maxParallelSnapshots: _drop, ...upload } = effective.upload;
+        effective.upload = upload;
+      }
+      return effective;
+    });
 }
 
 const policyUrl = (source, repoID) => repoPath(repoID, "/api/v1/policy") + "?" + sourceQueryStringParams(source);
