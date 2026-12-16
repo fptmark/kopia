@@ -1,0 +1,287 @@
+struct Task
+  Repo<string>
+  Source<string>
+  TaskType<enum>                   // SNAP, VERIFY, MAINT
+  Origin<enum>                     // SCHEDULED, MANUAL, FOLLOWUP -- for display only, nothing reads this to
+                                    // decide behavior. retries, classification, dedup/conflict all treat
+                                    // every Origin identically.
+  QuickRetries<int,int>
+  OccasionalRetries<int,int>
+  NextExecutionTime<datetime>
+  TaskParam<string,string>         // verify mode/percent are NOT carried here: they're policy, re-read
+                                    // fresh from the source at execution time (see Execute), so a
+                                    // mid-flight preference change can't be contradicted by a follow-up
+                                    // VERIFY built from a stale Param snapshot. the one thing Param DOES
+                                    // carry: VERIFY tasks set TaskParam["snapshotID"] to the manifest ID
+                                    // they target -- and that value is part of this task's identity key
+                                    // (see key(t), below), not just an admission-time comparison signal.
+
+// key(t) -- what "the same task" means, everywhere (queue/readyTasks/runningTasks lookups, admitLocked,
+// Execute's own delete). Repo + Source + TaskType + Target, where Target is TaskParam["snapshotID"] for
+// VERIFY and empty for SNAP/MAINT. SNAP/MAINT's key therefore degenerates to exactly Repo+Source+TaskType,
+// same invariant as always -- there is still only ever one of those per source. VERIFY's key additionally
+// distinguishes by which snapshot it targets, so two Verifies for different snapshots simply occupy
+// different keys: no explicit comparison logic is needed anywhere to tell them apart, the lookup itself
+// does it. This replaces an earlier, more complicated draft (per-field TaskParam comparisons scattered
+// across admitLocked, plus a Task.ID-guarded delete in Execute to stop two different-target Verifies
+// colliding in runningTasks) -- seen in retrospect as solving the same problem with more moving parts
+// than the problem needed. With different targets at different keys, there is no collision to guard
+// against in the first place.
+// Repo is in the key because one process can hold several connected repositories (see
+// scheduler-design.md §10) -- a source name is only guaranteed unique WITHIN its own repo, not across
+// every repo this process might be managing, so Repo removes that assumption instead of relying on it.
+key(t) = t.Repo + t.Source + t.TaskType + (t.TaskType == VERIFY ? t.TaskParam["snapshotID"] : "")
+
+Global readyTasks<Task>, runningTasks<Task>, queue<Task>   // all three keyed by key(t), above
+
+// lastAttempted/lastComplete key by Repo+Source+TaskType ONLY (never Target) -- they represent this
+// source's general attempt/completion cadence for natural-schedule purposes, not any one task's specific
+// target. Written by Execute, at the same lock acquisition it uses to update runningTasks -- not read from
+// disk each period -- so there is never a window where Execute knows a task ran but the due-time
+// computation (GetFutureTasks) doesn't. lastAttempted feeds retry-due-time math (anchors the backoff
+// delay); lastComplete feeds natural-schedule math (how far is the next regular run) and, for SNAP,
+// carries the actual manifest -- Verify's own execution needs it (what to verify), not just a timestamp.
+Global lastAttempted<Repo+Source+TaskType, datetime>, lastComplete<Repo+Source+TaskType, datetime-or-manifest>
+
+// (updated 2026-11-12) repos currently connected. ConnectRepo/DisconnectRepo update it under the same reservation
+// as queue/readyTasks/runningTasks (see the end of this file). admitLocked drops a task whose Repo is not
+// here, so a late retry for a just-disconnected repo can't re-enter the queue. lock order: the server's repo
+// lock may be held when reserving queue/readyTasks/runningTasks, never the reverse.
+Global connectedRepos<Repo>
+
+ManualConflictToleranceMinutes = 15   // a manual request is rejected if a task for the same Repo+Source+TaskType
+                                       // is already pending or running within this many minutes of now,
+                                       // either direction
+
+
+GetFutureTasks (when does this fire?)
+  // schedule config comes from disk (policy); lastAttempted/lastComplete come from the global maps above,
+  // not disk -- they are taskScheduler's own live state, always current with whatever Execute just did.
+  // skips paused sources entirely -- a paused source gets no Task built for it at all, same as today's
+  // early-return on s.paused. (a manual request for a paused source is rejected separately, by
+  // RequestManual, before it ever reaches here.)
+  //
+  // a source's natural due time is computed from whichever of lastAttempted/lastComplete is LATER (an
+  // attempt that didn't produce a manifest -- a failure -- still counts, so the natural schedule doesn't
+  // immediately re-propose right after a failed attempt), with an additional floor at
+  // lastComplete+threshold for occasional-class sources specifically (an often-class source's retry burst
+  // is short enough relative to its own schedule that no floor is needed). this is existing, already-
+  // shipped behavior (today's floor()/the lastAttemptedSnapshotTime-vs-lastCompleteSnapshot comparison) --
+  // carried forward unchanged, not reinvented.
+  // any VERIFY task built here also sets TaskParam["snapshotID"] from the source's current
+  // lastCompleteSnapshot, same as OnSuccess's follow-up does -- admitLocked's identity check (see below)
+  // applies to every VERIFY admission, not just follow-ups, so a natural/periodic verify needs this too,
+  // or it would never match a running one and would always queue redundantly whenever GetFutureTasks
+  // happens to recompute while a verify is already in flight.
+  // (updated 2026-11-12) loops over every connected repo, then that repo's own sources -- a path assigned to N repos
+  // yields N independent tasks. schedule and verify cadence/mode come from ONE resolved policy per
+  // (repo, source): per-path policy in that repo overrides the repo's global policy, which overrides the app
+  // default (Preferences > Backup defaults). most specific wins, no ceilings. one MAINT task per connected
+  // repo. a source unassigned from a repo with its snapshots kept builds no SNAP/VERIFY task there; its
+  // kept snapshots still expire by retention, applied by that repo's MAINT task.
+  tasks = read tasks from the db that are to run within the next 'period' (e.g. - get the soonest time then get all tasks to run at that time)
+  for each t in tasks
+    classify(t)
+  call Admit(tasks)   // safe to recompute naively every period, even for a source with a retry pending --
+                       // Admit's sooner-wins merge protects it
+
+
+admitLocked(t)
+  // the per-task merge rule, ASSUMING the caller already holds the reservation on
+  // queue/readyTasks/runningTasks. never called directly except by Admit and by Execute's own retry
+  // re-insertion (see Execute, below) -- those are the only two places with a legitimate reservation
+  // already in hand. keyed by key(t) (above), so "a match" already means "the same source, same task
+  // type, and -- for VERIFY -- the same target snapshot": no per-field comparison needed here, the
+  // lookup itself is the identity check. resolves to one of:
+  //   - a match already running -> drop t; it'll be covered by the next natural run (for VERIFY: by
+  //     construction this can only be a genuine duplicate of the exact snapshot already running, never
+  //     a different one -- a different target simply isn't this key)
+  //   - a match already in readyTasks -> drop t; nothing can be sooner than "already waiting for a
+  //     worker", so there is no time to compare -- existence alone is enough
+  //   - a match already in queue -> keep whichever NextExecutionTime is SOONER, not whichever is
+  //     newest-computed. this matters: GetFutureTasks recomputes every source's natural schedule time
+  //     every period, including sources that already have a retry pending sooner -- "sooner wins"
+  //     means that routine recompute can never push out a pending retry with a much later natural
+  //     time. it also still gives the right answer for OnSuccess's follow-up verify, which is always
+  //     built with NextExecutionTime: now -- the soonest anything still in queue can legitimately be
+  //     (queue only ever holds not-yet-due entries) -- so "sooner wins" needs no special case for it.
+  //   - no match anywhere -> add t to queue
+  if t.Repo not in connectedRepos: return   (updated 2026-11-12) repo disconnected since t was built
+  if exists in runningTasks: return
+  if exists in readyTasks: return
+  if exists in queue as e: e.NextExecutionTime = min(e.NextExecutionTime, t.NextExecutionTime)
+  else: queue.append(t)
+
+
+Admit(tasks)
+  // the one rule for every task, every origin: at most one task per key(t), ever, across
+  // queue/readyTasks/runningTasks -- exactly Repo+Source+TaskType for SNAP/MAINT (updated 2026-11-12), additionally
+  // distinguished by target snapshot for VERIFY (see key(t), above). never rejected. no popup: nothing
+  // here is a user decision.
+  reserve queue, readyTasks, runningTasks
+  for each t in tasks
+    admitLocked(t)
+  release queue, readyTasks, runningTasks
+
+
+Conflict(repo, source, taskType, withinMinutes) -> bool   (updated 2026-11-12) repo added
+  // used only by RequestManual. true if a task for Repo+Source+TaskType already exists in queue, readyTasks
+  // or runningTasks whose time (NextExecutionTime if queued/ready, "now" if running) falls within
+  // withinMinutes of now, either direction. withinMinutes=0 means "exists right now", no window.
+  // deliberately ignores Target/key(t)'s VERIFY-specific component: a user clicking "Verify" should see
+  // "already in progress" regardless of exactly which snapshot is currently being checked, not be let
+  // through just because the in-flight one happens to target a slightly different snapshot.
+  // accepted imprecision: a task sitting in runningTasks but still blocked waiting its turn inside a
+  // per-type gate (e.g. the one-at-a-time Verify gate) counts as "running" here even though it hasn't
+  // started real work yet -- a manual request would be rejected as a conflict slightly earlier than
+  // strictly necessary. Harmless (the gate-wait is normally short) and not worth a second notion of
+  // "running" just to shave that window.
+  // (updated 2026-11-12) Repo is required: Source is the same user@host:path string in every repo, so without it a
+  // running snapshot of a path in one repo would block a manual snapshot of that path in another repo.
+  return exists t in (queue + readyTasks + runningTasks)
+           where t.Repo == repo and t.Source == source and t.TaskType == taskType
+             and abs(t.time - now) <= withinMinutes
+
+
+RequestManual(repo, source, taskType, param)   (updated 2026-11-12) repo added
+  // when called from RequestManualAll, return the outcome (paused / conflict / admitted) instead of a popup
+  if source.paused in repo   // pause is per (repo, source): that repo's own source manager
+    ShowPopup(source + " is paused; resume it before requesting a manual " + taskType + ".")
+    return
+
+  if Conflict(repo, source, taskType, ManualConflictToleranceMinutes)
+    ShowPopup("A " + taskType + " for " + source + " is already due or running; skipping this manual request.")
+    return
+
+  task = buildTask(repo, source, taskType, param, Origin: MANUAL, NextExecutionTime: now)
+                                    // for VERIFY, buildTask also sets TaskParam["snapshotID"] from the
+                                    // source's current lastCompleteSnapshot -- same as GetFutureTasks and
+                                    // OnSuccess's follow-up -- so this task's key(t) is correctly formed;
+                                    // without it, a manual Verify would key as Target="" and could collide
+                                    // with nothing, or everything, incorrectly.
+  classify(task)                   // identical treatment to any other task for this source -- manual gets
+                                    // the same QuickRetries/OccasionalRetries, nothing special
+  Admit([task])                    // same gatekeeper as every other origin -- if a far-future entry for this
+                                    // key(t) already exists outside the conflict window, this just
+                                    // refreshes it down to "now" instead of adding a second entry
+
+
+RequestManualAll(source, taskType, param)   (updated 2026-11-12) the UI's 'Snapshot now' main button
+  results = []
+  for each connected repo r that source is assigned to
+    results.append(r, RequestManual(r, source, taskType, param))   // each repo independently: own pause
+                                                                  // check, own Conflict, own Admit
+  show one combined message from results   // per repo: admitted / conflict / paused -- not N popups
+
+
+ExecuteTask (started by a timer)
+  // moves every due entry from queue into readyTasks, then spawns ONE goroutine per entry -- no fixed
+  // worker pool. a pool is a second concurrency limiter on top of the real per-type gates inside run()
+  // (upload slots, the one-at-a-time Verify gate) -- a goroutine blocked waiting its turn in a gate would
+  // (updated 2026-11-12) upload slots = a per-repo gate (default 1) taken first, inside the global
+  // maxParallelSnapshots cap; the Verify gate is one-at-a-time PER REPO.
+  // occupy a pool slot, starving unrelated due work that has nothing to do with that gate (e.g. two
+  // Verify tasks alone could exhaust a small pool, leaving a due SNAP with a free upload slot but no
+  // worker). spawning per task means the gates are the only real limiter; nothing artificially caps how
+  // many goroutines are merely waiting on one.
+  reserve queue, readyTasks
+  due = []
+  for all ready in TaskQueue
+    task = pop top entry from TaskQueue
+    readytasks.append(task)
+    due.append(task)
+  release TaskQueue, readyTasks
+  for each _ in due
+    spawn Execute()   // Execute pops its own entry under its own reservation, so spawning one goroutine
+                       // per drained entry is just a convenient count, not a hard pairing -- an extra or
+                       // short spawn is harmless, see Execute's first lines
+
+Execute (one spawned goroutine's full body -- not a persistent loop)
+  reserve readyTasks, runningTasks
+  task = readyTasks.pop()
+  if task == nil: release readyTasks, runningTasks; return   // lost the race to another spawn
+  runningTasks.append(task)
+  lastAttempted[task.Repo+task.Source+task.TaskType] = now   // same reservation as runningTasks.append,
+                                                    // above -- no window between "running" and "attempted"
+                                                    // being true
+  release readyTasks, runningTasks
+  err = run(task)
+
+  // the removal from runningTasks and any same-key retry re-insertion happen under ONE reservation, not
+  // two. a failure-to-Admit race is real otherwise: unlocking after the removal, then re-locking later for
+  // a separate Admit([task]) call, leaves a window where this task is in none of queue/readyTasks/
+  // runningTasks -- long enough for GetFutureTasks to race in, admit a natural-schedule time into the
+  // now-empty slot, and have that natural time win on "sooner wins" when the retry's own Admit call
+  // finally lands, silently erasing the backoff delay. closing the gap to zero (not narrowing it) is what
+  // actually fixes it -- same lesson as the schedule() double-trigger race fixed earlier this session.
+  reserve queue, readyTasks, runningTasks
+  runningTasks.remove(task)   // keyed by key(t) -- removes only this task's own entry; nothing else
+                               // can share this exact key (see key(t), above), so no guard is needed
+  completedManifestID = nil
+  if err == nil
+    completedManifestID = <this run's manifest ID>   // captured now, under the reservation, not re-read
+                                                       // later unreserved (see the follow-up build below)
+    lastComplete[task.Repo+task.Source+task.TaskType] = now (or the manifest, for SNAP)
+  else
+    if (cnt, delay), ok = getRetries(task); ok
+         task.NextExecutionTime = now + delay
+         admitLocked(task)   // NOT Admit(task) -- Admit takes its own reservation, which would reopen
+                              // exactly the gap this is closing. admitLocked assumes the reservation
+                              // already held here, same merge rule, no duplicate logic.
+  release queue, readyTasks, runningTasks
+
+  // the follow-up verify is a DIFFERENT key (same Repo+Source, TaskType VERIFY) than the one just removed above, so it never
+  // shares a slot with it -- the ordinary Admit() path (its own reservation) is fine here, no race.
+  if err == nil AND task.type == SNAP AND resolvedPolicy(task.Repo, task.Source).verifyNewData
+                                    // (updated 2026-11-12) was preferences.verify; now resolved per (repo, source) policy
+    verifyTask<Task> = task repo & source + verify policy settings, Origin: FOLLOWUP, NextExecutionTime: now,
+                        TaskParam["snapshotID"]: completedManifestID   // the value captured under the
+                        // reservation above -- NOT a fresh, unreserved read of lastComplete[...], which
+                        // would race against any other goroutine's concurrent write to a different key
+                        // in the same map (an unsynchronized map access is a data race regardless of
+                        // whether the keys involved actually collide)
+    classify(verifyTask)
+    Admit([verifyTask])   // identical treatment to any other task -- same key(t) as an existing entry just
+                           // refreshes its time; a different target (the common case here, since this is
+                           // always the snapshot that JUST completed) simply occupies its own key, so it's
+                           // admitted and will run once whatever's currently running or ready clears.
+
+
+classify(task)
+  // sets task.QuickRetries / task.OccasionalRetries from the retry-tier settings, based on how far apart
+  // this task's own regular runs are (the resolved (repo, source) policy's schedule for SNAP/VERIFY (updated 2026-11-12); maintenance's own full/quick
+  // cycle spacing for MAINT). called once, when a task is first built, wherever that happens
+  // (GetFutureTasks, RequestManual, OnSuccess's follow-up) -- identical for every task regardless of Origin.
+
+
+getRetries(task) -> (cnt, delay), ok
+  // draining QuickRetries first, then OccasionalRetries. ok=false means exhausted -- no implicit
+  // decrement-order dependence on the returned cnt (see TakeRetry in the design doc for the exact Go
+  // semantics this maps to).
+  if task.QuickRetries.remaining > 0
+    task.QuickRetries.remaining -= 1
+    return task.QuickRetries, true
+  if task.OccasionalRetries.remaining > 0
+    task.OccasionalRetries.remaining -= 1
+    return task.OccasionalRetries, true
+  return _, false
+
+
+// (updated 2026-11-12) scheduler hooks for the multi-repo server's ConnectRepo/DisconnectRepo. only the parts that touch
+// taskScheduler state are shown; repo open/close, exclusion push and source managers live in the server.
+ConnectRepo(repo)
+  for each source of repo
+    lastComplete[repo+source+SNAP] = latest manifest from THIS repo   // rehydration, per repo, on connect
+  reserve queue, readyTasks, runningTasks
+  connectedRepos.add(repo)
+  poke timer (non-blocking)
+  release queue, readyTasks, runningTasks
+
+DisconnectRepo(repo)
+  reserve queue, readyTasks, runningTasks
+  connectedRepos.remove(repo)
+  remove every queue / readyTasks entry with Repo == repo   // running ones see ctx cancel and finish through
+                                                             // Execute's normal delete; any retry they try to
+                                                             // re-admit is dropped by admitLocked
+  remove lastAttempted / lastComplete entries for repo      // rehydrated on the next ConnectRepo
+  release queue, readyTasks, runningTasks
