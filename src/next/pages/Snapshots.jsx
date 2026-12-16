@@ -719,6 +719,26 @@ export function Snapshots() {
   const act = (promise, failure) =>
     promise.then(state.refresh).catch((e) => setMessage({ kind: "error", text: failure + errorMessage(e) }));
 
+  /** "Snap all" on a multi-target source's own row -- fires Snap on every one of its targets at once
+   * instead of making the user click each target's own Snap button in turn. Each target starts
+   * independently (same as clicking them one at a time would), so one target being paused, already
+   * uploading, or unreachable doesn't block the others -- it's just named in the failure message. */
+  const snapAllTargets = (g) =>
+    Promise.all(
+      g.repos.map((r) =>
+        startSnapshot(g.source, r.repoId).then(
+          () => null,
+          (e) => (r.displayName || r.repoId) + ": " + errorMessage(e),
+        ),
+      ),
+    ).then((results) => {
+      state.refresh();
+      const failed = results.filter(Boolean);
+      if (failed.length > 0) {
+        setMessage({ kind: "error", text: "Not started on " + failed.join("; ") });
+      }
+    });
+
   const startVerify = (mode, percent) => {
     setVerifyBusy(true);
     Promise.all(verifying.map((v) => verifySnapshots([v.status.lastSnapshot.id], mode, percent, v.repoID)))
@@ -906,6 +926,18 @@ export function Snapshots() {
                             </td>
                             <td className="end" onClick={(e) => e.stopPropagation()}>
                               <span className="nx-inline">
+                                {g.repos.length > 1 && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    data-testid="snapshot-now-all"
+                                    disabled={g.repos.some((r) => r.status?.status === "PENDING" || r.status?.status === "UPLOADING")}
+                                    title={"Snapshot now on all " + g.repos.length + " targets"}
+                                    onClick={() => snapAllTargets(g)}
+                                  >
+                                    Snap all
+                                  </Button>
+                                )}
                                 <Button
                                   as={Link}
                                   size="sm"
