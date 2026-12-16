@@ -973,13 +973,14 @@ export function Snapshots() {
                                         <th className="end">Logical size</th>
                                         <th>Last snapshot</th>
                                         <th>Last verify</th>
+                                        <th>Scheduled</th>
                                         <th className="end">Actions</th>
                                       </tr>
                                     </thead>
                                     <tbody>
                                       {g.repos.length === 0 && (
                                         <tr>
-                                          <td colSpan={5} className="nx-muted">
+                                          <td colSpan={6} className="nx-muted">
                                             No targets assigned -- use Targets above to add one.
                                           </td>
                                         </tr>
@@ -996,6 +997,7 @@ export function Snapshots() {
                                         // scoped since snapshot ids are unique per target (see loadVerifications above)
                                         const curVerif = verified[s.lastSnapshot?.id]?.latest;
                                         const autoVerifyOff = !s.schedule?.afterSnapshotVerify || s.schedule.afterSnapshotVerify === "off";
+                                        const scheduledLabel = [sched === "scheduled" && "snap", !autoVerifyOff && "verify"].filter(Boolean).join("+");
                                         const verifyInfo = !s.lastSnapshot
                                           ? null
                                           : curVerif
@@ -1106,16 +1108,6 @@ export function Snapshots() {
                                                     {"⚠"}
                                                   </span>
                                                 )}
-                                                {sched === "unscheduled" && (
-                                                  <FromLink
-                                                    to={policyEditorURL(g.source, "scheduling", repo.repoId)}
-                                                    onClick={(e) => e.stopPropagation()}
-                                                  >
-                                                    <span className="nx-chip-hint" title="No snapshot schedule set — nothing runs automatically">
-                                                      {"⚠"}
-                                                    </span>
-                                                  </FromLink>
-                                                )}
                                               </span>
                                             </td>
                                             <td>
@@ -1134,16 +1126,18 @@ export function Snapshots() {
                                                   />
                                                   {verifyInfo.badge && (
                                                     <FromLink
+                                                      className="nx-icon-link"
                                                       to={historyUrl(g.source, repo.repoId)}
                                                       onClick={(e) => e.stopPropagation()}
                                                       title={verifyInfo.title}
                                                     >
-                                                      <StatusBadge kind={verifyInfo.badge}>{"★"}</StatusBadge>
+                                                      <StatusBadge kind={verifyInfo.badge}>{"⚠"}</StatusBadge>
                                                     </FromLink>
                                                   )}
                                                 </span>
                                               )}
                                             </td>
+                                            <td>{scheduledLabel}</td>
                                             <td className="end">
                                               <SourceActions
                                                 status={s}

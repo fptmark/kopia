@@ -607,6 +607,15 @@ a.nx-chip:hover {
   margin-left: 0.3rem;
   color: var(--bs-warning);
   flex: none;
+  text-decoration: none;
+}
+
+/* an icon-only hint that's also a link (e.g. wrapped in FromLink) -- just the glyph and its hover
+ * tooltip, not a styled link: no link color, no underline even on hover. */
+.nx-icon-link,
+.nx-icon-link:hover {
+  color: inherit;
+  text-decoration: none;
 }
 
 /* a button that reads as inline text (table cells, etc.), not a full Bootstrap button */
