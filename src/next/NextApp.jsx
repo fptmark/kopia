@@ -46,7 +46,7 @@ function bsTheme(theme) {
 
 function Shell() {
   const { theme } = use(UIPreferencesContext);
-  const [repo, setRepo] = useState({ connected: false, description: "" });
+  const [repo, setRepo] = useState({ connected: false });
   const [running, setRunning] = useState(0);
 
   // Bootstrap's own [data-bs-theme] rules are what color a Modal, but a Modal portals to document.body,
@@ -58,13 +58,10 @@ function Shell() {
 
   // The nav needs to know whether ANY registered repo is connected -- not just the legacy one -- so that
   // a multi-repo server whose only connected repo is a non-default one still shows Sources/Files/etc.
-  //
-  // The topbar indicator only ever shows the legacy repo's own description, with no notion of "which of
-  // N targets" once a source has more than one -- it dropped the target's name entirely (rather than
-  // pairing it with the wrong description) after that pairing showed a connected-but-unrelated target's
-  // name next to the legacy repo's own description. Every other place a target appears already shows its
-  // own name against its own status (the Targets column's chips, each per-target row) -- this one spot
-  // doesn't need a redundant, and sometimes misleading, second name.
+  // The topbar used to also show the legacy repo's own name/description here, but that's just one
+  // arbitrary target out of however many are connected -- every target already shows its own name
+  // against its own status elsewhere (the Targets column's chips, each per-target row), so there's
+  // nothing accurate and non-redundant left to show in a single global slot.
   const refreshRepo = useCallback(() => {
     Promise.all([
       api.get("/api/v1/repo/status").catch(() => ({ data: {} })),
@@ -72,10 +69,7 @@ function Shell() {
     ]).then(([status, repos]) => {
       const anyConnected = !!status.data.connected || repos.some((r) => r.connected);
       setAnyRepoConnected(anyConnected);
-      setRepo({
-        connected: anyConnected,
-        description: status.data.description || "",
-      });
+      setRepo({ connected: anyConnected });
     });
   }, []);
 
@@ -100,7 +94,6 @@ function Shell() {
   const ctx = useMemo(
     () => ({
       repoConnected: repo.connected,
-      repoDescription: repo.description,
       runningTasks: running,
       refreshRepo,
     }),
@@ -131,7 +124,6 @@ function Shell() {
                 </NavLink>
               ))}
             </div>
-            <span className="nx-repo">{repo.description}</span>
           </div>
         </nav>
         <main className="nx-shell">

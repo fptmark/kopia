@@ -71,12 +71,6 @@
   opacity: 0.45;
   pointer-events: none;
 }
-.nx-repo {
-  color: var(--nx-muted);
-  font-size: 0.85rem;
-  margin-left: auto;
-}
-
 /* page: one vertical rhythm, set here and nowhere else */
 .nx-page {
   display: flex;
