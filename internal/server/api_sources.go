@@ -396,7 +396,7 @@ func markSourceIgnoredFailures(rc requestContext, st *serverapi.SourceStatus) {
 		return
 	}
 
-	sum := withIgnoredFailures(srv.ignored, st.Source.Path, st.LastSnapshot.RootEntry.DirSummary)
+	sum := withIgnoredFailures(srv.rules, st.Source.Path, st.LastSnapshot.RootEntry.DirSummary)
 	if sum == st.LastSnapshot.RootEntry.DirSummary {
 		return
 	}

@@ -1,4 +1,4 @@
-package exclusion
+package rules
 
 import (
 	"strings"
@@ -21,7 +21,8 @@ type Matcher struct {
 // pattern that contains a slash in the middle should be considered rooted", internal/wcmatch/wcmatch.go).
 // Only that one case is rewritten (an explicit **/ prefix forces Kopia to honor "any depth"); every other
 // pattern passes through unchanged, since Kopia's own rule already agrees with the house one for it. Call
-// this exactly once on a house-syntax pattern -- it is not safe to call again on its own output.
+// this exactly once on a house-syntax pattern -- it is not safe to call again on its own output. Never
+// prefixes "!" -- that is Type==RuleInclude's job, done by ToKopiaLines, not by the pattern text itself.
 func ToKopiaSyntax(pattern string) string {
 	body := strings.TrimSuffix(pattern, "/")
 	if strings.HasPrefix(body, "/") || !strings.Contains(body, "/") {
@@ -31,9 +32,9 @@ func ToKopiaSyntax(pattern string) string {
 	return "**/" + pattern
 }
 
-// ToKopiaSyntaxAll applies ToKopiaSyntax to every pattern, for the one other place a house-syntax list needs
-// translating: comparing against, or writing into, a Kopia policy's own ignore list (see the server
-// package's applyExclusions/exclusionDriftReport).
+// ToKopiaSyntaxAll applies ToKopiaSyntax to every pattern. For an UNORDERED comparison only (e.g. "does the
+// policy already have this pattern text", drift reporting) -- never to build what gets WRITTEN to a
+// policy, which is order- and type-sensitive; see ToKopiaLines for that.
 func ToKopiaSyntaxAll(patterns []string) []string {
 	out := make([]string, len(patterns))
 	for i, p := range patterns {
@@ -43,9 +44,33 @@ func ToKopiaSyntaxAll(patterns []string) []string {
 	return out
 }
 
+// ToKopiaLines translates an ORDER-SORTED list of Exclude/Include rules into real Kopia gitignore lines, in
+// the same order, prefixing "!" for RuleInclude after the anchoring rewrite above. No sorting, no deduping
+// here -- order is load-bearing: fs/ignorefs.go evaluates a source's IgnoreRules sequentially, and a later
+// rule can flip an earlier one's effect only when its negation polarity matches the running state. A
+// RuleIgnore row is skipped (never written to policy) rather than erroring, since callers that build this
+// from a whole bucket (mixed types, by the unified list's own design) shouldn't have to pre-filter.
+func ToKopiaLines(rs []Rule) []string {
+	out := make([]string, 0, len(rs))
+
+	for _, r := range rs {
+		switch r.EffectiveType() {
+		case RuleExclude:
+			out = append(out, ToKopiaSyntax(r.Pattern))
+		case RuleInclude:
+			out = append(out, "!"+ToKopiaSyntax(r.Pattern))
+		case RuleIgnore:
+			// never reaches Kopia policy
+		}
+	}
+
+	return out
+}
+
 // NewMatcher compiles a house-syntax pattern, translating it to real Kopia syntax first (see ToKopiaSyntax)
 // so every caller -- GUI-facing match checks here, and the policy write path in the server package -- agrees
-// on what a pattern matches.
+// on what a pattern matches. Matching itself has no notion of Include/Exclude; that is a property of where
+// the pattern sits in a resolved list (see ToKopiaLines/fs/ignorefs.go), not of the matcher.
 func NewMatcher(pattern string) (*Matcher, error) {
 	p, err := ValidatePattern(pattern)
 	if err != nil {
@@ -208,11 +233,13 @@ func Overlap(pattern string, others []OverlapCandidate) (hiddenBy, hides []Overl
 	return hiddenBy, hides
 }
 
-// Covering reports the first net rule of source that matches path (an absolute path under source, walking
-// down its segments the way Kopia excludes a folder and everything under it), the pattern(s) behind it, and
-// whether that pattern is an exact, anchored match for this one object rather than a broader rule that also
-// covers others. isDir says whether path itself is a directory; ok is false when path isn't under source or
-// nothing covers it.
+// Covering reports the first net Exclude/Include rule of source that matches path (an absolute path under
+// source, walking down its segments the way Kopia excludes a folder and everything under it), the
+// pattern(s) behind it, and whether that pattern is an exact, anchored match for this one object rather
+// than a broader rule that also covers others. isDir says whether path itself is a directory; ok is false
+// when path isn't under source or nothing covers it. Global ∪ that source's own bucket only -- never a
+// Target override (see the package doc); the server package's resolveEffectiveRules is the target-aware
+// equivalent used for the actual Kopia write.
 func (s *Store) Covering(source, path string, isDir bool) (pattern string, ruleIDs []string, exact bool, ok bool) {
 	rel, ok := RelativeToSource(source, path)
 	if !ok {
@@ -252,8 +279,8 @@ func (s *Store) CoveringEither(source, path string) (pattern string, ruleIDs []s
 
 // RelativeToSource reports path's position relative to source (no leading or trailing slash), when path is
 // source itself or under it -- the one place that strips the source prefix off an absolute path, shared by
-// Store.Covering here and by the server package's combined status endpoint for internal/ignoreerr, whose own
-// Rule.Covers takes a path already relative to source.
+// Store.Covering here and by the server package's combined status endpoint for Ignore rules, whose own
+// Rule.Matches/CoveringIgnore take a path already relative to source.
 func RelativeToSource(source, path string) (string, bool) {
 	source = strings.TrimSuffix(source, "/")
 	if path == source {

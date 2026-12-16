@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/kopia/kopia/internal/exclusion"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 )
 
@@ -22,8 +22,8 @@ type rulesStatusRequest struct {
 
 // ruleStatus is one object's current handling: whether Exclude and/or Ignore errors cover it, the pattern
 // and rule ids behind each side, and whether that coverage is an exact rule for this one object (safe to
-// cleanly remove) or a broader one that also covers others (see internal/exclusion.Store.Covering and
-// internal/ignoreerr.Store.Covering, which this just reports side by side).
+// cleanly remove) or a broader one that also covers others (see internal/rules.Store.Covering and
+// internal/rules.Store.Covering, which this just reports side by side).
 type ruleStatus struct {
 	Path           string   `json:"path"`
 	Excluded       bool     `json:"excluded"`
@@ -49,7 +49,7 @@ func handleRulesStatus(ctx context.Context, rc requestContext) (any, *apiError) 
 		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
 	}
 
-	src := exclusion.NormalizeSource(req.Source)
+	src := rules.NormalizeSource(req.Source)
 	if src == "" || len(req.Paths) > maxRulesStatusPaths {
 		return nil, requestError(serverapi.ErrorMalformedRequest, "a source and up to 2000 paths are required")
 	}
@@ -59,7 +59,7 @@ func handleRulesStatus(ctx context.Context, rc requestContext) (any, *apiError) 
 		return nil, requestError(serverapi.ErrorNotConnected, "not connected")
 	}
 
-	if srv.exclusions != nil {
+	if srv.rules != nil {
 		if err := srv.ensureExclusionsImported(ctx, rc.repoID, rc.rep); err != nil {
 			return nil, internalServerError(err)
 		}
@@ -70,18 +70,17 @@ func handleRulesStatus(ctx context.Context, rc requestContext) (any, *apiError) 
 	for i, pr := range req.Paths {
 		st := ruleStatus{Path: pr.Path}
 
-		if srv.exclusions != nil {
-			if pattern, ids, exact, ok := srv.exclusions.Covering(src, pr.Path, pr.IsDir); ok {
+		if srv.rules != nil {
+			if pattern, ids, exact, ok := srv.rules.Covering(src, pr.Path, pr.IsDir); ok {
 				st.Excluded, st.ExcludePattern, st.ExcludeRuleIDs, st.ExcludeExact = true, pattern, ids, exact
 			}
 		}
 
-		// ignoreerr.Rule.Covers takes a path already relative to source, unlike exclusion.Store.Covering
-		// above (which strips the prefix itself) -- see internal/ignoreerr's other callers (Matches),
-		// which have always taken relative paths.
-		if srv.ignored != nil {
-			if rel, ok := exclusion.RelativeToSource(src, pr.Path); ok {
-				if ids, exact, ok := srv.ignored.Covering(src, rel, pr.IsDir); ok {
+		// rules.Rule.Matches/CoveringIgnore take a path already relative to source, unlike
+		// rules.Store.Covering above (which strips the prefix itself).
+		if srv.rules != nil {
+			if rel, ok := rules.RelativeToSource(src, pr.Path); ok {
+				if ids, exact, ok := srv.rules.CoveringIgnore(src, rel, pr.IsDir); ok {
 					st.Ignored, st.IgnoreRuleIDs, st.IgnoreExact = true, ids, exact
 				}
 			}

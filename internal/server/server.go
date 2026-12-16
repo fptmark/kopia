@@ -22,11 +22,10 @@ import (
 
 	"github.com/kopia/kopia/internal/auth"
 	"github.com/kopia/kopia/internal/clock"
-	"github.com/kopia/kopia/internal/exclusion"
-	"github.com/kopia/kopia/internal/ignoreerr"
 	"github.com/kopia/kopia/internal/mount"
 	"github.com/kopia/kopia/internal/notifyhub"
 	"github.com/kopia/kopia/internal/passwordpersist"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/scheduler"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/taskstore"
@@ -118,10 +117,8 @@ type Server struct {
 	// notifier receives events for the notification destinations; notifyHub is the real one (nil in tests).
 	notifier  eventSink
 	notifyHub *notifyhub.Hub
-	// ignored holds the rules for errors that are not reported (nil when there is no preferences file).
-	ignored *ignoreerr.Store
-	// exclusions holds the exclusion rules (nil when there is no preferences file).
-	exclusions *exclusion.Store
+	// rules holds the Backup Rules (Exclude/Include/Ignore errors), nil when there is no preferences file.
+	rules *rules.Store
 
 	taskmgr              *uitask.Manager
 	authCookieSigningKey []byte
@@ -311,6 +308,10 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/exclusions/preview", s.handleUI(handleExclusionsPreview), http.MethodPost)
 	registerAPI(m, "/api/v1/exclusions/{id}", s.handleUI(handleExclusionsRemove), http.MethodDelete)
 	registerAPI(m, "/api/v1/exclusions/{id}", s.handleUI(handleExclusionsEdit), http.MethodPut)
+	registerAPI(m, "/api/v1/exclusions/{id}/move", s.handleUI(handleExclusionsMove), http.MethodPut)
+	registerAPI(m, "/api/v1/exclusions/{id}/restore", s.handleUI(handleExclusionsRestore), http.MethodPost)
+	registerAPI(m, "/api/v1/exclusions/respect-upstream", s.handleUI(handleExclusionsRespectUpstreamGet), http.MethodGet)
+	registerAPI(m, "/api/v1/exclusions/respect-upstream", s.handleUI(handleExclusionsRespectUpstreamSet), http.MethodPut)
 	registerAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsList), http.MethodGet)
 	registerAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsAdd), http.MethodPost)
 	registerAPI(m, "/api/v1/ignored-errors/{id}", s.handleUIPossiblyNotConnected(handleIgnoredErrorsRemove), http.MethodDelete)
@@ -791,7 +792,7 @@ func (s *Server) endUpload(ctx context.Context, src snapshot.SourceInfo, mwe *no
 
 	userLog(ctx).Debugf("finished uploading %v", src)
 
-	mwe = withoutIgnoredFailures(s.ignored, src.Path, mwe)
+	mwe = withoutIgnoredFailures(s.rules, src.Path, mwe)
 
 	s.currentParallelSnapshots--
 
@@ -1415,7 +1416,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 		var failedCount, totalFiles int64
 
 		if rs := result.Manifest.RootEntry; rs != nil && rs.DirSummary != nil {
-			failedCount, totalFiles = int64(failedFiles(&result.Manifest, s.ignored)), rs.DirSummary.TotalFileCount
+			failedCount, totalFiles = int64(failedFiles(&result.Manifest, s.rules)), rs.DirSummary.TotalFileCount
 		}
 
 		s.emitSnapshotSuccess(ctx, id, src.Path, failedCount, totalFiles, clock.Now().Sub(started))
@@ -2060,8 +2061,7 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 
 	s.parallelSnapshotsChanged = sync.NewCond(&s.parallelSnapshotsMutex)
 
-	s.setupIgnoredErrors(ctx)
-	s.setupExclusions(ctx)
+	s.setupRules(ctx)
 	s.setupNotifications(ctx)
 
 	if s.notifyHub != nil {

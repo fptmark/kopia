@@ -8,7 +8,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/fs"
-	"github.com/kopia/kopia/internal/ignoreerr"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/repo"
@@ -46,7 +46,7 @@ func handleListSnapshots(ctx context.Context, rc requestContext) (any, *apiError
 	}
 
 	if srv, ok := rc.srv.(*Server); ok {
-		markIgnoredFailures(srv.ignored, si.Path, resp.Snapshots)
+		markIgnoredFailures(srv.rules, si.Path, resp.Snapshots)
 	}
 
 	resp.UnfilteredCount = len(resp.Snapshots)
@@ -346,25 +346,25 @@ func convertSnapshotManifest(m *snapshot.Manifest) *serverapi.Snapshot {
 // markIgnoredFailures flags the failed files of each snapshot that an ignore rule covers and takes them out of
 // the failed count, so a covered failure no longer shows as one. The snapshot records themselves are untouched:
 // the summaries are copied.
-func markIgnoredFailures(rules *ignoreerr.Store, source string, snaps []*serverapi.Snapshot) {
+func markIgnoredFailures(store *rules.Store, source string, snaps []*serverapi.Snapshot) {
 	for _, snap := range snaps {
-		snap.Summary = withIgnoredFailures(rules, source, snap.Summary)
+		snap.Summary = withIgnoredFailures(store, source, snap.Summary)
 	}
 }
 
 // withIgnoredFailures returns a copy of the summary with the failures that ignore rules cover flagged and taken
 // out of the failed count; the summary itself when there is nothing to change.
-func withIgnoredFailures(rules *ignoreerr.Store, source string, sum *fs.DirectorySummary) *fs.DirectorySummary {
-	if rules == nil || sum == nil || len(sum.FailedEntries) == 0 || len(rules.Rules()) == 0 {
+func withIgnoredFailures(store *rules.Store, source string, sum *fs.DirectorySummary) *fs.DirectorySummary {
+	if store == nil || sum == nil || len(sum.FailedEntries) == 0 || len(store.Rules()) == 0 {
 		return sum
 	}
 
-	fails := make([]ignoreerr.Failure, len(sum.FailedEntries))
+	fails := make([]rules.Failure, len(sum.FailedEntries))
 	for i, e := range sum.FailedEntries {
-		fails[i] = ignoreerr.Failure{Path: e.EntryPath, Error: e.Error}
+		fails[i] = rules.Failure{Path: e.EntryPath, Error: e.Error}
 	}
 
-	covered, n := rules.Covered(source, fails)
+	covered, n := store.Covered(source, fails)
 
 	out := *sum
 	out.FailedEntries = make([]*fs.EntryWithError, len(sum.FailedEntries))
@@ -383,13 +383,13 @@ func withIgnoredFailures(rules *ignoreerr.Store, source string, sum *fs.Director
 
 // withoutIgnoredFailures returns the snapshot result as a report should see it: the failures that ignore rules
 // cover are not counted, so a snapshot whose only failures are ignored is reported as a success.
-func withoutIgnoredFailures(rules *ignoreerr.Store, source string, mwe *notifydata.ManifestWithError) *notifydata.ManifestWithError {
+func withoutIgnoredFailures(store *rules.Store, source string, mwe *notifydata.ManifestWithError) *notifydata.ManifestWithError {
 	re := mwe.Manifest.RootEntry
 	if re == nil {
 		return mwe
 	}
 
-	sum := withIgnoredFailures(rules, source, re.DirSummary)
+	sum := withIgnoredFailures(store, source, re.DirSummary)
 	if sum == re.DirSummary {
 		return mwe
 	}

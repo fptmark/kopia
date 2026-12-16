@@ -7,8 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kopia/kopia/internal/exclusion"
-	"github.com/kopia/kopia/internal/ignoreerr"
+	"github.com/kopia/kopia/internal/rules"
 )
 
 // rulesStatusServer has both stores set up, with the exclusion store already marked imported so
@@ -18,12 +17,10 @@ func rulesStatusServer(t *testing.T) *Server {
 
 	s, _, dir := newHistoryServer(t)
 	s.options.LocalStateDir = dir
-	s.setupExclusions(context.Background())
-	s.setupIgnoredErrors(context.Background())
-	require.NotNil(t, s.exclusions)
-	require.NotNil(t, s.ignored)
+	s.setupRules(context.Background())
+	require.NotNil(t, s.rules)
 
-	_, err := s.exclusions.Import(nil, nil)
+	_, err := s.rules.Import(nil, nil)
 	require.NoError(t, err)
 
 	return s
@@ -33,21 +30,21 @@ func TestRulesStatusReportsEveryCombination(t *testing.T) {
 	s := rulesStatusServer(t)
 	ctx := context.Background()
 
-	for _, r := range []exclusion.Rule{
+	for _, r := range []rules.Rule{
 		{Pattern: "node_modules/"},                               // global, broad
 		{Source: "/Users/me", Pattern: "/Config/settings.cache"}, // source, exact
 		{Source: "/Users/me", Pattern: "/Shared/both.txt"},       // source, exact -- also ignored below
 	} {
-		_, _, err := s.exclusions.Add(r)
+		_, _, err := s.rules.Add(r)
 		require.NoError(t, err)
 	}
 
-	for _, r := range []ignoreerr.Rule{
-		{Pattern: "*.log"}, // global, broad
-		{Source: "/Users/me", Pattern: "/Notes/private.db"}, // source, exact
-		{Source: "/Users/me", Pattern: "/Shared/both.txt"},  // source, exact -- also excluded above
+	for _, r := range []rules.Rule{
+		{Type: rules.RuleIgnore, Pattern: "*.log"},                                  // global, broad
+		{Source: "/Users/me", Type: rules.RuleIgnore, Pattern: "/Notes/private.db"}, // source, exact
+		{Source: "/Users/me", Type: rules.RuleIgnore, Pattern: "/Shared/both.txt"},  // source, exact -- also excluded above
 	} {
-		_, err := s.ignored.Add(r)
+		_, _, err := s.rules.Add(r)
 		require.NoError(t, err)
 	}
 

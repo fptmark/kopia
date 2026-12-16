@@ -406,6 +406,17 @@ func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Contro
 
 		userLog(ctx).Debugf("created snapshot %v", snapshotID)
 
+		// manifest.IncompleteReason set (canceled mid-upload, or any other reason the uploader stopped
+		// early) means u.Upload only got as far as a checkpoint, not a finished snapshot -- it still
+		// returns (manifest, nil error) so a long upload's progress isn't lost on cancellation, but that
+		// must not read as a successful run. Returning an error here (instead of falling through to the
+		// plain "return nil" below) is what makes the task end CANCELED/FAILED rather than SUCCESS, so
+		// emitSnapshotSuccess doesn't fire, lastAttemptFailed and the health checks pick it up, and
+		// lastCompleteSnapshot (not this checkpoint) stays what the GUI and Verify key off of.
+		if manifest.IncompleteReason != "" {
+			return errors.Errorf("snapshot did not complete (%s)", manifest.IncompleteReason)
+		}
+
 		return nil
 	})
 }

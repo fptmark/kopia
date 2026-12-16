@@ -24,8 +24,8 @@ import (
 func TestRepoScopedTaskHistoryEndToEnd(t *testing.T) {
 	s, h, dir := newHistoryServer(t)
 	s.options.LocalStateDir = dir
-	s.setupIgnoredErrors(context.Background())
-	require.NotNil(t, s.ignored)
+	s.setupRules(context.Background())
+	require.NotNil(t, s.rules)
 
 	const (
 		repoAID = "repo-a"

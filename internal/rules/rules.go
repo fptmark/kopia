@@ -1,0 +1,1229 @@
+// Package rules keeps the Backup Rules: what gets left out of a backup (Exclude), what is kept in despite
+// a broader Exclude above it (Include), and which read errors are not worth reporting (Ignore errors). The
+// first two are written into Kopia's policies (see the server's exclusions code); Ignore errors never
+// touches a policy -- it only hides matching errors from failure counts and notifications, the error stays
+// in the snapshot record and nothing about what gets backed up changes. All three share one store, one id
+// space and one ordering model, because the GUI shows them as one reusable ordered list at every level.
+//
+// A rule lives in exactly one bucket: Global (Source=="" , RepoID==""), a Source (Source==path,
+// RepoID==""), or a Target override (Source==path, RepoID==repo id). Order is scoped to its own bucket --
+// it is the position the GUI's move-up/down acts on, not a file-wide ordering, and Exclude/Include/Ignore
+// rows interleave freely within one bucket's list exactly as the GUI shows them. Resolving what actually
+// applies to one (source, repo) pair -- the recursive target-then-source-then-global composition, each
+// level optionally "respecting" (inheriting) the one above -- is the server package's job (exclusions.go:
+// resolveEffectiveRules), not this package's: this package only stores rules and says what a pattern
+// matches, exactly as it did before Target levels and Ignore errors existed.
+package rules
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pkg/errors"
+
+	"github.com/kopia/kopia/internal/atomicfile"
+)
+
+// RuleType says what a rule does.
+type RuleType string
+
+const (
+	RuleExclude RuleType = "exclude" // leaves a file out of the backup
+	RuleInclude RuleType = "include" // keeps a file in despite a broader Exclude above it
+	RuleIgnore  RuleType = "ignore"  // hides a matching read error from failure counts; never touches policy
+)
+
+// ErrorKind classifies which read error an Ignore rule suppresses. Empty matches every kind. Irrelevant
+// (always empty) for Exclude/Include rows.
+type ErrorKind string
+
+const (
+	ErrorPermission ErrorKind = "permission" // operation not permitted, permission denied
+	ErrorMissing    ErrorKind = "missing"    // the file went away while it was being read
+	ErrorBusy       ErrorKind = "busy"       // resource busy, locked
+	ErrorOther      ErrorKind = "other"
+)
+
+// Kinds lists the kinds an Ignore rule may name.
+var Kinds = []ErrorKind{ErrorPermission, ErrorMissing, ErrorBusy, ErrorOther} //nolint:gochecknoglobals
+
+// KindOf classifies an error message.
+func KindOf(msg string) ErrorKind {
+	m := strings.ToLower(msg)
+
+	switch {
+	case strings.Contains(m, "operation not permitted"), strings.Contains(m, "permission denied"):
+		return ErrorPermission
+	case strings.Contains(m, "no such file"), strings.Contains(m, "not found"):
+		return ErrorMissing
+	case strings.Contains(m, "resource busy"), strings.Contains(m, "text file busy"), strings.Contains(m, "locked"):
+		return ErrorBusy
+	default:
+		return ErrorOther
+	}
+}
+
+func validKind(k ErrorKind) bool {
+	if k == "" {
+		return true
+	}
+
+	for _, v := range Kinds {
+		if v == k {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Where a rule came from.
+const (
+	AddedManual  = "manual"  // typed on the Backup Rules page
+	AddedCompare = "compare" // from the snapshot compare page
+	AddedFailed  = "failed"  // from the failed-files dialog
+	AddedImport  = "import"  // read from the policies (or the pre-unification files) when first set up
+)
+
+// Rule is one entry in the ordered list of one bucket. Source is the folder of the snapshot source it
+// belongs to; empty means Global. RepoID is empty for Global and Source rows; set, it names a Target
+// override -- a Source-level row restricted to, and overriding for, one repo. Pattern is gitignore-style,
+// in the house syntax internal/rules uses (never a literal leading '!': Type says Include, not the text).
+type Rule struct {
+	ID      string   `json:"id"`
+	Source  string   `json:"source"`
+	RepoID  string   `json:"repoId,omitempty"`
+	Type    RuleType `json:"type"` // zero value reads as RuleExclude -- rows written before this field existed are exclude rules
+	Pattern string   `json:"pattern"`
+
+	// Order is this rule's position within its own bucket (Source, RepoID) -- see EffectiveType and the
+	// package doc. Add assigns max(Order in bucket)+1; Move swaps Order with the row adjacent in the
+	// bucket's Order-sorted sequence. Nothing relies on storage/slice position.
+	Order int `json:"order"`
+
+	// Ignore-errors-only; zero value for Exclude/Include.
+	Kind    ErrorKind  `json:"kind,omitempty"`
+	Expires *time.Time `json:"expires,omitempty"`
+
+	AddedAt *time.Time `json:"addedAt,omitempty"`
+	AddedBy string     `json:"addedBy,omitempty"`
+	Note    string     `json:"note,omitempty"`
+}
+
+// EffectiveType returns Type, reading the zero value as RuleExclude.
+func (r Rule) EffectiveType() RuleType {
+	if r.Type == "" {
+		return RuleExclude
+	}
+
+	return r.Type
+}
+
+// Global reports whether the rule applies to every source (no Source, and so no RepoID either).
+func (r Rule) Global() bool { return r.Source == "" }
+
+// Expired reports whether an Ignore rule has stopped applying. Always false for Exclude/Include, which
+// have no Expires.
+func (r Rule) Expired(now time.Time) bool {
+	return r.Expires != nil && !now.Before(*r.Expires)
+}
+
+// Matches reports whether an Ignore rule hides an error of the given source folder, relative path and
+// message. Kind still gates this, since it only means anything once a real error with that kind has
+// happened.
+func (r Rule) Matches(source, relPath, msg string, now time.Time) bool {
+	if r.EffectiveType() != RuleIgnore || r.Expired(now) {
+		return false
+	}
+
+	if r.Source != "" && strings.TrimRight(source, "/") != r.Source {
+		return false
+	}
+
+	if r.Kind != "" && KindOf(msg) != r.Kind {
+		return false
+	}
+
+	m, err := NewMatcher(r.Pattern)
+	if err != nil {
+		return false
+	}
+
+	return m.Reaches(strings.Trim(relPath, "/"), false) || m.Reaches(strings.Trim(relPath, "/"), true)
+}
+
+// RemovedRule is a rule that was taken away, kept so that the history can be seen and it can be restored.
+type RemovedRule struct {
+	Rule
+
+	RemovedAt time.Time `json:"removedAt"`
+}
+
+type fileContent struct {
+	Version    int        `json:"version"`
+	ImportedAt *time.Time `json:"importedAt,omitempty"`
+	// ReconciledAt is when the rules were last written into the policies. Until then the policies are
+	// expected to differ from the rules (nothing has been applied), which is not a problem to alert about.
+	ReconciledAt *time.Time    `json:"reconciledAt,omitempty"`
+	Rules        []Rule        `json:"rules"`
+	Removed      []RemovedRule `json:"removed,omitempty"`
+	// RespectUpstream holds, per bucket (scopeKey), whether that bucket appends its upstream's resolved
+	// rows after its own. Absent means true -- a bucket that never touches this setting behaves exactly as
+	// it always did (always inherits).
+	RespectUpstream map[string]bool `json:"respectUpstream,omitempty"`
+}
+
+// Store keeps the rules in a file.
+type Store struct {
+	file string
+	now  func() time.Time
+
+	mu       sync.RWMutex
+	content  fileContent
+	existing bool
+}
+
+const fileVersion = 1
+
+// fileName is the unified rules file, next to the other small per-server JSON files under LocalStateDir.
+const fileName = "rules.json"
+
+// Open reads the unified rules file from dir. If it doesn't exist yet but either of the two files this
+// package replaces does (exclusion-rules.json, ignored-errors.json), it migrates them into the unified
+// file once -- this machine is the only deployment, so this is a direct one-shot rewrite, not an ongoing
+// dual-format reader: the old files are deleted once the migration is written.
+func Open(dir string, now func() time.Time) (*Store, error) {
+	if dir == "" {
+		return &Store{now: now, content: fileContent{Version: fileVersion}}, nil
+	}
+
+	file := filepath.Join(dir, fileName)
+	s := &Store{file: file, now: now, content: fileContent{Version: fileVersion}}
+
+	b, err := os.ReadFile(file) //nolint:gosec
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(b, &s.content); err != nil {
+			return nil, errors.Wrap(err, "unable to parse the rules file")
+		}
+
+		s.existing = true
+
+		return s, nil
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, errors.Wrap(err, "unable to read the rules file")
+	}
+
+	if err := s.migrateOldFiles(dir); err != nil {
+		return nil, err
+	}
+
+	return s, nil
+}
+
+func (s *Store) save() error {
+	if s.content.Version == 0 {
+		s.content.Version = fileVersion
+	}
+
+	b, err := json.MarshalIndent(s.content, "", "  ")
+	if err != nil {
+		return errors.Wrap(err, "unable to encode the rules")
+	}
+
+	s.existing = true
+
+	return errors.Wrap(atomicfile.Write(s.file, bytes.NewReader(append(b, '\n'))), "unable to write the rules")
+}
+
+// Imported reports whether the rules have been set up from the existing policies.
+func (s *Store) Imported() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.content.ImportedAt != nil
+}
+
+// Reconciled reports whether the rules have ever been written into the policies.
+func (s *Store) Reconciled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.content.ReconciledAt != nil
+}
+
+// MarkReconciled records that the rules were written into the policies now.
+func (s *Store) MarkReconciled() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now()
+	old := s.content.ReconciledAt
+	s.content.ReconciledAt = &now
+
+	if err := s.save(); err != nil {
+		s.content.ReconciledAt = old
+		return err
+	}
+
+	return nil
+}
+
+// ValidatePattern checks a pattern and returns it trimmed.
+func ValidatePattern(p string) (string, error) {
+	p = strings.TrimSpace(p)
+
+	switch {
+	case p == "":
+		return "", errors.New("the pattern is empty")
+	case strings.ContainsAny(p, "\r\n"):
+		return "", errors.New("a pattern is one line")
+	case strings.HasPrefix(p, "#"):
+		return "", errors.New("a pattern cannot start with # (that is a comment); write \\# to match a file that does")
+	case strings.HasPrefix(p, "!"):
+		return "", errors.New("a pattern cannot start with ! (use the Include type instead of writing negation)")
+	}
+
+	return p, nil
+}
+
+// NormalizeSource trims a source folder.
+func NormalizeSource(src string) string {
+	src = strings.TrimSpace(src)
+	if len(src) > 1 {
+		src = strings.TrimRight(src, "/")
+	}
+
+	return src
+}
+
+// scopeKey is the RespectUpstream map key for a bucket: "" for Global, "source:<p>" for a Source, and
+// "target:<p>:<id>" for a Target override.
+func scopeKey(source, repoID string) string {
+	switch {
+	case source == "":
+		return ""
+	case repoID == "":
+		return "source:" + source
+	default:
+		return "target:" + source + ":" + repoID
+	}
+}
+
+func newID() (string, error) {
+	id := make([]byte, 6)
+	if _, err := rand.Read(id); err != nil {
+		return "", errors.Wrap(err, "unable to create a rule id")
+	}
+
+	return hex.EncodeToString(id), nil
+}
+
+func sortRules(rs []Rule) {
+	sort.SliceStable(rs, func(i, j int) bool {
+		if rs[i].Global() != rs[j].Global() {
+			return rs[i].Global()
+		}
+
+		if rs[i].Source != rs[j].Source {
+			return rs[i].Source < rs[j].Source
+		}
+
+		if rs[i].RepoID != rs[j].RepoID {
+			return rs[i].RepoID < rs[j].RepoID
+		}
+
+		return rs[i].Order < rs[j].Order
+	})
+}
+
+// Rules returns every rule, grouped by bucket (Global first, then by Source, then by RepoID), each bucket
+// in its own Order.
+func (s *Store) Rules() []Rule {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := append([]Rule{}, s.content.Rules...)
+	sortRules(out)
+
+	return out
+}
+
+// Removed returns the rules that were taken away, newest first.
+func (s *Store) Removed() []RemovedRule {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := append([]RemovedRule{}, s.content.Removed...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].RemovedAt.After(out[j].RemovedAt) })
+
+	return out
+}
+
+// BucketRules returns one bucket's rules, in Order, optionally filtered to the given types (no types =
+// every type).
+func (s *Store) BucketRules(source, repoID string, types ...RuleType) []Rule {
+	source = NormalizeSource(source)
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.bucketRulesLocked(source, repoID, types...)
+}
+
+func (s *Store) bucketRulesLocked(source, repoID string, types ...RuleType) []Rule {
+	keep := func(RuleType) bool { return true }
+	if len(types) > 0 {
+		want := map[RuleType]bool{}
+		for _, t := range types {
+			want[t] = true
+		}
+
+		keep = func(t RuleType) bool { return want[t] }
+	}
+
+	var out []Rule
+
+	for _, r := range s.content.Rules {
+		if r.Source == source && r.RepoID == repoID && keep(r.EffectiveType()) {
+			out = append(out, r)
+		}
+	}
+
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Order < out[j].Order })
+
+	return out
+}
+
+func (s *Store) nextOrderLocked(source, repoID string) int {
+	max := -1
+
+	for _, r := range s.content.Rules {
+		if r.Source == source && r.RepoID == repoID && r.Order > max {
+			max = r.Order
+		}
+	}
+
+	return max + 1
+}
+
+// dedupKey is what Add/Edit/Restore treat as "the same rule" within one bucket -- type-aware, so an
+// Exclude and an Include with identical pattern text are different rows, and (for Ignore) also kind- and
+// not-expired-aware, matching the pre-unification ignoreerr semantics.
+func dedupKey(r Rule, now time.Time) (key string, ok bool) {
+	if r.EffectiveType() == RuleIgnore && r.Expired(now) {
+		return "", false
+	}
+
+	return string(r.EffectiveType()) + "\x00" + string(r.Kind) + "\x00" + r.Pattern, true
+}
+
+// Add stores a rule, assigning it the next Order in its bucket. Adding one that already exists in that
+// bucket (same type, same pattern, and for Ignore the same kind and not expired) returns the existing rule.
+func (s *Store) Add(r Rule) (Rule, bool, error) {
+	p, err := ValidatePattern(r.Pattern)
+	if err != nil {
+		return Rule{}, false, err
+	}
+
+	r.Pattern = p
+	r.Source = NormalizeSource(r.Source)
+	r.Type = r.EffectiveType()
+
+	if r.Type == RuleIgnore {
+		if r.RepoID != "" {
+			return Rule{}, false, errors.New("ignore-errors rules cannot be target-specific")
+		}
+
+		if !validKind(r.Kind) {
+			return Rule{}, false, errors.Errorf("unknown error kind %q", r.Kind)
+		}
+	} else {
+		r.Kind, r.Expires = "", nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now()
+	wantKey, _ := dedupKey(r, now)
+
+	for _, o := range s.content.Rules {
+		if o.Source != r.Source || o.RepoID != r.RepoID {
+			continue
+		}
+
+		if k, ok := dedupKey(o, now); ok && k == wantKey {
+			return o, false, nil
+		}
+	}
+
+	if r.ID, err = newID(); err != nil {
+		return Rule{}, false, err
+	}
+
+	r.Order = s.nextOrderLocked(r.Source, r.RepoID)
+
+	if r.AddedBy == "" {
+		r.AddedBy = AddedManual
+	}
+
+	if r.AddedBy != AddedImport {
+		t := now
+		r.AddedAt = &t
+	}
+
+	s.content.Rules = append(s.content.Rules, r)
+
+	if err := s.save(); err != nil {
+		s.content.Rules = s.content.Rules[:len(s.content.Rules)-1]
+		return Rule{}, false, err
+	}
+
+	return r, true, nil
+}
+
+// Edit sets an existing rule's Pattern/Type/Kind/Expires to exactly the given values (ID, Source, RepoID,
+// AddedAt and AddedBy are untouched) and returns it; ok is false when no rule has id. Source/RepoID are not
+// editable here -- re-homing a rule to a different level/target is remove-then-add, not a correction.
+// expiresDays<=0 clears Expires (Ignore only); >0 sets it that many days from now. Refuses a result that
+// would collide with a different rule already at the same dedup key.
+func (s *Store) Edit(id, pattern string, t RuleType, kind ErrorKind, expiresDays int) (Rule, bool, error) {
+	p, err := ValidatePattern(pattern)
+	if err != nil {
+		return Rule{}, false, err
+	}
+
+	if t == "" {
+		t = RuleExclude
+	}
+
+	if t == RuleIgnore && !validKind(kind) {
+		return Rule{}, false, errors.Errorf("unknown error kind %q", kind)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+
+	for i, r := range s.content.Rules {
+		if r.ID == id {
+			idx = i
+		}
+	}
+
+	if idx == -1 {
+		return Rule{}, false, nil
+	}
+
+	if t == RuleIgnore && s.content.Rules[idx].RepoID != "" {
+		return Rule{}, false, errors.New("ignore-errors rules cannot be target-specific")
+	}
+
+	now := s.now()
+	candidate := s.content.Rules[idx]
+	candidate.Pattern, candidate.Type, candidate.Kind = p, t, ""
+
+	if t == RuleIgnore {
+		candidate.Kind = kind
+
+		if expiresDays > 0 {
+			exp := now.Add(time.Duration(expiresDays) * 24 * time.Hour) //nolint:mnd
+			candidate.Expires = &exp
+		} else {
+			candidate.Expires = nil
+		}
+	} else {
+		candidate.Expires = nil
+	}
+
+	wantKey, _ := dedupKey(candidate, now)
+
+	for i, r := range s.content.Rules {
+		if i == idx || r.Source != candidate.Source || r.RepoID != candidate.RepoID {
+			continue
+		}
+
+		if k, ok := dedupKey(r, now); ok && k == wantKey {
+			return Rule{}, false, errors.Errorf("%q is already a rule for this bucket", p)
+		}
+	}
+
+	old := s.content.Rules[idx]
+	s.content.Rules[idx] = candidate
+
+	if err := s.save(); err != nil {
+		s.content.Rules[idx] = old
+		return Rule{}, false, err
+	}
+
+	return s.content.Rules[idx], true, nil
+}
+
+// Remove takes a rule away, keeping a record of it so it can be seen and restored.
+func (s *Store) Remove(id string) (Rule, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i, r := range s.content.Rules {
+		if r.ID != id {
+			continue
+		}
+
+		oldRules, oldRemoved := s.content.Rules, s.content.Removed
+
+		s.content.Rules = append(append([]Rule{}, oldRules[:i]...), oldRules[i+1:]...)
+		s.content.Removed = append(append([]RemovedRule{}, oldRemoved...), RemovedRule{Rule: r, RemovedAt: s.now()})
+
+		if err := s.save(); err != nil {
+			s.content.Rules, s.content.Removed = oldRules, oldRemoved
+			return Rule{}, false, err
+		}
+
+		return r, true, nil
+	}
+
+	return Rule{}, false, nil
+}
+
+// Restore re-adds a removed rule's id into the given bucket (which the caller has already decided is still
+// valid -- this package has no idea whether a source or repo assignment still exists, see the server
+// package's restoreRule), at the end of that bucket's Order. A rule already present there (same dedup key)
+// is left as-is and returned instead of creating a duplicate.
+func (s *Store) Restore(id, source, repoID string) (Rule, bool, error) {
+	source = NormalizeSource(source)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+
+	for i, r := range s.content.Removed {
+		if r.ID == id {
+			idx = i
+		}
+	}
+
+	if idx == -1 {
+		return Rule{}, false, nil
+	}
+
+	removed := s.content.Removed[idx]
+	r := removed.Rule
+	r.Source, r.RepoID = source, repoID
+
+	now := s.now()
+	wantKey, _ := dedupKey(r, now)
+
+	for _, o := range s.content.Rules {
+		if o.Source == r.Source && o.RepoID == r.RepoID {
+			if k, ok := dedupKey(o, now); ok && k == wantKey {
+				oldRemoved := s.content.Removed
+				s.content.Removed = append(append([]RemovedRule{}, oldRemoved[:idx]...), oldRemoved[idx+1:]...)
+
+				if err := s.save(); err != nil {
+					s.content.Removed = oldRemoved
+					return Rule{}, false, err
+				}
+
+				return o, true, nil
+			}
+		}
+	}
+
+	r.Order = s.nextOrderLocked(r.Source, r.RepoID)
+
+	oldRules, oldRemoved := s.content.Rules, s.content.Removed
+	s.content.Rules = append(append([]Rule{}, oldRules...), r)
+	s.content.Removed = append(append([]RemovedRule{}, oldRemoved[:idx]...), oldRemoved[idx+1:]...)
+
+	if err := s.save(); err != nil {
+		s.content.Rules, s.content.Removed = oldRules, oldRemoved
+		return Rule{}, false, err
+	}
+
+	return r, true, nil
+}
+
+// Move swaps a rule's Order with the row adjacent to it in its own bucket's Order-sorted sequence (not
+// adjacent raw Order values, which can have gaps after a Restore). dir<0 moves it up (earlier), dir>0 moves
+// it down (later). ok is false when the rule doesn't exist or is already at that end of its bucket.
+func (s *Store) Move(id string, dir int) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var target *Rule
+
+	for i := range s.content.Rules {
+		if s.content.Rules[i].ID == id {
+			target = &s.content.Rules[i]
+		}
+	}
+
+	if target == nil {
+		return false, nil
+	}
+
+	bucket := s.bucketRulesLocked(target.Source, target.RepoID)
+
+	pos := -1
+
+	for i, r := range bucket {
+		if r.ID == id {
+			pos = i
+		}
+	}
+
+	neighborPos := pos
+	if dir < 0 {
+		neighborPos--
+	} else {
+		neighborPos++
+	}
+
+	if neighborPos < 0 || neighborPos >= len(bucket) {
+		return false, nil
+	}
+
+	neighborID := bucket[neighborPos].ID
+
+	var neighbor *Rule
+
+	for i := range s.content.Rules {
+		if s.content.Rules[i].ID == neighborID {
+			neighbor = &s.content.Rules[i]
+		}
+	}
+
+	oldTargetOrder, oldNeighborOrder := target.Order, neighbor.Order
+	target.Order, neighbor.Order = oldNeighborOrder, oldTargetOrder
+
+	if err := s.save(); err != nil {
+		target.Order, neighbor.Order = oldTargetOrder, oldNeighborOrder
+		return false, err
+	}
+
+	return true, nil
+}
+
+// RespectsUpstream reports whether a bucket appends its upstream's resolved rows after its own. Default
+// true.
+func (s *Store) RespectsUpstream(source, repoID string) bool {
+	source = NormalizeSource(source)
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	v, ok := s.content.RespectUpstream[scopeKey(source, repoID)]
+	if !ok {
+		return true
+	}
+
+	return v
+}
+
+// SetRespectsUpstream records whether a bucket appends its upstream's resolved rows after its own.
+func (s *Store) SetRespectsUpstream(source, repoID string, v bool) error {
+	source = NormalizeSource(source)
+	key := scopeKey(source, repoID)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	old, had := s.content.RespectUpstream[key]
+
+	if s.content.RespectUpstream == nil {
+		s.content.RespectUpstream = map[string]bool{}
+	}
+
+	s.content.RespectUpstream[key] = v
+
+	if err := s.save(); err != nil {
+		if had {
+			s.content.RespectUpstream[key] = old
+		} else {
+			delete(s.content.RespectUpstream, key)
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+// Import sets up Exclude rules from patterns that already exist in policies: global patterns, and per
+// source. Only does anything once; the date of these rules is unknown. Unrelated to migrateOldFiles, which
+// runs once on first Open and only when this package's own predecessor files exist.
+func (s *Store) Import(global []string, bySource map[string][]string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.content.ImportedAt != nil {
+		return 0, nil
+	}
+
+	have := map[string]bool{}
+	for _, r := range s.content.Rules {
+		have[r.Source+"\x00"+r.Pattern] = true
+	}
+
+	oldRules := s.content.Rules
+	added := 0
+
+	add := func(source, pattern string) error {
+		p, err := ValidatePattern(pattern)
+		if err != nil || have[source+"\x00"+p] {
+			return nil //nolint:nilerr // a pattern that cannot be a rule is left in the policy, where it is
+		}
+
+		id, err := newID()
+		if err != nil {
+			return err
+		}
+
+		have[source+"\x00"+p] = true
+		order := s.nextOrderLocked(source, "")
+		added++
+		s.content.Rules = append(s.content.Rules, Rule{ID: id, Source: source, Type: RuleExclude, Pattern: p, Order: order, AddedBy: AddedImport})
+
+		return nil
+	}
+
+	for _, p := range global {
+		if err := add("", p); err != nil {
+			s.content.Rules = oldRules
+			return 0, err
+		}
+	}
+
+	globalSet := toSet(global)
+
+	for src, ps := range bySource {
+		for _, p := range ps {
+			// a source pattern the global set already has is the same rule
+			if globalSet[p] {
+				continue
+			}
+
+			if err := add(NormalizeSource(src), p); err != nil {
+				s.content.Rules = oldRules
+				return 0, err
+			}
+		}
+	}
+
+	now := s.now()
+	s.content.ImportedAt = &now
+
+	if err := s.save(); err != nil {
+		s.content.Rules, s.content.ImportedAt = oldRules, nil
+		return 0, err
+	}
+
+	return added, nil
+}
+
+func toSet(ps []string) map[string]bool {
+	m := make(map[string]bool, len(ps))
+	for _, p := range ps {
+		m[p] = true
+	}
+
+	return m
+}
+
+// GlobalPatterns returns the Exclude/Include patterns of the Global bucket, sorted.
+func (s *Store) GlobalPatterns() []string {
+	return s.patterns(func(r Rule) bool { return r.Global() && r.EffectiveType() != RuleIgnore })
+}
+
+// SourcePatterns returns the Exclude/Include patterns that belong to one source's own bucket only, sorted.
+func (s *Store) SourcePatterns(source string) []string {
+	source = NormalizeSource(source)
+
+	return s.patterns(func(r Rule) bool {
+		return !r.Global() && r.RepoID == "" && r.Source == source && r.EffectiveType() != RuleIgnore
+	})
+}
+
+func (s *Store) patterns(keep func(Rule) bool) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var out []string
+
+	for _, r := range s.content.Rules {
+		if keep(r) {
+			out = append(out, r.Pattern)
+		}
+	}
+
+	return Unique(out)
+}
+
+// NetRule is an Exclude/Include pattern that applies to a source (Global ∪ that source's own bucket, never
+// a Target override), and where it comes from. Pre-dates Target levels; kept for the existing "Net rules"
+// GUI view and its API, which this slice doesn't change the shape of.
+type NetRule struct {
+	Pattern string   `json:"pattern"`
+	Type    RuleType `json:"type"`
+	// From is "global", "source", or "both" when the same (pattern, type) is in both.
+	From    string     `json:"from"`
+	RuleIDs []string   `json:"ruleIds"`
+	AddedAt *time.Time `json:"addedAt,omitempty"`
+	AddedBy string     `json:"addedBy"`
+}
+
+// Net returns the Exclude/Include rules that apply to a source: the global rules and the source's own, one
+// row per (pattern, type).
+func (s *Store) Net(source string) []NetRule {
+	source = NormalizeSource(source)
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	byKey := map[string]*NetRule{}
+
+	for _, r := range s.content.Rules {
+		t := r.EffectiveType()
+		if t == RuleIgnore || r.RepoID != "" || (!r.Global() && r.Source != source) {
+			continue
+		}
+
+		from := "source"
+		if r.Global() {
+			from = "global"
+		}
+
+		key := string(t) + "\x00" + r.Pattern
+
+		n := byKey[key]
+		if n == nil {
+			n = &NetRule{Pattern: r.Pattern, Type: t, From: from, AddedAt: r.AddedAt, AddedBy: r.AddedBy}
+			byKey[key] = n
+		} else if n.From != from {
+			n.From = "both"
+		}
+
+		n.RuleIDs = append(n.RuleIDs, r.ID)
+	}
+
+	out := make([]NetRule, 0, len(byKey))
+	for _, n := range byKey {
+		out = append(out, *n)
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pattern != out[j].Pattern {
+			return out[i].Pattern < out[j].Pattern
+		}
+
+		return out[i].Type < out[j].Type
+	})
+
+	return out
+}
+
+// NetPatterns returns the Exclude/Include patterns that apply to a source, sorted (Include patterns as
+// plain text -- ToKopiaLines, not this, is what adds the "!" for Kopia).
+func (s *Store) NetPatterns(source string) []string {
+	var out []string
+	for _, n := range s.Net(source) {
+		out = append(out, n.Pattern)
+	}
+
+	return out
+}
+
+// Unique returns the patterns once each, sorted.
+func Unique(ps []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+
+	for _, p := range ps {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+
+	sort.Strings(out)
+
+	return out
+}
+
+// SameSet reports whether two lists hold the same patterns, ignoring order and repeats. Only meaningful for
+// an unordered comparison (e.g. "has this pattern text been added at all") -- never use this to compare
+// what should be WRITTEN to a policy, since that is order-sensitive (see ToKopiaLines).
+func SameSet(a, b []string) bool {
+	x, y := Unique(a), Unique(b)
+	if len(x) != len(y) {
+		return false
+	}
+
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Difference returns what is in a and not in b, sorted.
+func Difference(a, b []string) []string {
+	in := toSet(b)
+	out := []string{}
+
+	for _, p := range Unique(a) {
+		if !in[p] {
+			out = append(out, p)
+		}
+	}
+
+	return out
+}
+
+// Failure is one error of a snapshot.
+type Failure struct {
+	Path  string
+	Error string
+}
+
+// Ignored reports whether an active Ignore rule hides the error.
+func (s *Store) Ignored(source, p, msg string) bool {
+	if s == nil {
+		return false
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	now := s.now()
+
+	for _, r := range s.content.Rules {
+		if r.Matches(source, p, msg, now) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Covered says, for each failure, whether an Ignore rule hides it, and how many are hidden. The one place
+// that decides what counts as ignored, for every view and check that reports failed files.
+func (s *Store) Covered(source string, fs []Failure) ([]bool, int) {
+	out := make([]bool, len(fs))
+	n := 0
+
+	for i, f := range fs {
+		if s.Ignored(source, f.Path, f.Error) {
+			out[i] = true
+			n++
+		}
+	}
+
+	return out, n
+}
+
+// CountIgnored says how many of the failures are hidden.
+func (s *Store) CountIgnored(source string, fs []Failure) int {
+	_, n := s.Covered(source, fs)
+	return n
+}
+
+// CoveringIgnore reports every active Ignore rule covering path (by reach, regardless of Kind), for a
+// status lookup on an object that hasn't necessarily failed. exact is true when at least one of them is an
+// exact, anchored match for this one object.
+func (s *Store) CoveringIgnore(source, path string, isDir bool) (ruleIDs []string, exact bool, ok bool) {
+	if s == nil {
+		return nil, false, false
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	now := s.now()
+
+	for _, r := range s.content.Rules {
+		if r.EffectiveType() != RuleIgnore || r.Expired(now) {
+			continue
+		}
+
+		if r.Source != "" && strings.TrimRight(source, "/") != r.Source {
+			continue
+		}
+
+		m, err := NewMatcher(r.Pattern)
+		if err != nil {
+			continue
+		}
+
+		rel := strings.Trim(path, "/")
+		if !m.Reaches(rel, isDir) {
+			continue
+		}
+
+		literal := "/" + EscapeLiteral(rel)
+		if isDir {
+			literal += "/"
+		}
+
+		ex := !HasWildcard(r.Pattern) && r.Pattern == literal
+
+		ruleIDs = append(ruleIDs, r.ID)
+		exact = exact || ex
+	}
+
+	return ruleIDs, exact, len(ruleIDs) > 0
+}
+
+// migrateOldFiles is the one-shot rewrite from this package's two predecessors (exclusion-rules.json,
+// ignored-errors.json) into the unified file. Safe with either, both, or neither present. Deletes the old
+// files once the new one is written -- no dual-read code path is kept afterward.
+func (s *Store) migrateOldFiles(dir string) error {
+	oldExclusions := filepath.Join(dir, "exclusion-rules.json")
+	oldIgnored := filepath.Join(dir, "ignored-errors.json")
+
+	var haveExclusions, haveIgnored bool
+
+	if b, err := os.ReadFile(oldExclusions); err == nil { //nolint:gosec
+		var c struct {
+			Version      int                      `json:"version"`
+			ImportedAt   *time.Time               `json:"importedAt,omitempty"`
+			ReconciledAt *time.Time               `json:"reconciledAt,omitempty"`
+			Rules        []legacyExclusionRule    `json:"rules"`
+			Removed      []legacyExclusionRemoved `json:"removed,omitempty"`
+		}
+
+		if err := json.Unmarshal(b, &c); err != nil {
+			return errors.Wrap(err, "unable to parse exclusion-rules.json for migration")
+		}
+
+		s.content.ImportedAt, s.content.ReconciledAt = c.ImportedAt, c.ReconciledAt
+
+		orders := map[string]int{}
+
+		for _, lr := range c.Rules {
+			pattern := lr.Pattern
+
+			// exclusion-rules.json's own one-time anchoring migration (its fileVersion 2) rewrote a
+			// pattern that relied on Kopia's "a slash in the middle also roots it" rule into the same
+			// meaning spelled out with an explicit leading '/', so the house rule ("only a leading slash
+			// anchors") doesn't silently reinterpret it. A file whose migration never ran (Version < 2)
+			// still needs that rewrite now, since this is the last time anything reads its raw patterns.
+			if c.Version < 2 && ToKopiaSyntax(pattern) != pattern {
+				pattern = "/" + pattern
+			}
+
+			key := lr.Source
+			r := Rule{ID: lr.ID, Source: lr.Source, Type: RuleExclude, Pattern: pattern, Order: orders[key], AddedAt: lr.AddedAt, AddedBy: lr.AddedBy, Note: lr.Note}
+			orders[key]++
+			s.content.Rules = append(s.content.Rules, r)
+		}
+
+		for _, lr := range c.Removed {
+			s.content.Removed = append(s.content.Removed, RemovedRule{
+				Rule:      Rule{ID: lr.ID, Source: lr.Source, Type: RuleExclude, Pattern: lr.Pattern, AddedAt: lr.AddedAt, AddedBy: lr.AddedBy, Note: lr.Note},
+				RemovedAt: lr.RemovedAt,
+			})
+		}
+
+		haveExclusions = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return errors.Wrap(err, "unable to read exclusion-rules.json for migration")
+	}
+
+	if b, err := os.ReadFile(oldIgnored); err == nil { //nolint:gosec
+		var c struct {
+			Rules []legacyIgnoreRule `json:"rules"`
+		}
+
+		if err := json.Unmarshal(b, &c); err != nil {
+			return errors.Wrap(err, "unable to parse ignored-errors.json for migration")
+		}
+
+		orders := map[string]int{}
+
+		for _, lr := range c.Rules {
+			pattern := lr.Pattern
+			if pattern == "" {
+				// pre-Pattern shape: a folder/file Scope + relative Path, migrated the same way
+				// ignoreerr.Open used to, once, before this package existed.
+				switch lr.Scope {
+				case "folder":
+					if lr.Path == "" {
+						pattern = "*"
+					} else {
+						pattern = "/" + lr.Path + "/"
+					}
+				default:
+					pattern = "/" + lr.Path
+				}
+			}
+
+			key := lr.Source
+			created := lr.Created
+			r := Rule{ID: lr.ID, Source: lr.Source, Type: RuleIgnore, Pattern: pattern, Kind: ErrorKind(lr.Kind), Expires: lr.Expires, Order: orders[key], AddedAt: &created, AddedBy: AddedImport}
+			orders[key]++
+			s.content.Rules = append(s.content.Rules, r)
+		}
+
+		haveIgnored = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return errors.Wrap(err, "unable to read ignored-errors.json for migration")
+	}
+
+	if !haveExclusions && !haveIgnored {
+		return nil
+	}
+
+	if err := s.save(); err != nil {
+		return errors.Wrap(err, "unable to write the migrated rules file")
+	}
+
+	if haveExclusions {
+		_ = os.Remove(oldExclusions)
+	}
+
+	if haveIgnored {
+		_ = os.Remove(oldIgnored)
+	}
+
+	return nil
+}
+
+type legacyExclusionRule struct {
+	ID      string     `json:"id"`
+	Source  string     `json:"source"`
+	Pattern string     `json:"pattern"`
+	AddedAt *time.Time `json:"addedAt,omitempty"`
+	AddedBy string     `json:"addedBy"`
+	Note    string     `json:"note,omitempty"`
+}
+
+type legacyExclusionRemoved struct {
+	legacyExclusionRule
+
+	RemovedAt time.Time `json:"removedAt"`
+}
+
+type legacyIgnoreRule struct {
+	ID      string     `json:"id"`
+	Source  string     `json:"source"`
+	Pattern string     `json:"pattern"`
+	Kind    string     `json:"kind,omitempty"`
+	Created time.Time  `json:"created"`
+	Expires *time.Time `json:"expires,omitempty"`
+	Path    string     `json:"path"`
+	Scope   string     `json:"scope"`
+}

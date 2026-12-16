@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/kopia/kopia/internal/clock"
-	"github.com/kopia/kopia/internal/ignoreerr"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/repo/object"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/snapshotfs"
@@ -58,7 +58,7 @@ func handleObjectGet(ctx context.Context, rc requestContext) {
 	if source := rc.queryParam("source"); source != "" && snapshotfs.IsDirectoryID(oid) {
 		if srv, ok := rc.srv.(*Server); ok {
 			if data, err := io.ReadAll(obj); err == nil {
-				http.ServeContent(rc.w, rc.req, fname, mtime, bytes.NewReader(withIgnoredDirectoryFailures(srv.ignored, source, data)))
+				http.ServeContent(rc.w, rc.req, fname, mtime, bytes.NewReader(withIgnoredDirectoryFailures(srv.rules, source, data)))
 				return
 			}
 		}
@@ -69,7 +69,7 @@ func handleObjectGet(ctx context.Context, rc requestContext) {
 
 // withIgnoredDirectoryFailures applies the ignore rules to the failures counted in a directory listing, as the
 // snapshot list does; the listing is returned as it is when it cannot be read or nothing is covered.
-func withIgnoredDirectoryFailures(rules *ignoreerr.Store, source string, data []byte) []byte {
+func withIgnoredDirectoryFailures(store *rules.Store, source string, data []byte) []byte {
 	var dm snapshot.DirManifest
 	if err := json.Unmarshal(data, &dm); err != nil {
 		return data
@@ -78,7 +78,7 @@ func withIgnoredDirectoryFailures(rules *ignoreerr.Store, source string, data []
 	changed := false
 
 	for _, e := range dm.Entries {
-		if sum := withIgnoredFailures(rules, source, e.DirSummary); sum != e.DirSummary {
+		if sum := withIgnoredFailures(store, source, e.DirSummary); sum != e.DirSummary {
 			e.DirSummary = sum
 			changed = true
 		}

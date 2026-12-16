@@ -17,8 +17,8 @@ import (
 
 	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/internal/clock"
-	"github.com/kopia/kopia/internal/ignoreerr"
 	"github.com/kopia/kopia/internal/notifyhub"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/uitask"
@@ -247,7 +247,7 @@ func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manife
 }
 
 // failedFiles counts the files a snapshot could not back up, not counting those hidden by ignore rules.
-func failedFiles(m *snapshot.Manifest, ignored *ignoreerr.Store) int {
+func failedFiles(m *snapshot.Manifest, ignored *rules.Store) int {
 	if m.RootEntry == nil || m.RootEntry.DirSummary == nil {
 		return 0
 	}
@@ -256,14 +256,14 @@ func failedFiles(m *snapshot.Manifest, ignored *ignoreerr.Store) int {
 }
 
 // ignoredFailures counts the recorded failed entries of a snapshot that ignore rules hide.
-func ignoredFailures(ignored *ignoreerr.Store, source string, sum *fs.DirectorySummary) int {
+func ignoredFailures(ignored *rules.Store, source string, sum *fs.DirectorySummary) int {
 	if sum == nil {
 		return 0
 	}
 
-	var fails []ignoreerr.Failure
+	var fails []rules.Failure
 	for _, e := range sum.FailedEntries {
-		fails = append(fails, ignoreerr.Failure{Path: e.EntryPath, Error: e.Error})
+		fails = append(fails, rules.Failure{Path: e.EntryPath, Error: e.Error})
 	}
 
 	return ignored.CountIgnored(source, fails)
@@ -271,7 +271,7 @@ func ignoredFailures(ignored *ignoreerr.Store, source string, sum *fs.DirectoryS
 
 // checkFailedFiles fails when the newest snapshot of a source skipped many files, or many more than the
 // snapshot before it (this is what losing a permission looks like: the snapshot still "succeeds").
-func checkFailedFiles(by map[snapshot.SourceInfo][]*snapshot.Manifest, ignored *ignoreerr.Store) verifyCheck {
+func checkFailedFiles(by map[snapshot.SourceInfo][]*snapshot.Manifest, ignored *rules.Store) verifyCheck {
 	const name = checkFailedFilesName
 
 	var bad []string
@@ -393,7 +393,7 @@ func taskFailureCheck(failures []taskstore.TaskFailure, available bool) (verifyC
 
 // quickChecks are the checks that only read snapshot manifests, plus recentFailures (task history, not a
 // manifest, but already loaded once per run by the caller -- see checkFreshness's zero-manifest wording).
-func quickChecks(now time.Time, ms []*snapshot.Manifest, checkAge bool, limit func(snapshot.SourceInfo) time.Duration, lastRun func(snapshot.SourceInfo) time.Time, ignored *ignoreerr.Store, recentFailures []taskstore.TaskFailure) []verifyCheck {
+func quickChecks(now time.Time, ms []*snapshot.Manifest, checkAge bool, limit func(snapshot.SourceInfo) time.Duration, lastRun func(snapshot.SourceInfo) time.Time, ignored *rules.Store, recentFailures []taskstore.TaskFailure) []verifyCheck {
 	by := newestFirst(ms)
 
 	var checks []verifyCheck
@@ -774,7 +774,7 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 		checkAge = false
 	}
 
-	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.lastRunFor, v.srv.ignoredErrors(), recentFailures)...)
+	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.lastRunFor, v.srv.rules, recentFailures)...)
 
 	if c, ok := taskFailureCheck(recentFailures, failuresAvailable); ok {
 		checks = append(checks, c)

@@ -7,15 +7,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kopia/kopia/internal/exclusion"
-	"github.com/kopia/kopia/internal/ignoreerr"
+	"github.com/kopia/kopia/internal/rules"
 )
 
 func TestRulesOverlapRedundantWhenSameMechanismReaches(t *testing.T) {
 	s := rulesStatusServer(t)
 	ctx := context.Background()
 
-	_, _, err := s.exclusions.Add(exclusion.Rule{Source: "/Users/me", Pattern: "/Lib/"})
+	_, _, err := s.rules.Add(rules.Rule{Source: "/Users/me", Pattern: "/Lib/"})
 	require.NoError(t, err)
 
 	out, apiErr := handleRulesOverlap(ctx, rcFor(s, http.MethodPost, "/", `{
@@ -35,7 +34,7 @@ func TestRulesOverlapIgnoreRedundancyRespectsKind(t *testing.T) {
 	s := rulesStatusServer(t)
 	ctx := context.Background()
 
-	_, err := s.ignored.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Lib/", Kind: "permission"})
+	_, _, err := s.rules.Add(rules.Rule{Source: "/Users/me", Type: rules.RuleIgnore, Pattern: "/Lib/", Kind: rules.ErrorPermission})
 	require.NoError(t, err)
 
 	// same kind as the broader rule: redundant
@@ -57,7 +56,7 @@ func TestRulesOverlapExcludeMakesIgnoreInertNotTheOtherWayAround(t *testing.T) {
 	s := rulesStatusServer(t)
 	ctx := context.Background()
 
-	_, _, err := s.exclusions.Add(exclusion.Rule{Source: "/Users/me", Pattern: "/Lib/"})
+	_, _, err := s.rules.Add(rules.Rule{Source: "/Users/me", Pattern: "/Lib/"})
 	require.NoError(t, err)
 
 	// an Ignore rule under an existing broader Exclude is inert, not blocked
@@ -72,7 +71,7 @@ func TestRulesOverlapExcludeMakesIgnoreInertNotTheOtherWayAround(t *testing.T) {
 
 	// the reverse never flags: a broader Ignore rule doesn't make a narrower Exclude pointless
 	s2 := rulesStatusServer(t)
-	_, err = s2.ignored.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Lib/"})
+	_, _, err = s2.rules.Add(rules.Rule{Source: "/Users/me", Type: rules.RuleIgnore, Pattern: "/Lib/"})
 	require.NoError(t, err)
 
 	out, apiErr = handleRulesOverlap(ctx, rcFor(s2, http.MethodPost, "/", `{
@@ -88,9 +87,9 @@ func TestRulesOverlapHidesMirrorsRedundantAndInert(t *testing.T) {
 	s := rulesStatusServer(t)
 	ctx := context.Background()
 
-	_, _, err := s.exclusions.Add(exclusion.Rule{Source: "/Users/me", Pattern: "/Lib/Apps"})
+	_, _, err := s.rules.Add(rules.Rule{Source: "/Users/me", Pattern: "/Lib/Apps"})
 	require.NoError(t, err)
-	_, err = s.ignored.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Lib/App/x"})
+	_, _, err = s.rules.Add(rules.Rule{Source: "/Users/me", Type: rules.RuleIgnore, Pattern: "/Lib/App/x"})
 	require.NoError(t, err)
 
 	// adding a broader Exclude would make the narrower Exclude rule redundant, and the Ignore rule inert
@@ -109,7 +108,7 @@ func TestRulesOverlapExcludeIDDropsItsOwnRuleFromComparison(t *testing.T) {
 	s := rulesStatusServer(t)
 	ctx := context.Background()
 
-	r, _, err := s.exclusions.Add(exclusion.Rule{Source: "/Users/me", Pattern: "/Lib/Apps"})
+	r, _, err := s.rules.Add(rules.Rule{Source: "/Users/me", Pattern: "/Lib/Apps"})
 	require.NoError(t, err)
 
 	// editing the rule to its own unchanged pattern must not flag against itself

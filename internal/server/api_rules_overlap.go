@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/kopia/kopia/internal/clock"
-	"github.com/kopia/kopia/internal/exclusion"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 )
 
@@ -59,7 +59,7 @@ func kindCompatible(broaderKind, narrowerKind string) bool {
 
 // handleRulesOverlap answers, for a candidate pattern about to be added or edited on one mechanism, which
 // existing rules (of either mechanism) already make it redundant or inert, and which existing rules it
-// would itself make redundant or inert. The pattern-reach test itself (exclusion.Overlap) never looks at
+// would itself make redundant or inert. The pattern-reach test itself (rules.Overlap) never looks at
 // mechanism; only the classification below does, because Exclude and Ignore errors are not symmetric --
 // Exclude stops a read from ever happening, so it always wins over Ignore, never the other way around.
 func handleRulesOverlap(_ context.Context, rc requestContext) (any, *apiError) {
@@ -72,11 +72,11 @@ func handleRulesOverlap(_ context.Context, rc requestContext) (any, *apiError) {
 		return nil, requestError(serverapi.ErrorMalformedRequest, "mechanism must be exclude or ignore")
 	}
 
-	if _, err := exclusion.NewMatcher(req.Pattern); err != nil {
+	if _, err := rules.NewMatcher(req.Pattern); err != nil {
 		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
 	}
 
-	src := exclusion.NormalizeSource(req.Source)
+	src := rules.NormalizeSource(req.Source)
 
 	srv, ok := rc.srv.(*Server)
 	if !ok {
@@ -85,33 +85,34 @@ func handleRulesOverlap(_ context.Context, rc requestContext) (any, *apiError) {
 
 	byID := map[string]overlapRule{}
 
-	var pool []exclusion.OverlapCandidate
+	var pool []rules.OverlapCandidate
 
-	if srv.exclusions != nil {
-		for _, r := range srv.exclusions.Rules() {
-			if r.ID == req.ExcludeID || (r.Source != "" && r.Source != src) {
-				continue
-			}
-
-			byID[r.ID] = overlapRule{ID: r.ID, Pattern: r.Pattern, Mechanism: mechanismExclude, Source: r.Source}
-			pool = append(pool, exclusion.OverlapCandidate{ID: r.ID, Pattern: r.Pattern})
-		}
-	}
-
-	if srv.ignored != nil {
+	if srv.rules != nil {
 		now := clock.Now()
 
-		for _, r := range srv.ignored.Rules() {
-			if r.ID == req.ExcludeID || r.Expired(now) || (r.Source != "" && r.Source != src) {
+		// Global/Source levels only -- this preflight predates Target overrides, which are out of its
+		// scope (a Target row's reach is restricted to its one repo, not comparable to a Global/Source
+		// pattern's reach across every repo).
+		for _, r := range srv.rules.Rules() {
+			if r.ID == req.ExcludeID || r.RepoID != "" || (r.Source != "" && r.Source != src) {
 				continue
 			}
 
-			byID[r.ID] = overlapRule{ID: r.ID, Pattern: r.Pattern, Mechanism: mechanismIgnore, Kind: r.Kind, Source: r.Source}
-			pool = append(pool, exclusion.OverlapCandidate{ID: r.ID, Pattern: r.Pattern})
+			if r.EffectiveType() == rules.RuleIgnore {
+				if r.Expired(now) {
+					continue
+				}
+
+				byID[r.ID] = overlapRule{ID: r.ID, Pattern: r.Pattern, Mechanism: mechanismIgnore, Kind: string(r.Kind), Source: r.Source}
+			} else {
+				byID[r.ID] = overlapRule{ID: r.ID, Pattern: r.Pattern, Mechanism: mechanismExclude, Source: r.Source}
+			}
+
+			pool = append(pool, rules.OverlapCandidate{ID: r.ID, Pattern: r.Pattern})
 		}
 	}
 
-	hiddenBy, hides := exclusion.Overlap(req.Pattern, pool)
+	hiddenBy, hides := rules.Overlap(req.Pattern, pool)
 
 	out := &rulesOverlapResponse{
 		Redundant:      []overlapRule{},

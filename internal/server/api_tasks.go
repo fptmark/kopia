@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/kopia/kopia/internal/ignoreerr"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/uitask"
 )
@@ -112,7 +112,7 @@ func handleTaskInfo(_ context.Context, rc requestContext) (any, *apiError) {
 // hideIgnoredFailures moves the failed files that ignore rules hide out of the task's failed count.
 func hideIgnoredFailures(rc requestContext, t *uitask.Info) {
 	srv, ok := rc.srv.(*Server)
-	if !ok || srv.ignored == nil || t.FailedFiles == 0 || len(srv.ignored.Rules()) == 0 {
+	if !ok || srv.rules == nil || t.FailedFiles == 0 || len(srv.rules.Rules()) == 0 {
 		return
 	}
 
@@ -131,12 +131,12 @@ func hideIgnoredFailures(rc requestContext, t *uitask.Info) {
 		return
 	}
 
-	fails := make([]ignoreerr.Failure, len(errs))
+	fails := make([]rules.Failure, len(errs))
 	for i, e := range errs {
-		fails[i] = ignoreerr.Failure{Path: e.Path, Error: e.Error}
+		fails[i] = rules.Failure{Path: e.Path, Error: e.Error}
 	}
 
-	n := srv.ignored.CountIgnored(sourcePath(src), fails)
+	n := srv.rules.CountIgnored(sourcePath(src), fails)
 
 	n = min(n, t.FailedFiles)
 	t.FailedFiles -= n
@@ -174,15 +174,15 @@ func handleTaskErrors(_ context.Context, rc requestContext) (any, *apiError) {
 	resp.UserName, resp.Host = sourceUserHost(src)
 	resp.SnapshotID, _ = h.SnapshotIDOf(rc.muxVar("taskID"))
 
-	var ignored *ignoreerr.Store
+	var ignored *rules.Store
 	if srv, ok := rc.srv.(*Server); ok {
-		ignored = srv.ignored
+		ignored = srv.rules
 	}
 
 	for _, e := range errs {
 		resp.Errors = append(resp.Errors, serverapi.TaskError{
 			Path: e.Path, Error: e.Error,
-			Kind:    ignoreerr.KindOf(e.Error),
+			Kind:    string(rules.KindOf(e.Error)),
 			Ignored: ignored.Ignored(resp.Source, e.Path, e.Error),
 		})
 	}

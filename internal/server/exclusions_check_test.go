@@ -2,14 +2,13 @@ package server
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kopia/kopia/internal/exclusion"
 	"github.com/kopia/kopia/internal/repotesting"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
@@ -34,10 +33,10 @@ func TestExclusionHealthCheckWaitsForTheRulesToBeApplied(t *testing.T) {
 		return policy.SetPolicy(ctx, w, home, h)
 	}))
 
-	store, err := exclusion.Open(filepath.Join(t.TempDir(), "rules.json"), time.Now)
+	store, err := rules.Open(t.TempDir(), time.Now)
 	require.NoError(t, err)
 
-	srv := &Server{exclusions: store}
+	srv := &Server{rules: store}
 
 	// nothing is set up yet: no check
 	_, ok := srv.exclusionCheck(ctx, LegacyRepoID, env.Repository)
@@ -51,7 +50,7 @@ func TestExclusionHealthCheckWaitsForTheRulesToBeApplied(t *testing.T) {
 	require.True(t, c.OK, c.Detail)
 	require.Contains(t, c.Detail, "not applied")
 
-	_, err = srv.applyExclusions(ctx, env.Repository, []snapshot.SourceInfo{home}, true)
+	_, err = srv.applyExclusions(ctx, env.Repository, LegacyRepoID, []snapshot.SourceInfo{home}, true)
 	require.NoError(t, err)
 
 	c, _ = srv.exclusionCheck(ctx, LegacyRepoID, env.Repository)
@@ -74,4 +73,33 @@ func TestExclusionHealthCheckWaitsForTheRulesToBeApplied(t *testing.T) {
 	require.Len(t, c.ExclusionDrift, 1)
 	require.Equal(t, "global", c.ExclusionDrift[0].Target)
 	require.Equal(t, []string{"node_modules/"}, c.ExclusionDrift[0].Missing)
+}
+
+// TestExclusionDriftIgnoresTargetLevelRulesCorrectlyApplied is a regression test: exclusionDriftReport
+// used to compare a source's actual policy (which legitimately includes this repo's own Target-level
+// rules, since pushRulesToAssignedRepos writes them there) against store.NetPatterns, which never looks at
+// Target rows at all -- so a correctly-applied Target rule permanently showed up as "extra" drift that no
+// Fix could ever resolve.
+func TestExclusionDriftIgnoresTargetLevelRulesCorrectlyApplied(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+
+	home := env.LocalPathSourceInfo("/home")
+
+	store, err := rules.Open(t.TempDir(), time.Now)
+	require.NoError(t, err)
+
+	srv := &Server{rules: store}
+
+	require.NoError(t, srv.ensureExclusionsImported(ctx, LegacyRepoID, env.Repository))
+
+	_, _, err = store.Add(rules.Rule{Source: home.Path, RepoID: LegacyRepoID, Type: rules.RuleExclude, Pattern: "*.jpg"})
+	require.NoError(t, err)
+
+	_, err = srv.applyExclusions(ctx, env.Repository, LegacyRepoID, []snapshot.SourceInfo{home}, true)
+	require.NoError(t, err)
+
+	c, ok := srv.exclusionCheck(ctx, LegacyRepoID, env.Repository)
+	require.True(t, ok)
+	require.True(t, c.OK, c.Detail)
+	require.Empty(t, c.ExclusionDrift)
 }

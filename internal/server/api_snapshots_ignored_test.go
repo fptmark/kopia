@@ -2,14 +2,13 @@ package server
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/fs"
-	"github.com/kopia/kopia/internal/ignoreerr"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/notification/notifydata"
 	"github.com/kopia/kopia/snapshot"
@@ -17,10 +16,10 @@ import (
 )
 
 func TestMarkIgnoredFailuresTakesCoveredFailuresOutOfTheCount(t *testing.T) {
-	rules, err := ignoreerr.Open(filepath.Join(t.TempDir(), "ignored-errors.json"), time.Now)
+	store, err := rules.Open(t.TempDir(), time.Now)
 	require.NoError(t, err)
 
-	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Library/Duet/"})
+	_, _, err = store.Add(rules.Rule{Source: "/Users/me", Type: rules.RuleIgnore, Pattern: "/Library/Duet/"})
 	require.NoError(t, err)
 
 	const denied = "open x: operation not permitted"
@@ -35,7 +34,7 @@ func TestMarkIgnoredFailuresTakesCoveredFailuresOutOfTheCount(t *testing.T) {
 	}
 	snaps := []*serverapi.Snapshot{{ID: "s1", Summary: stored}, {ID: "s2"}}
 
-	markIgnoredFailures(rules, "/Users/me", snaps)
+	markIgnoredFailures(store, "/Users/me", snaps)
 
 	got := snaps[0].Summary
 	require.Equal(t, 1, got.FatalErrorCount)
@@ -55,10 +54,10 @@ func TestMarkIgnoredFailuresTakesCoveredFailuresOutOfTheCount(t *testing.T) {
 }
 
 func TestWithIgnoredFailuresReturnsTheSameSummaryWhenNothingIsCovered(t *testing.T) {
-	rules, err := ignoreerr.Open(filepath.Join(t.TempDir(), "ignored-errors.json"), time.Now)
+	store, err := rules.Open(t.TempDir(), time.Now)
 	require.NoError(t, err)
 
-	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Library/Duet/"})
+	_, _, err = store.Add(rules.Rule{Source: "/Users/me", Type: rules.RuleIgnore, Pattern: "/Library/Duet/"})
 	require.NoError(t, err)
 
 	sum := &fs.DirectorySummary{
@@ -66,10 +65,10 @@ func TestWithIgnoredFailuresReturnsTheSameSummaryWhenNothingIsCovered(t *testing
 		FailedEntries:   []*fs.EntryWithError{{EntryPath: "Library/Other/c", Error: "operation not permitted"}},
 	}
 
-	got := withIgnoredFailures(rules, "/Users/me", sum)
+	got := withIgnoredFailures(store, "/Users/me", sum)
 	require.Equal(t, 1, got.FatalErrorCount)
 	require.Zero(t, got.IgnoredByRule)
-	require.Nil(t, withIgnoredFailures(rules, "/Users/me", nil))
+	require.Nil(t, withIgnoredFailures(store, "/Users/me", nil))
 }
 
 func TestSourceOverdueUsesTheHealthCheckLimit(t *testing.T) {
@@ -104,10 +103,10 @@ func TestSourceOverdueUsesTheHealthCheckLimit(t *testing.T) {
 }
 
 func TestReportSeesNoFailuresWhenEveryOneIsIgnored(t *testing.T) {
-	rules, err := ignoreerr.Open(filepath.Join(t.TempDir(), "ignored-errors.json"), time.Now)
+	store, err := rules.Open(t.TempDir(), time.Now)
 	require.NoError(t, err)
 
-	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Library/Duet/"})
+	_, _, err = store.Add(rules.Rule{Source: "/Users/me", Type: rules.RuleIgnore, Pattern: "/Library/Duet/"})
 	require.NoError(t, err)
 
 	mwe := &notifydata.ManifestWithError{Manifest: snapshot.Manifest{RootEntry: &snapshot.DirEntry{DirSummary: &fs.DirectorySummary{
@@ -117,7 +116,7 @@ func TestReportSeesNoFailuresWhenEveryOneIsIgnored(t *testing.T) {
 
 	require.Equal(t, notifydata.StatusCodeFatal, mwe.StatusCode())
 
-	got := withoutIgnoredFailures(rules, "/Users/me", mwe)
+	got := withoutIgnoredFailures(store, "/Users/me", mwe)
 	require.Equal(t, notifydata.StatusCodeSuccess, got.StatusCode())
 
 	// the stored result is not changed
@@ -125,14 +124,14 @@ func TestReportSeesNoFailuresWhenEveryOneIsIgnored(t *testing.T) {
 
 	// a failure no rule covers still makes it a failure
 	mwe.Manifest.RootEntry.DirSummary.FailedEntries[0].EntryPath = "Library/Other/a"
-	require.Equal(t, notifydata.StatusCodeFatal, withoutIgnoredFailures(rules, "/Users/me", mwe).StatusCode())
+	require.Equal(t, notifydata.StatusCodeFatal, withoutIgnoredFailures(store, "/Users/me", mwe).StatusCode())
 }
 
 func TestDirectoryListingCountsOnlyTheFailuresNoRuleCovers(t *testing.T) {
-	rules, err := ignoreerr.Open(filepath.Join(t.TempDir(), "ignored-errors.json"), time.Now)
+	store, err := rules.Open(t.TempDir(), time.Now)
 	require.NoError(t, err)
 
-	_, err = rules.Add(ignoreerr.Rule{Source: "/Users/me", Pattern: "/Library/Duet/"})
+	_, _, err = store.Add(rules.Rule{Source: "/Users/me", Type: rules.RuleIgnore, Pattern: "/Library/Duet/"})
 	require.NoError(t, err)
 
 	listing := []byte(`{"stream":"kopia:directory","entries":[` +
@@ -141,7 +140,7 @@ func TestDirectoryListingCountsOnlyTheFailuresNoRuleCovers(t *testing.T) {
 		`{"name":"Docs","type":"d","summ":{"numFailed":0}}]}`)
 
 	var got snapshot.DirManifest
-	require.NoError(t, json.Unmarshal(withIgnoredDirectoryFailures(rules, "/Users/me", listing), &got))
+	require.NoError(t, json.Unmarshal(withIgnoredDirectoryFailures(store, "/Users/me", listing), &got))
 	require.Len(t, got.Entries, 2)
 	require.Equal(t, 1, got.Entries[0].DirSummary.FatalErrorCount)
 	require.Equal(t, 1, got.Entries[0].DirSummary.IgnoredByRule)
@@ -149,6 +148,6 @@ func TestDirectoryListingCountsOnlyTheFailuresNoRuleCovers(t *testing.T) {
 	require.Zero(t, got.Entries[1].DirSummary.FatalErrorCount)
 
 	// an unreadable listing, or no rules, comes back untouched
-	require.Equal(t, []byte("nope"), withIgnoredDirectoryFailures(rules, "/Users/me", []byte("nope")))
+	require.Equal(t, []byte("nope"), withIgnoredDirectoryFailures(store, "/Users/me", []byte("nope")))
 	require.Equal(t, listing, withIgnoredDirectoryFailures(nil, "/Users/me", listing))
 }

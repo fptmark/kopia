@@ -3,16 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/kopia/kopia/internal/clock"
-	"github.com/kopia/kopia/internal/ignoreerr"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 )
 
 // ignoredErrorRule is a rule as shown in the UI, with what it hides now.
 type ignoredErrorRule struct {
-	ignoreerr.Rule
+	rules.Rule
 
 	Expired bool `json:"expired"`
 	// Hides is how many errors of the newest snapshot of each source the rule hides now.
@@ -33,16 +32,16 @@ type ignoredErrorRequest struct {
 
 const maxIgnoreDays = 3650
 
-func ignoredStore(rc requestContext) (*ignoreerr.Store, *apiError) {
-	if srv, ok := rc.srv.(*Server); ok && srv.ignored != nil {
-		return srv.ignored, nil
+func rulesStore(rc requestContext) (*rules.Store, *apiError) {
+	if srv, ok := rc.srv.(*Server); ok && srv.rules != nil {
+		return srv.rules, nil
 	}
 
-	return nil, requestError(serverapi.ErrorNotConnected, "ignored errors are not set up")
+	return nil, requestError(serverapi.ErrorNotConnected, "rules are not set up")
 }
 
 func handleIgnoredErrorsList(_ context.Context, rc requestContext) (any, *apiError) {
-	store, apiErr := ignoredStore(rc)
+	store, apiErr := rulesStore(rc)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -50,20 +49,24 @@ func handleIgnoredErrorsList(_ context.Context, rc requestContext) (any, *apiErr
 	now := clock.Now()
 	out := ignoredErrorsResponse{Rules: []ignoredErrorRule{}}
 
-	var latest []ignoreerr.Failure
+	var latest []rules.Failure
 
 	var sources []string
 
 	if h := rc.srv.getOptions().TaskHistory; h != nil {
 		if errs, err := h.LatestSnapshotErrors(rc.repoID); err == nil {
 			for _, e := range errs {
-				latest = append(latest, ignoreerr.Failure{Path: e.Path, Error: e.Error})
+				latest = append(latest, rules.Failure{Path: e.Path, Error: e.Error})
 				sources = append(sources, sourcePath(e.Source))
 			}
 		}
 	}
 
 	for _, r := range store.Rules() {
+		if r.EffectiveType() != rules.RuleIgnore {
+			continue
+		}
+
 		row := ignoredErrorRule{Rule: r, Expired: r.Expired(now)}
 
 		for i, f := range latest {
@@ -79,7 +82,7 @@ func handleIgnoredErrorsList(_ context.Context, rc requestContext) (any, *apiErr
 }
 
 func handleIgnoredErrorsAdd(_ context.Context, rc requestContext) (any, *apiError) {
-	store, apiErr := ignoredStore(rc)
+	store, apiErr := rulesStore(rc)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -93,14 +96,14 @@ func handleIgnoredErrorsAdd(_ context.Context, rc requestContext) (any, *apiErro
 		return nil, requestError(serverapi.ErrorMalformedRequest, "invalid expiry")
 	}
 
-	r := ignoreerr.Rule{Source: req.Source, Pattern: req.Pattern, Kind: req.Kind}
+	r := rules.Rule{Source: req.Source, Type: rules.RuleIgnore, Pattern: req.Pattern, Kind: rules.ErrorKind(req.Kind)}
 
 	if req.ExpiresDays > 0 {
-		t := clock.Now().Add(time.Duration(req.ExpiresDays) * 24 * time.Hour)
+		t := clock.Now().AddDate(0, 0, req.ExpiresDays)
 		r.Expires = &t
 	}
 
-	added, err := store.Add(r)
+	added, _, err := store.Add(r)
 	if err != nil {
 		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
 	}
@@ -109,7 +112,7 @@ func handleIgnoredErrorsAdd(_ context.Context, rc requestContext) (any, *apiErro
 }
 
 func handleIgnoredErrorsEdit(_ context.Context, rc requestContext) (any, *apiError) {
-	store, apiErr := ignoredStore(rc)
+	store, apiErr := rulesStore(rc)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -123,7 +126,7 @@ func handleIgnoredErrorsEdit(_ context.Context, rc requestContext) (any, *apiErr
 		return nil, requestError(serverapi.ErrorMalformedRequest, "invalid expiry")
 	}
 
-	rule, ok, err := store.Edit(rc.muxVar("id"), req.Pattern, req.Kind, req.ExpiresDays)
+	rule, ok, err := store.Edit(rc.muxVar("id"), req.Pattern, rules.RuleIgnore, rules.ErrorKind(req.Kind), req.ExpiresDays)
 	if err != nil {
 		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
 	}
@@ -136,12 +139,12 @@ func handleIgnoredErrorsEdit(_ context.Context, rc requestContext) (any, *apiErr
 }
 
 func handleIgnoredErrorsRemove(_ context.Context, rc requestContext) (any, *apiError) {
-	store, apiErr := ignoredStore(rc)
+	store, apiErr := rulesStore(rc)
 	if apiErr != nil {
 		return nil, apiErr
 	}
 
-	ok, err := store.Remove(rc.muxVar("id"))
+	_, ok, err := store.Remove(rc.muxVar("id"))
 	if err != nil {
 		return nil, internalServerError(err)
 	}

@@ -3,18 +3,23 @@ package server
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sort"
+	"sync"
 
 	"github.com/pkg/errors"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/kopia/kopia/internal/clock"
-	"github.com/kopia/kopia/internal/exclusion"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
 )
+
+// maxRulesPushConcurrency bounds how many repos a single pushRulesToAssignedRepos call writes to at once,
+// so one Global-level rule edit's latency doesn't scale with the whole deployment's repo count.
+const maxRulesPushConcurrency = 4
 
 // Kopia uses the ignore list of the most specific policy that has one and ignores the lists of the policies
 // above it. The exclusion rules are two sets (global, and per source); this file writes them into Kopia's
@@ -25,30 +30,22 @@ import (
 //   - a source with its own rules gets a list of the global set plus its own;
 //   - if a policy in between still hides the result, the source gets the full list.
 
-func exclusionsFile(dir string) string {
-	if dir == "" {
-		return ""
-	}
-
-	return filepath.Join(dir, "exclusion-rules.json")
-}
-
-// setupExclusions opens the exclusion rules. Without them the server runs as before: the rules pages report
-// that they are not set up, and policies are not touched.
-func (s *Server) setupExclusions(ctx context.Context) {
-	file := exclusionsFile(s.options.LocalStateDir)
-	if file == "" {
+// setupRules opens the Backup Rules store (Exclude/Include/Ignore-errors). Without it the server runs as
+// before: the rules pages report that they are not set up, and policies are not touched. Open itself does
+// the one-shot migration from this package's two predecessor files, the first time it runs after a deploy.
+func (s *Server) setupRules(ctx context.Context) {
+	if s.options.LocalStateDir == "" {
 		return
 	}
 
-	store, err := exclusion.Open(file, clock.Now)
+	store, err := rules.Open(s.options.LocalStateDir, clock.Now)
 	if err != nil {
-		userLog(ctx).Errorf("unable to read the exclusion rules, policies are left as they are: %v", err)
+		userLog(ctx).Errorf("unable to read the backup rules, policies are left as they are: %v", err)
 
 		return
 	}
 
-	s.exclusions = store
+	s.rules = store
 }
 
 // exclusionTarget names a policy in the reports: "global" or the source folder.
@@ -139,7 +136,7 @@ func setDefinedIgnore(ctx context.Context, rep repo.Repository, si snapshot.Sour
 		if len(patterns) == 0 {
 			pol.FilesPolicy.IgnoreRules = nil
 		} else {
-			pol.FilesPolicy.IgnoreRules = exclusion.Unique(patterns)
+			pol.FilesPolicy.IgnoreRules = rules.Unique(patterns)
 		}
 
 		return errors.Wrap(policy.SetPolicy(ctx, w, si, pol), "unable to save policy")
@@ -148,7 +145,7 @@ func setDefinedIgnore(ctx context.Context, rep repo.Repository, si snapshot.Sour
 
 // ensureExclusionsImported sets the rules up from the ignore lists the policies have now, once.
 func (s *Server) ensureExclusionsImported(ctx context.Context, id string, rep repo.Repository) error {
-	store := s.exclusions
+	store := s.rules
 	if store == nil || store.Imported() {
 		return nil
 	}
@@ -188,23 +185,67 @@ type exclusionChange struct {
 	After  []string `json:"after"`
 }
 
+// resolveEffectiveRules returns the Exclude/Include rules that should actually apply to one (source,
+// repoID) bucket: the upstream bucket's resolved rows (recursively: global, then source, then target),
+// followed by this bucket's own rows -- own rows come LAST so they are the ones fs/ignorefs.go's
+// sequential, last-match-wins evaluation actually honors. This is what makes a Source-level Include
+// genuinely override a broader Global Exclude, and a Target override genuinely override its Source: the
+// whole reason Include and Target levels exist. repoID=="" resolves the Source bucket (no target tier).
+// No "empty bucket" special case: an explicitly respectUpstream=false bucket with zero rows of its own
+// legitimately resolves to an EMPTY list, not to upstream's.
+func (s *Server) resolveEffectiveRules(si snapshot.SourceInfo, repoID string) []rules.Rule {
+	store := s.rules
+	if store == nil {
+		return nil
+	}
+
+	return resolveBucket(store, si.Path, repoID)
+}
+
+func resolveBucket(store *rules.Store, source, repoID string) []rules.Rule {
+	own := store.BucketRules(source, repoID, rules.RuleExclude, rules.RuleInclude)
+
+	if source == "" && repoID == "" {
+		// Global has no upstream.
+		return own
+	}
+
+	if !store.RespectsUpstream(source, repoID) {
+		return own
+	}
+
+	var upstreamSource, upstreamRepoID string
+	if repoID != "" {
+		upstreamSource, upstreamRepoID = source, "" // Target -> Source
+	} else {
+		upstreamSource, upstreamRepoID = "", "" // Source -> Global
+	}
+
+	upstream := resolveBucket(store, upstreamSource, upstreamRepoID)
+
+	return append(upstream, own...) //nolint:gocritic // own is a fresh BucketRules() slice, safe to append onto upstream's tail
+}
+
 // applyExclusions writes the rules into the policies of the given sources, and into the global policy when
-// includeGlobal is set. A policy is only written when its list differs.
-func (s *Server) applyExclusions(ctx context.Context, rep repo.Repository, sources []snapshot.SourceInfo, includeGlobal bool) ([]exclusionChange, error) {
-	store := s.exclusions
+// includeGlobal is set. A policy is only written when its list differs. repoID names which bucket's Target
+// tier (if any) to resolve for each source -- the repo rep itself is being written to, so repoID should be
+// that repo's own id (empty is fine too: no Target tier ever applies, same as before Target levels
+// existed).
+func (s *Server) applyExclusions(ctx context.Context, rep repo.Repository, repoID string, sources []snapshot.SourceInfo, includeGlobal bool) ([]exclusionChange, error) {
+	store := s.rules
 	changes := []exclusionChange{}
 
-	// want arrives in house syntax; have and the policy itself are real Kopia syntax (what fs/ignorefs.go
-	// actually parses), so translate before comparing or writing -- see exclusion.ToKopiaSyntax.
-	write := func(si snapshot.SourceInfo, want []string) error {
+	// kopiaWant is already real Kopia syntax (ToKopiaLines did the house-syntax translation); have and the
+	// policy itself are real Kopia syntax too (what fs/ignorefs.go actually parses), so no further
+	// translation happens here -- see rules.ToKopiaSyntax's own doc comment on why it is not safe to call
+	// twice on the same string.
+	write := func(si snapshot.SourceInfo, kopiaWant []string) error {
 		have, err := definedIgnore(ctx, rep, si)
 		if err != nil {
 			return err
 		}
 
-		kopiaWant := exclusion.ToKopiaSyntaxAll(want)
-
-		if exclusion.SameSet(have, kopiaWant) {
+		if rules.SameSet(have, kopiaWant) {
 			return nil
 		}
 
@@ -212,22 +253,32 @@ func (s *Server) applyExclusions(ctx context.Context, rep repo.Repository, sourc
 			return err
 		}
 
-		changes = append(changes, exclusionChange{Target: exclusionTarget(si), Before: exclusion.Unique(have), After: exclusion.Unique(kopiaWant)})
+		changes = append(changes, exclusionChange{Target: exclusionTarget(si), Before: rules.Unique(have), After: rules.Unique(kopiaWant)})
 
 		return nil
 	}
 
 	if includeGlobal {
-		if err := write(policy.GlobalPolicySourceInfo, store.GlobalPatterns()); err != nil {
+		if err := write(policy.GlobalPolicySourceInfo, rules.ToKopiaLines(store.BucketRules("", "", rules.RuleExclude, rules.RuleInclude))); err != nil {
 			return changes, err
 		}
 	}
 
 	for _, si := range sources {
-		net := store.NetPatterns(si.Path)
+		net := rules.ToKopiaLines(s.resolveEffectiveRules(si, repoID))
+
+		// hasOwnOverride is true when this (source, repoID) bucket, or the Source bucket it falls back to
+		// (for a Target-scoped write), has rows of its own -- anything other than pure Global inheritance.
+		// Checking only the exact (source, repoID) bucket would miss a Source-level override on a
+		// Target-scoped write when that target has no override of its own: net would already include the
+		// Source's own rows (resolveEffectiveRules walks the whole chain), but this gate would wrongly see
+		// nothing and try to inherit, then immediately overwrite itself once the effective-policy check
+		// below notices the mismatch -- two writes (and two exclusionChange entries) for one real change.
+		hasOwnOverride := len(store.BucketRules(si.Path, "", rules.RuleExclude, rules.RuleInclude)) > 0 ||
+			(repoID != "" && len(store.BucketRules(si.Path, repoID, rules.RuleExclude, rules.RuleInclude)) > 0)
 
 		var want []string
-		if len(store.SourcePatterns(si.Path)) > 0 {
+		if hasOwnOverride {
 			want = net
 		}
 
@@ -237,12 +288,12 @@ func (s *Server) applyExclusions(ctx context.Context, rep repo.Repository, sourc
 
 		// a policy between this one and the global one can still hide the list: then the source says it all
 		if want == nil {
-			eff, err := effectiveIgnore(ctx, rep, si)
+			effPol, err := effectiveIgnore(ctx, rep, si)
 			if err != nil {
 				return changes, err
 			}
 
-			if !exclusion.SameSet(eff, exclusion.ToKopiaSyntaxAll(net)) {
+			if !rules.SameSet(effPol, net) {
 				if err := write(si, net); err != nil {
 					return changes, err
 				}
@@ -258,6 +309,164 @@ func (s *Server) applyExclusions(ctx context.Context, rep repo.Repository, sourc
 	return changes, nil
 }
 
+// pushRulesToAssignedRepos resolves and writes one source's effective rules into every repo it is
+// assigned to (per LocalDB's real assignment table, the same data GET /api/v1/sources-all reads), skipping
+// a repo that is registered but not currently connected -- that repo's policy catches up the next time it
+// connects (see the ConnectRepo hook below). Partial failure doesn't block the rest: the store is already
+// saved regardless, so a repo that fails here just has a policy that doesn't match the rules yet, which
+// the drift check surfaces, same as any other apply failure.
+//
+// Concurrency / lock order: multi-target-design.md requires serverMutex be held before taskScheduler.mu,
+// never the reverse, and nothing holding taskScheduler.mu may touch s.repos/serverMutex. This snapshots the
+// connected repos assigned to the source under a brief serverMutex.RLock, releases it, then does the
+// (possibly slow, network-bound) per-repo repo.WriteSession calls with no server or store lock held, and
+// with bounded concurrency across repos (errgroup, maxRulesPushConcurrency) rather than sequentially -- a
+// Global-level edit can otherwise fan out to every source x every repo and make that one API call's
+// latency scale with the whole deployment's size.
+func (s *Server) pushRulesToAssignedRepos(ctx context.Context, si snapshot.SourceInfo) ([]exclusionChange, error) {
+	if s.options.LocalDB == nil {
+		return nil, nil
+	}
+
+	assignments, err := s.options.LocalDB.AllAssignments()
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to read source assignments")
+	}
+
+	type repoWrite struct {
+		id  string
+		rep repo.Repository
+	}
+
+	var targets []repoWrite
+
+	s.serverMutex.RLock()
+
+	for _, a := range assignments {
+		if a.Source != si {
+			continue
+		}
+
+		if cr := s.repos[a.RepoID]; cr != nil {
+			targets = append(targets, repoWrite{id: a.RepoID, rep: cr.rep})
+		}
+	}
+
+	s.serverMutex.RUnlock()
+
+	if len(targets) == 0 {
+		return nil, nil
+	}
+
+	var (
+		mu      sync.Mutex
+		changes []exclusionChange
+	)
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(maxRulesPushConcurrency)
+
+	for _, t := range targets {
+		t := t
+
+		g.Go(func() error {
+			cs, err := s.applyExclusions(gctx, t.rep, t.id, []snapshot.SourceInfo{si}, false)
+			if err != nil {
+				userLog(ctx).Errorf("unable to apply backup rules to %s on repo %s: %v", si.Path, t.id, err)
+				return nil //nolint:nilerr // partial failure doesn't block the other repos; drift check surfaces it
+			}
+
+			mu.Lock()
+			changes = append(changes, cs...)
+			mu.Unlock()
+
+			return nil
+		})
+	}
+
+	_ = g.Wait() // every Go() above already swallows its own error
+
+	return changes, nil
+}
+
+// restoreRule is the Server-level half of restoring a removed rule: Store.Restore is purely mechanical
+// (restores into whatever bucket it's told), since internal/rules has no idea whether a repo assignment
+// still exists. This looks up the removed rule's original (Source, RepoID), and -- for a Target-level
+// removal whose repo is no longer assigned to that source, or a Source-level removal whose source no
+// longer exists -- falls back a level (target -> source -> global), matching the prototype.
+func (s *Server) restoreRule(id string) (rules.Rule, bool, error) {
+	store := s.rules
+	if store == nil {
+		return rules.Rule{}, false, nil
+	}
+
+	var target *rules.RemovedRule
+
+	for _, r := range store.Removed() {
+		if r.ID == id {
+			t := r
+			target = &t
+		}
+	}
+
+	if target == nil {
+		return rules.Rule{}, false, nil
+	}
+
+	source, repoID := target.Source, target.RepoID
+
+	if repoID != "" && !s.repoAssignedToSource(repoID, source) {
+		repoID = ""
+	}
+
+	if source != "" && repoID == "" && !s.sourceKnown(source) {
+		source = ""
+	}
+
+	return store.Restore(id, source, repoID)
+}
+
+// repoAssignedToSource reports whether repoID is still recorded as assigned to source (regardless of
+// whether that repo is connected right now -- the same authoritative data pushRulesToAssignedRepos reads).
+func (s *Server) repoAssignedToSource(repoID, source string) bool {
+	if s.options.LocalDB == nil {
+		return false
+	}
+
+	assignments, err := s.options.LocalDB.AllAssignments()
+	if err != nil {
+		return false
+	}
+
+	for _, a := range assignments {
+		if a.RepoID == repoID && a.Source.Path == source {
+			return true
+		}
+	}
+
+	return false
+}
+
+// sourceKnown reports whether source is still assigned to any repo at all.
+func (s *Server) sourceKnown(source string) bool {
+	if s.options.LocalDB == nil {
+		return false
+	}
+
+	assignments, err := s.options.LocalDB.AllAssignments()
+	if err != nil {
+		return false
+	}
+
+	for _, a := range assignments {
+		if a.Source.Path == source {
+			return true
+		}
+	}
+
+	return false
+}
+
 // exclusionDrift says where what Kopia will do differs from the rules.
 type exclusionDrift struct {
 	Target   string   `json:"target"`
@@ -269,24 +478,29 @@ type exclusionDrift struct {
 
 // exclusionDriftReport compares, for the global policy and every source, the list Kopia uses with the rules.
 func (s *Server) exclusionDriftReport(ctx context.Context, id string, rep repo.Repository) ([]exclusionDrift, error) {
-	store := s.exclusions
+	store := s.rules
 	out := []exclusionDrift{}
 
-	// expected arrives in house syntax from the store; actual is read straight from the policy, in real
-	// Kopia syntax -- translate expected before comparing (see exclusion.ToKopiaSyntax).
-	check := func(si snapshot.SourceInfo, houseExpected, actual []string) {
-		expected := exclusion.ToKopiaSyntaxAll(houseExpected)
-		if exclusion.SameSet(expected, actual) {
+	// checkKopia compares an expected list already in real Kopia syntax (Include's "!" prefix included)
+	// against the policy's actual list.
+	checkKopia := func(si snapshot.SourceInfo, expected, actual []string) {
+		if rules.SameSet(expected, actual) {
 			return
 		}
 
 		out = append(out, exclusionDrift{
 			Target:   exclusionTarget(si),
-			Expected: exclusion.Unique(expected),
-			Actual:   exclusion.Unique(actual),
-			Missing:  exclusion.Difference(expected, actual),
-			Extra:    exclusion.Difference(actual, expected),
+			Expected: rules.Unique(expected),
+			Actual:   rules.Unique(actual),
+			Missing:  rules.Difference(expected, actual),
+			Extra:    rules.Difference(actual, expected),
 		})
+	}
+
+	// check takes expected in house syntax (no "!" for Include) and translates anchoring only -- kept for
+	// the global check below, which has no Target tier and no Include/"!" concern historically.
+	check := func(si snapshot.SourceInfo, houseExpected, actual []string) {
+		checkKopia(si, rules.ToKopiaSyntaxAll(houseExpected), actual)
 	}
 
 	global, err := definedIgnore(ctx, rep, policy.GlobalPolicySourceInfo)
@@ -307,7 +521,12 @@ func (s *Server) exclusionDriftReport(ctx context.Context, id string, rep repo.R
 			return nil, err
 		}
 
-		check(si, store.NetPatterns(si.Path), eff)
+		// store.NetPatterns is Source+Global only, by design (it never looks at RepoID) -- it would flag
+		// any correctly-applied Target-level rule as permanent drift, since id's own repo can have its own
+		// Target bucket on top. resolveEffectiveRules(si, id) is the same repo-aware resolution
+		// pushRulesToAssignedRepos actually writes with, so it's what "no drift" has to mean here.
+		expected := rules.ToKopiaLines(s.resolveEffectiveRules(si, id))
+		checkKopia(si, expected, eff)
 	}
 
 	return out, nil
@@ -336,7 +555,7 @@ func exclusionDriftOneLine(target string) string {
 // (ok is false) when the rules are not set up or not imported yet, since there is nothing to compare with, and
 // it only fails once the rules have been applied: before that the policies are expected to differ.
 func (s *Server) exclusionCheck(ctx context.Context, id string, rep repo.Repository) (verifyCheck, bool) {
-	if s.exclusions == nil || !s.exclusions.Imported() {
+	if s.rules == nil || !s.rules.Imported() {
 		return verifyCheck{}, false
 	}
 
@@ -346,13 +565,13 @@ func (s *Server) exclusionCheck(ctx context.Context, id string, rep repo.Reposit
 	}
 
 	if len(drift) == 0 {
-		return passed(checkExclusions, fmt.Sprintf("%d rules, all in force", len(s.exclusions.Rules()))), true
+		return passed(checkExclusions, fmt.Sprintf("%d rules, all in force", len(s.rules.Rules()))), true
 	}
 
 	details := exclusionDriftDetails(drift)
 
 	// the rules have never been applied: the difference is expected and is shown on the Ignores page
-	if !s.exclusions.Reconciled() {
+	if !s.rules.Reconciled() {
 		c := passed(checkExclusions, "not applied to the policies yet -- "+exclusionDriftHeadline(drift))
 		c.ExclusionDrift = details
 

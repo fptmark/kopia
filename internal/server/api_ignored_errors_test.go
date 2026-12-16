@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kopia/kopia/internal/ignoreerr"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/uitask"
 	"github.com/kopia/kopia/snapshot"
@@ -20,8 +20,8 @@ func ignoringServer(t *testing.T) (*Server, string) {
 
 	s, _, dir := newHistoryServer(t)
 	s.options.LocalStateDir = dir
-	s.setupIgnoredErrors(context.Background())
-	require.NotNil(t, s.ignored)
+	s.setupRules(context.Background())
+	require.NotNil(t, s.rules)
 
 	id := runTask(t, s, "Snapshot", "u@h:/data at 2026-10-01", false)
 	s.recordSnapshotResult(context.Background(), id, snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/data"}, manifestWithErrors(3))
@@ -76,15 +76,15 @@ func TestIgnoredErrorsEditRewritesTheRuleInPlace(t *testing.T) {
 	require.Nil(t, addRule(t, s, `{"source":"/data","pattern":"/Other/"}`))
 
 	out, _ := handleIgnoredErrorsList(ctx, rcFor(s, http.MethodGet, "/", "", nil))
-	rules := out.(ignoredErrorsResponse).Rules
-	id := rules[0].ID
+	listRules := out.(ignoredErrorsResponse).Rules
+	id := listRules[0].ID
 
 	edited, aerr := handleIgnoredErrorsEdit(ctx, rcFor(s, http.MethodPut, "/", `{"source":"/data","pattern":"/Library/Docs/","kind":"missing"}`, map[string]string{"id": id}))
 	require.Nil(t, aerr)
-	r := edited.(ignoreerr.Rule)
+	r := edited.(rules.Rule)
 	require.Equal(t, id, r.ID)
 	require.Equal(t, "/Library/Docs/", r.Pattern)
-	require.Equal(t, "missing", r.Kind)
+	require.Equal(t, rules.ErrorMissing, r.Kind)
 	require.Nil(t, r.Expires, "expiresDays omitted (0) clears the old expiry")
 
 	out, _ = handleIgnoredErrorsList(ctx, rcFor(s, http.MethodGet, "/", "", nil))
@@ -101,8 +101,8 @@ func TestIgnoredErrorsEditRewritesTheRuleInPlace(t *testing.T) {
 
 func TestIgnoredErrorsNeedAPreferencesFile(t *testing.T) {
 	s, _, _ := newHistoryServer(t)
-	s.setupIgnoredErrors(context.Background())
-	require.Nil(t, s.ignored)
+	s.setupRules(context.Background())
+	require.Nil(t, s.rules)
 
 	_, aerr := handleIgnoredErrorsList(context.Background(), rcFor(s, http.MethodGet, "/", "", nil))
 	require.NotNil(t, aerr)
@@ -130,7 +130,7 @@ func TestIgnoredErrorsAreHiddenFromTasks(t *testing.T) {
 	require.Equal(t, "u", before.UserName)
 	require.Equal(t, "h", before.Host)
 	require.Len(t, before.Errors, 3)
-	require.Equal(t, ignoreerr.KindPermission, before.Errors[0].Kind)
+	require.Equal(t, "permission", before.Errors[0].Kind)
 	require.False(t, before.Errors[0].Ignored)
 	require.Equal(t, 3, listed().FailedFiles)
 
@@ -162,10 +162,10 @@ func TestIgnoredErrorsDoNotCountForTheVerifier(t *testing.T) {
 	m := manifestWithErrors(30)
 	m.Source = src
 
-	require.Equal(t, 30, failedFiles(m, s.ignored))
-	require.False(t, checkFailedFiles(map[snapshot.SourceInfo][]*snapshot.Manifest{src: {m}}, s.ignored).OK)
+	require.Equal(t, 30, failedFiles(m, s.rules))
+	require.False(t, checkFailedFiles(map[snapshot.SourceInfo][]*snapshot.Manifest{src: {m}}, s.rules).OK)
 
 	require.Nil(t, addRule(t, s, `{"source":"/data","pattern":"/Library/Accounts/","kind":"permission"}`))
-	require.Zero(t, failedFiles(m, s.ignored))
-	require.True(t, checkFailedFiles(map[snapshot.SourceInfo][]*snapshot.Manifest{src: {m}}, s.ignored).OK)
+	require.Zero(t, failedFiles(m, s.rules))
+	require.True(t, checkFailedFiles(map[snapshot.SourceInfo][]*snapshot.Manifest{src: {m}}, s.rules).OK)
 }

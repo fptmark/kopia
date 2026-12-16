@@ -140,7 +140,7 @@ func TestExclusionsImportDriftAndFix(t *testing.T) {
 	require.True(t, list.Imported)
 	require.Len(t, list.Rules, 3)
 	require.Equal(t, "", list.Rules[0].Source)
-	require.Equal(t, ".Trash/", list.Rules[0].Pattern)
+	require.Equal(t, "node_modules/", list.Rules[0].Pattern, "Order now preserves the policy's own list order, not an alphabetical re-sort")
 	require.Equal(t, "import", list.Rules[0].AddedBy)
 	require.Equal(t, "/home", list.Rules[2].Source)
 
@@ -200,7 +200,7 @@ func TestExclusionsAddAndRemoveAreAppliedAtOnce(t *testing.T) {
 	require.Equal(t, "/apps", added.Changes[0].Target)
 
 	// no leading slash: the house rule means "any depth", so the policy gets the real-syntax, **/-prefixed
-	// form (exclusion.ToKopiaSyntax) -- not the house-syntax string as typed.
+	// form (rules.ToKopiaSyntax) -- not the house-syntax string as typed.
 	require.ElementsMatch(t, []string{".Trash/", "node_modules/", "**/Projects/**/build/"}, effective(ctx, t, env, "/apps"))
 	require.ElementsMatch(t, []string{"/milo.db-wal", ".Trash/", "node_modules/"}, effective(ctx, t, env, "/home"))
 
@@ -285,6 +285,42 @@ func TestExclusionsEditRewritesThePatternAndReapplies(t *testing.T) {
 		"rules": []map[string]string{{"source": "/apps", "pattern": "/Other/"}},
 	}, &added))
 	require.Error(t, cli.Put(ctx, "exclusions/"+id, map[string]string{"pattern": "/Other/"}, &edited))
+}
+
+// TestExclusionsEditPreservesTypeUnlessExplicitlyChanged guards the real bug this plan's own review caught:
+// editing only the pattern of an Include row must not silently flip it back to Exclude -- the GUI's "pattern
+// only" field needs to behave that way, and the previous handler had no Type field at all.
+func TestExclusionsEditPreservesTypeUnlessExplicitlyChanged(t *testing.T) {
+	ctx, cli, _ := exclusionsEnv(t)
+
+	var added struct {
+		Added []struct {
+			ID      string `json:"id"`
+			Type    string `json:"type"`
+			Pattern string `json:"pattern"`
+		} `json:"added"`
+	}
+
+	require.NoError(t, cli.Post(ctx, "exclusions", map[string]any{
+		"rules": []map[string]string{{"source": "/apps", "pattern": "keep.me", "type": "include"}},
+	}, &added))
+	require.Len(t, added.Added, 1)
+	id := added.Added[0].ID
+	require.Equal(t, "include", added.Added[0].Type)
+
+	var edited struct {
+		Rule struct {
+			Pattern string `json:"pattern"`
+			Type    string `json:"type"`
+		} `json:"rule"`
+	}
+
+	require.NoError(t, cli.Put(ctx, "exclusions/"+id, map[string]string{"pattern": "keep.me.renamed"}, &edited))
+	require.Equal(t, "keep.me.renamed", edited.Rule.Pattern)
+	require.Equal(t, "include", edited.Rule.Type, "a pattern-only edit must not change the rule's type")
+
+	require.NoError(t, cli.Put(ctx, "exclusions/"+id, map[string]string{"pattern": "keep.me.renamed", "type": "exclude"}, &edited))
+	require.Equal(t, "exclude", edited.Rule.Type, "an explicit type is still honored")
 }
 
 func TestExclusionsRejectBadPatterns(t *testing.T) {
