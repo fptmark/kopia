@@ -297,7 +297,11 @@
    flat, generous value reads clearly at any viewport width -- aligning it to a parent column's measured
    position (an earlier version of this rule) came out close to 0 in the common case and was too subtle
    to notice against the full-width shaded backdrop. */
-.nx-table-indent {
+/* .nx-table.nx-table-indent (not plain .nx-table-indent): .nx-table's own "margin: 0" below is the same
+   specificity and later in the file, so it was silently winning and zeroing this out -- confirmed via
+   getComputedStyle, not just by eyeballing a screenshot, after this looked unchanged through two earlier
+   attempts at this same rule. */
+.nx-table.nx-table-indent {
   margin-left: 3rem;
 }
 .nx-table {
