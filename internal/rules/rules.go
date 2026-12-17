@@ -90,10 +90,20 @@ func validKind(k ErrorKind) bool {
 
 // Where a rule came from.
 const (
-	AddedManual  = "manual"  // typed on the Backup Rules page
-	AddedCompare = "compare" // from the snapshot compare page
-	AddedFailed  = "failed"  // from the failed-files dialog
-	AddedImport  = "import"  // read from the policies (or the pre-unification files) when first set up
+	AddedManual   = "manual"   // typed on the Backup Rules page
+	AddedCompare  = "compare"  // from the snapshot compare page
+	AddedFailed   = "failed"   // from the failed-files dialog
+	AddedImport   = "import"   // read from the policies (or the pre-unification files) when first set up
+	AddedTemplate = "template" // copied from a policy/rules template by Generate or ApplyTemplate
+)
+
+// TemplateLevel names which of the three template levels a propagated Rule came from -- matching
+// taskstore.PolicyTemplateLevel's own string values, so Rules and native Policy fields describe
+// provenance the same way.
+const (
+	TemplateGlobal = "global"
+	TemplateSource = "source"
+	TemplateTarget = "target"
 )
 
 // Rule is one entry in the ordered list of one bucket. Source is the folder of the snapshot source it
@@ -778,6 +788,118 @@ func (s *Store) SetRespectsUpstream(source, repoID string, v bool) error {
 	}
 
 	return nil
+}
+
+// ApplyTemplate copies level's current Exclude/Include rules into the concrete (source, repoID) bucket,
+// tagging each copy with (level, key) as its TemplateLevel/TemplateKey -- the single-template primitive
+// Generate and a later propagate both share. key is "" for Global, a source path for a Source template,
+// or a repo id for a Target template.
+//
+// It first removes (soft, via Remove -- same as any other removal: visible in the Removed list and
+// restorable) every row already in the (source, repoID) bucket tagged with this exact (level, key), so
+// calling it again -- a propagate, after the template's own content changed -- replaces exactly what it
+// previously wrote there, leaving a manual row (or a different template's rows) untouched. A pattern the
+// bucket already has from some other row (including a manual one) dedupes against that row instead of
+// adding a second copy, and keeps its existing tag.
+//
+// It also sets RespectsUpstream(source, repoID) to false: the point of a template is that levels combine
+// once, here, not by a live upstream walk at resolve time (see resolveBucket in the server package) -- so
+// applying any template at all retires that walk for this bucket for good. A caller offering a one-level
+// propagate (rather than Generate's all-three-levels call) must only ever do so for a (source, repoID)
+// that was already generated at least once; propagating in isolation onto a bucket still relying on the
+// live walk would silently drop whatever upstream level was never physically copied in.
+func (s *Store) ApplyTemplate(level, key, source, repoID string) ([]Rule, error) {
+	if source == "" || repoID == "" {
+		return nil, errors.New("ApplyTemplate needs a concrete source and repo id to apply the template to")
+	}
+
+	source = NormalizeSource(source)
+
+	var tplSource, tplRepoID string
+
+	switch level {
+	case TemplateGlobal:
+		tplSource, tplRepoID = "", ""
+	case TemplateSource:
+		if key == "" {
+			return nil, errors.New("a Source template needs a source")
+		}
+
+		tplSource, tplRepoID = NormalizeSource(key), ""
+	case TemplateTarget:
+		if key == "" {
+			return nil, errors.New("a Target template needs a repo id")
+		}
+
+		tplSource, tplRepoID = "", key
+	default:
+		return nil, errors.Errorf("unknown template level %q", level)
+	}
+
+	for _, r := range s.BucketRules(source, repoID) {
+		if r.TemplateLevel != level || r.TemplateKey != key {
+			continue
+		}
+
+		if _, _, err := s.Remove(r.ID); err != nil {
+			return nil, err
+		}
+	}
+
+	var out []Rule
+
+	for _, r := range s.BucketRules(tplSource, tplRepoID, RuleExclude, RuleInclude) {
+		added, _, err := s.Add(Rule{
+			Source:        source,
+			RepoID:        repoID,
+			Type:          r.Type,
+			Pattern:       r.Pattern,
+			Note:          r.Note,
+			AddedBy:       AddedTemplate,
+			TemplateLevel: level,
+			TemplateKey:   key,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, added)
+	}
+
+	if err := s.SetRespectsUpstream(source, repoID, false); err != nil {
+		return nil, err
+	}
+
+	return out, nil
+}
+
+// Generate builds source/repoID's full rule set from every applicable template -- Global, source's own
+// Source template, and repoID's own Target template, in that order -- by calling ApplyTemplate once per
+// level. Used both to seed a brand-new source/target assignment and, called again later for every level,
+// to fully regenerate one. A caller that only wants to propagate a single changed template calls
+// ApplyTemplate directly instead (see its own doc comment for why that is only safe on an already
+// generated bucket).
+func (s *Store) Generate(source, repoID string) ([]Rule, error) {
+	if source == "" || repoID == "" {
+		return nil, errors.New("Generate needs a concrete source and repo id")
+	}
+
+	var out []Rule
+
+	for _, lv := range []struct{ level, key string }{
+		{TemplateGlobal, ""},
+		{TemplateSource, source},
+		{TemplateTarget, repoID},
+	} {
+		added, err := s.ApplyTemplate(lv.level, lv.key, source, repoID)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, added...)
+	}
+
+	return out, nil
 }
 
 // Import sets up Exclude rules from patterns that already exist in policies: global patterns, and per

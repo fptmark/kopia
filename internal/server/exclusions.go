@@ -323,6 +323,40 @@ func (s *Server) applyExclusions(ctx context.Context, rep repo.Repository, repoI
 // with bounded concurrency across repos (errgroup, maxRulesPushConcurrency) rather than sequentially -- a
 // Global-level edit can otherwise fan out to every source x every repo and make that one API call's
 // latency scale with the whole deployment's size.
+// generateSTRules builds source/repoID's full rule set from every applicable template (see
+// rules.Store.Generate) and immediately pushes it live into rep's own native policy -- the same
+// write-if-differs step any Add/Remove through the HTTP API already goes through (applyExclusions), so
+// a brand-new source/target assignment ends up with exactly the policy a later propagate would also
+// produce. rep must be repoID's own already-connected repository.Repository; Generate only ever writes
+// into this one (source, repoID) bucket, so there is nothing to fan out to any other repo the source may
+// also be assigned to.
+func (s *Server) generateSTRules(ctx context.Context, rep repo.Repository, source, repoID string) ([]exclusionChange, error) {
+	if _, err := s.rules.Generate(source, repoID); err != nil {
+		return nil, errors.Wrap(err, "unable to generate rules")
+	}
+
+	opts := rep.ClientOptions()
+	si := snapshot.SourceInfo{Host: opts.Hostname, UserName: opts.Username, Path: source}
+
+	return s.applyExclusions(ctx, rep, repoID, []snapshot.SourceInfo{si}, false)
+}
+
+// propagateSTRules re-applies one changed template (see rules.Store.ApplyTemplate) onto a concrete
+// (source, repoID) assignment and pushes the result live, the same way generateSTRules does. Only valid
+// for an assignment that was already generated at least once (see ApplyTemplate's own doc comment on
+// RespectsUpstream) -- the caller (a future propagate endpoint, Stage 3) is responsible for only offering
+// this on assignments that are.
+func (s *Server) propagateSTRules(ctx context.Context, rep repo.Repository, level, key, source, repoID string) ([]exclusionChange, error) {
+	if _, err := s.rules.ApplyTemplate(level, key, source, repoID); err != nil {
+		return nil, errors.Wrap(err, "unable to propagate template")
+	}
+
+	opts := rep.ClientOptions()
+	si := snapshot.SourceInfo{Host: opts.Hostname, UserName: opts.Username, Path: source}
+
+	return s.applyExclusions(ctx, rep, repoID, []snapshot.SourceInfo{si}, false)
+}
+
 func (s *Server) pushRulesToAssignedRepos(ctx context.Context, si snapshot.SourceInfo) ([]exclusionChange, error) {
 	if s.options.LocalDB == nil {
 		return nil, nil
