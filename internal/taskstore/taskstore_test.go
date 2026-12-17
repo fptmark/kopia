@@ -815,6 +815,10 @@ func TestConfigDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec("DROP TABLE known_sources")
 	require.NoError(t, err)
+	_, err = db.Exec("DROP TABLE policy_templates")
+	require.NoError(t, err)
+	_, err = db.Exec("DROP TABLE st_policy_field_source")
+	require.NoError(t, err)
 	// schemaV15 and schemaV17 each ALTER the schemaV12 "repos" table itself, so undo those columns by
 	// hand to put "repos" back the way the first config migration left it.
 	_, err = db.Exec("ALTER TABLE repos DROP COLUMN config_data")
@@ -833,6 +837,8 @@ func TestConfigDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
 	require.NoError(t, s.SetState("k", []byte("v")))
 	require.NoError(t, s.Retire("repo-x", "u@h:/p"))
 	require.NoError(t, s.RememberSource(snapshot.SourceInfo{UserName: "u", Host: "h", Path: "/p"}))
+	require.NoError(t, s.SetPolicyTemplate(taskstore.PolicyTemplateGlobal, "", []byte("{}"), t0))
+	require.NoError(t, s.SetPolicyFieldSource("repo-x", "/p", "f", taskstore.PolicyTemplateGlobal, "", t0))
 }
 
 func TestActivityCountsByPeriodAndKeepsFailuresApart(t *testing.T) {

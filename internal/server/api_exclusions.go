@@ -97,11 +97,13 @@ func handleExclusionsList(ctx context.Context, rc requestContext) (any, *apiErro
 }
 
 type exclusionRuleRequest struct {
-	// Level is "global", "source" or "target"; empty defaults to "source" (today's implicit behavior,
-	// unchanged for a caller that never sends it). "global" forces Source empty server-side (and rejects
-	// a non-empty body Source); "source" requires a non-empty Source; "target" requires a non-empty Source
-	// too, and always takes its RepoID from the URL's {repoID} alias (rc.repoID) -- never from the body,
-	// so there is nothing to validate a body value against.
+	// Level is "global", "source", "repo" or "target"; empty defaults to "source" (today's implicit
+	// behavior, unchanged for a caller that never sends it). "global" forces Source empty server-side
+	// (and rejects a non-empty body Source); "source" requires a non-empty Source; "repo" is the Target
+	// *template* (rejects a non-empty body Source, same as global); "target" is a concrete source/target
+	// override and requires a non-empty Source. "repo" and "target" both always take their RepoID from
+	// the URL's {repoID} alias (rc.repoID) -- never from the body, so there is nothing to validate a body
+	// value against.
 	Level   string `json:"level"`
 	Source  string `json:"source"`
 	Pattern string `json:"pattern"`
@@ -158,8 +160,14 @@ func resolveLevel(rc requestContext, r exclusionRuleRequest) (source, repoID str
 		}
 
 		return rules.NormalizeSource(r.Source), rc.repoID, ruleType, nil
+	case "repo":
+		if r.Source != "" {
+			return "", "", "", errors.New("a target-template rule has no source")
+		}
+
+		return "", rc.repoID, ruleType, nil
 	default:
-		return "", "", "", errors.New("level must be global, source or target")
+		return "", "", "", errors.New("level must be global, source, repo or target")
 	}
 }
 

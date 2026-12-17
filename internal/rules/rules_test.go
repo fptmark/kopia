@@ -161,6 +161,34 @@ func TestBucketOrderIsScopedAndMoveOnlySwapsWithinABucket(t *testing.T) {
 	require.Equal(t, g1.ID, bucket[1].ID)
 }
 
+// TestTargetTemplateIsDistinctFromGlobal guards the real bug Global() used to have: a row with no Source
+// (Source=="") but a RepoID set -- a Target template, shared by every source backed up to that repo -- used
+// to read as Global() too, since Global() only ever checked Source. That meant a Target-template row would
+// have collided with Global in scopeKey (same RespectUpstream entry) and been miscounted by GlobalPatterns.
+func TestTargetTemplateIsDistinctFromGlobal(t *testing.T) {
+	s, _ := open(t)
+
+	g, _, err := s.Add(rules.Rule{Pattern: "g1"})
+	require.NoError(t, err)
+	require.True(t, g.Global())
+	require.False(t, g.TargetTemplate())
+
+	tt, _, err := s.Add(rules.Rule{RepoID: "s3", Pattern: "*.zip"})
+	require.NoError(t, err)
+	require.False(t, tt.Global())
+	require.True(t, tt.TargetTemplate())
+
+	// distinct buckets: adding the target-template row must not have landed in Global's bucket, and vice versa
+	require.Equal(t, []rules.Rule{g}, s.BucketRules("", ""))
+	require.Equal(t, []rules.Rule{tt}, s.BucketRules("", "s3"))
+	require.Equal(t, []string{"g1"}, s.GlobalPatterns(), "a Target-template row must not count as Global")
+
+	// distinct RespectUpstream entries -- setting one must not affect the other
+	require.NoError(t, s.SetRespectsUpstream("", "s3", false))
+	require.False(t, s.RespectsUpstream("", "s3"))
+	require.True(t, s.RespectsUpstream("", ""), "Global's own respects-upstream flag is independent of a Target template's")
+}
+
 func TestRespectsUpstreamDefaultsTrue(t *testing.T) {
 	s, dir := open(t)
 

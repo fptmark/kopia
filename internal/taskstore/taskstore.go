@@ -450,6 +450,38 @@ const schemaV17 = `
 ALTER TABLE repos ADD COLUMN stall_timeout_seconds INTEGER NOT NULL DEFAULT 0;
 `
 
+// schemaV18 adds policy templates: Global, Source and Target levels storing native Kopia policy fields
+// independent of any one concrete source/target -- the policy counterpart of the Global/Source/Target
+// buckets internal/rules already keeps for Backup Rules. policy_templates holds one row per (level, key):
+// key is "" for Global, a source path for a Source template, or a repo id for a Target template.
+// policy_json mirrors the shape a concrete source/target's own native policy is already stored in (see
+// snapshot/policy.Policy), so a later generate/propagate step can merge or apply it without translation.
+//
+// st_policy_field_source records, for one concrete (repo, source) policy, which template (if any) last
+// wrote each top-level policy field -- so a later propagate can remove exactly what it previously wrote
+// and reapply fresh, without touching a field set by hand. No row for a field means it was never written
+// by a template (manual, or never set). Mirrors the Rule.TemplateLevel/TemplateKey fields internal/rules
+// now carries for the same purpose on a Backup Rule row.
+const schemaV18 = `
+CREATE TABLE policy_templates (
+	level       TEXT    NOT NULL,
+	key         TEXT    NOT NULL DEFAULT '',
+	policy_json TEXT    NOT NULL DEFAULT '{}',
+	updated_at  INTEGER NOT NULL,
+	PRIMARY KEY (level, key)
+);
+
+CREATE TABLE st_policy_field_source (
+	repo_id        TEXT    NOT NULL,
+	source         TEXT    NOT NULL,
+	field          TEXT    NOT NULL,
+	template_level TEXT    NOT NULL,
+	template_key   TEXT    NOT NULL,
+	applied_at     INTEGER NOT NULL,
+	PRIMARY KEY (repo_id, source, field)
+);
+`
+
 // schemaV16 adds a cache of each source's own last-known status on each repo it's assigned to (ops
 // database: server-computed telemetry, refreshed on every successful read of the live status, not
 // user-authored). A repo's live sourceManagers map is the *only* other place that status lives, and it
@@ -507,7 +539,7 @@ CREATE TABLE known_sources (
 
 // configMigrations and opsMigrations are each applied in order, independently, to their own database --
 // see the Store doc comment for which tables belong in which.
-var configMigrations = []string{schemaV12, schemaV13, schemaV14, schemaV15, schemaConfigSources, schemaConfigKnownSources, schemaV17} //nolint:gochecknoglobals
+var configMigrations = []string{schemaV12, schemaV13, schemaV14, schemaV15, schemaConfigSources, schemaConfigKnownSources, schemaV17, schemaV18} //nolint:gochecknoglobals
 
 var opsMigrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV16} //nolint:gochecknoglobals
 

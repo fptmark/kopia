@@ -5,12 +5,15 @@
 // in the snapshot record and nothing about what gets backed up changes. All three share one store, one id
 // space and one ordering model, because the GUI shows them as one reusable ordered list at every level.
 //
-// A rule lives in exactly one bucket: Global (Source=="" , RepoID==""), a Source (Source==path,
-// RepoID==""), or a Target override (Source==path, RepoID==repo id). Order is scoped to its own bucket --
-// it is the position the GUI's move-up/down acts on, not a file-wide ordering, and Exclude/Include/Ignore
-// rows interleave freely within one bucket's list exactly as the GUI shows them. Resolving what actually
-// applies to one (source, repo) pair -- the recursive target-then-source-then-global composition, each
-// level optionally "respecting" (inheriting) the one above -- is the server package's job (exclusions.go:
+// A rule lives in exactly one bucket: Global (Source=="" , RepoID==""), a Source template (Source==path,
+// RepoID==""), a Target template (Source=="", RepoID==repo id -- a template shared by every source backed
+// up to that repo, independent of which one), or a concrete source/target override (Source==path,
+// RepoID==repo id, both set -- what the rest of this codebase still calls "Target" in places, predating
+// the Target-template level). Order is scoped to its own bucket -- it is the position the GUI's
+// move-up/down acts on, not a file-wide ordering, and Exclude/Include/Ignore rows interleave freely within
+// one bucket's list exactly as the GUI shows them. Resolving what actually applies to one (source, repo)
+// pair -- the recursive composition of whichever of these buckets apply, each level optionally
+// "respecting" (inheriting) the one above -- is the server package's job (exclusions.go:
 // resolveEffectiveRules), not this package's: this package only stores rules and says what a pattern
 // matches, exactly as it did before Target levels and Ignore errors existed.
 package rules
@@ -116,6 +119,16 @@ type Rule struct {
 	AddedAt *time.Time `json:"addedAt,omitempty"`
 	AddedBy string     `json:"addedBy,omitempty"`
 	Note    string     `json:"note,omitempty"`
+
+	// TemplateLevel/TemplateKey record which template (Global, a Source, or a Target) a propagate last
+	// wrote this row from -- meaningful only on a concrete source/target row (both Source and RepoID set);
+	// a template's own rows (Global/Source/Target-template buckets) never set these, since they are the
+	// template, not something propagated from one. Empty TemplateLevel means this row is manual: typed
+	// directly on this target, or added some other way with no template attribution. A later propagate
+	// from the same (TemplateLevel, TemplateKey) removes exactly the rows that carry it and writes fresh
+	// ones from the template's current content, leaving every other row -- including a manual edit -- untouched.
+	TemplateLevel string `json:"templateLevel,omitempty"`
+	TemplateKey   string `json:"templateKey,omitempty"`
 }
 
 // EffectiveType returns Type, reading the zero value as RuleExclude.
@@ -127,8 +140,13 @@ func (r Rule) EffectiveType() RuleType {
 	return r.Type
 }
 
-// Global reports whether the rule applies to every source (no Source, and so no RepoID either).
-func (r Rule) Global() bool { return r.Source == "" }
+// Global reports whether the rule is in the true Global bucket (no Source, no RepoID). A Target-template
+// row also has no Source, but has a RepoID -- see TargetTemplate.
+func (r Rule) Global() bool { return r.Source == "" && r.RepoID == "" }
+
+// TargetTemplate reports whether the rule is in a Target-template bucket: shared by every source backed
+// up to RepoID, not scoped to any one source.
+func (r Rule) TargetTemplate() bool { return r.Source == "" && r.RepoID != "" }
 
 // Expired reports whether an Ignore rule has stopped applying. Always false for Exclude/Include, which
 // have no Expires.
@@ -305,14 +323,16 @@ func NormalizeSource(src string) string {
 	return src
 }
 
-// scopeKey is the RespectUpstream map key for a bucket: "" for Global, "source:<p>" for a Source, and
-// "target:<p>:<id>" for a Target override.
+// scopeKey is the RespectUpstream map key for a bucket: "" for Global, "source:<p>" for a Source template,
+// "repo:<id>" for a Target template, and "target:<p>:<id>" for a concrete source/target override.
 func scopeKey(source, repoID string) string {
 	switch {
-	case source == "":
+	case source == "" && repoID == "":
 		return ""
 	case repoID == "":
 		return "source:" + source
+	case source == "":
+		return "repo:" + repoID
 	default:
 		return "target:" + source + ":" + repoID
 	}
