@@ -5,6 +5,7 @@ export { Toolbar } from "./Toolbar";
 export { Notice, Loading, EmptyState, ErrorState, Loaded } from "./Feedback";
 export { StatusBadge, SizeText, CountText, DateTimeText, PathText } from "./Cells";
 export { ConfirmDialog } from "./ConfirmDialog";
+export { TypedKeepDeleteDialog } from "./TypedKeepDeleteDialog";
 export { Field, SwitchField, FormSection, NumberField } from "./Form";
 export { TabNav } from "./TabNav";
 export { SearchBox } from "./SearchBox";

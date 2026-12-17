@@ -17,8 +17,10 @@ export function useRepoNames() {
 /** Registers an already-existing repository.config and connects it. Never creates new storage. */
 export const addRepo = (req) => api.post("/api/v1/repos", req).then((r) => r.data);
 
-/** Unregisters and disconnects a repo. Never touches that repo's stored data. */
-export const removeRepo = (id) => api.delete(`/api/v1/repos/${encodeURIComponent(id)}`);
+/** Unregisters and disconnects a repo. With deleteData, also permanently deletes every blob in its
+ * storage first (requires the repo be connected) -- without it, nothing stored is touched. */
+export const removeRepo = (id, deleteData) =>
+  api.delete(`/api/v1/repos/${encodeURIComponent(id)}` + (deleteData ? "?deleteData=true" : ""));
 
 /** Renames an already-registered repo's display name. Id and config file can't be changed this way. */
 export const updateRepo = (id, displayName) =>

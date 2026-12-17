@@ -37,6 +37,7 @@ import {
   Panel,
   SizeText,
   StatusBadge,
+  TypedKeepDeleteDialog,
 } from "../ui";
 
 const MIN_STALL_TIMEOUT_SECONDS = 5;
@@ -300,7 +301,7 @@ function Initializing({ taskId }) {
 
 /** One row of the Targets table, plus its own expand row -- everything the single-repo page used to show,
  * now scoped to repo.id so N of these can load and poll independently. */
-function TargetRow({ repo, expanded, onToggle, onRemove, removing, onUpdated }) {
+function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onUpdated }) {
   const shell = use(NextContext);
   const state = useLoad(() => loadRepoStatus(repo.id), [repo.id], { refreshMs: 3000 });
   // "Snapshot Size" is a synchronous read of the already-loaded content index, cheap enough to just show as
@@ -510,8 +511,8 @@ function TargetRow({ repo, expanded, onToggle, onRemove, removing, onUpdated }) 
               {storageUsage.data?.running ? <Spinner animation="border" size="sm" /> : <ScanGlyph />}
             </Button>
             <CliCopyButton command="repository status" />
-            <Button size="sm" variant="danger" data-testid="remove-target" disabled={removing} onClick={onRemove}>
-              Remove
+            <Button size="sm" variant="danger" data-testid="delete-target" disabled={removing} onClick={onDelete}>
+              Delete
             </Button>
           </div>
         </td>
@@ -637,6 +638,34 @@ function TargetRow({ repo, expanded, onToggle, onRemove, removing, onUpdated }) 
   );
 }
 
+/** Deleting (or just unregistering) an entire target -- distinct from a source's own per-target Remove
+ * (RemoveTargetDialog in Snapshots.jsx), which only ever affects one source. Every source backed up to
+ * this target is affected, so typing the target's own name is required before either choice enables,
+ * same pattern as that dialog. Only offered for a connected target (see TargetRow) -- deleting its data
+ * needs a live storage connection, so a disconnected target keeps the plain unregister-only Remove. */
+function DeleteRepoDialog({ repo, onClose, onRemoved }) {
+  const name = repo.displayName || repo.id;
+
+  return (
+    <TypedKeepDeleteDialog
+      title={`Delete ${name}`}
+      confirmName={name}
+      onClose={onClose}
+      keepLabel="Keep data"
+      deleteLabel="Delete all data"
+      nameTestId="confirm-delete-repo-name"
+      keepTestId="delete-repo-keep"
+      deleteTestId="delete-repo-data"
+      onKeep={() => removeRepo(repo.id, false).then(onRemoved)}
+      onDelete={() => removeRepo(repo.id, true).then(onRemoved)}
+    >
+      Unregisters {name} from this server. Every source assigned to it stops backing up here. Keep what has already
+      been stored there, or delete all of it outright -- this immediately deletes every source's data in {name}, not
+      just one, and can't be undone.
+    </TypedKeepDeleteDialog>
+  );
+}
+
 export function Repository() {
   const shell = use(NextContext);
   const location = useLocation();
@@ -650,6 +679,7 @@ export function Repository() {
   const [adding, setAdding] = useState(false);
   const [removeTarget, setRemoveTarget] = useState(null);
   const [removeBusy, setRemoveBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const confirmRemove = () => {
     setRemoveBusy(true);
@@ -723,6 +753,7 @@ export function Repository() {
                       expanded={expandedId === repo.id}
                       onToggle={() => setExpandedId((id) => (id === repo.id ? null : repo.id))}
                       onRemove={() => setRemoveTarget(repo)}
+                      onDelete={() => setDeleteTarget(repo)}
                       removing={removeBusy && removeTarget?.id === repo.id}
                       onUpdated={() => {
                         repos.reload();
@@ -757,6 +788,18 @@ export function Repository() {
       >
         Unregisters {removeTarget?.displayName || removeTarget?.id} from this server. Nothing stored is deleted.
       </ConfirmDialog>
+
+      {deleteTarget && (
+        <DeleteRepoDialog
+          repo={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onRemoved={() => {
+            setDeleteTarget(null);
+            repos.reload();
+            shell.refreshRepo();
+          }}
+        />
+      )}
     </Page>
   );
 }
