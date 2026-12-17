@@ -11,7 +11,7 @@ import { PolicyTargetPicker, sourceRelationship } from "../policy/PolicyTargetPi
 import { usePolicy } from "../policy/usePolicy";
 import { scheduleState } from "../policy/scheduleState";
 import { repoPath } from "../repository";
-import { sourceString } from "../snapshots";
+import { loadAllSources, sourceString } from "../snapshots";
 import { CliCommand, ConfirmDialog, Loading, Notice, Page } from "../ui";
 
 function targetFromSearch(search) {
@@ -93,6 +93,13 @@ export function Policy() {
   const sources = sourcesState.data?.sources?.map((r) => r.source) ?? [];
   const { owner, isSourceRoot } = sourceRelationship(target, sources);
   const hideSourceOnly = !!target.path && !isSourceRoot;
+
+  // The Policies list links here with no ?repo= at all (it's not repo-specific); the Rules tab still needs
+  // one concrete target to show, so fall back to the source's sole assigned repo when there's exactly one --
+  // an explicit ?repo= (from the Sources page's own per-repo row) always wins when present.
+  const allSourcesState = useLoad(loadAllSources, [], { enabled: isSourceRoot && !repoID });
+  const soleRepoID = allSourcesState.data?.sources?.find((s) => s.source.path === target.path)?.repos;
+  const rulesRepoID = repoID || (soleRepoID?.length === 1 ? soleRepoID[0].repoId : undefined);
 
   const base = [{ label: "Policies", to: "/policies" }];
   const trail = isNewPick
@@ -192,6 +199,7 @@ export function Policy() {
             policyState={state}
             hideSourceOnly={hideSourceOnly}
             initialSection={requestedSection}
+            rulesTarget={isSourceRoot && rulesRepoID ? { source: target.path, repoId: rulesRepoID } : undefined}
           />
         </>
       )}

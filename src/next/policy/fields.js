@@ -152,13 +152,6 @@ export const SECTIONS = [
     label: "Files",
     fields: [
       {
-        path: "files.ignore",
-        label: "Left out",
-        help: "Patterns of what is not backed up. They are managed on the Backup Rules page.",
-        type: "readonly",
-        link: "/exclusions",
-      },
-      {
         path: "files.noParentIgnore",
         label: "Ignore rules of parent folders",
         help: "Do not apply ignore rules from folders above this one.",

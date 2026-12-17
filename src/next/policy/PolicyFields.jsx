@@ -1,12 +1,16 @@
 import React, { useState } from "react";
 import Form from "react-bootstrap/Form";
-import { Link } from "react-router";
 import { DurationInput } from "../../components/DurationInput";
 import { formatDuration } from "../../utils/duration";
 import { formatDateTime } from "../format";
+import { TargetRulesPanel } from "../pages/BackupRules";
 import { NumberField, PathText, StatusBadge, TabNav } from "../ui";
 import { SECTIONS, SECTION_GROUPS } from "./fields";
 import { definedBy, getPath, hasValue, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
+
+// Synthetic group id for the Rules tab (see PolicyFields' rulesTarget prop) -- not a real SECTIONS entry,
+// since its content is TargetRulesPanel's rule list, not a table of policy-field rows.
+const RULES_GROUP_ID = "rules";
 
 /** What a setting is in effect, as text. */
 function effectiveText(field, value) {
@@ -369,7 +373,6 @@ function Row({ field, policy, onChange, resolved, target, algorithms }) {
       : isAfterVerify
         ? afterVerifyText(resolved?.effective, field)
         : effectiveText(field, eff);
-  const readonly = field.type === "readonly";
 
   // a verifyPercent field reads one path but writes two: 100 means "full" (mode set, percent cleared),
   // anything else means "sample" (percent set, mode cleared so the server's own sample default applies)
@@ -393,12 +396,9 @@ function Row({ field, policy, onChange, resolved, target, algorithms }) {
       <div>
         <div className="fw-semibold">{field.label}</div>
         <div className="nx-help">{field.help}</div>
-        {readonly && field.link && <Link to={field.link}>Open {field.link.slice(1)}</Link>}
       </div>
       <div>
-        {readonly ? (
-          <span className="nx-muted small">managed elsewhere</span>
-        ) : isSchedule ? (
+        {isSchedule ? (
           <ScheduleControl field={field} policy={policy} onChange={onChange} />
         ) : isAfterVerify ? (
           <AfterVerifyControl field={field} policy={policy} onChange={onChange} />
@@ -407,7 +407,7 @@ function Row({ field, policy, onChange, resolved, target, algorithms }) {
         )}
       </div>
       <div data-testid={"effective-" + field.path}>
-        {field.type === "lines" || readonly ? (
+        {field.type === "lines" ? (
           eff?.length ? (
             <div className="small" style={{ maxHeight: "8rem", overflowY: "auto" }}>
               {eff.map((x) => (
@@ -445,26 +445,32 @@ function sectionHasValue(policy, section) {
 /**
  * All the settings of a policy, one section at a time. policyState is what usePolicy returns. hideSourceOnly
  * drops the tabs that only ever take effect for a source itself (Retention, Schedule, Upload) -- pass it for a
- * target that is a subfolder of a source, or not part of one at all.
+ * target that is a subfolder of a source, or not part of one at all. rulesTarget ({source, repoId,
+ * upstreamLabel}), when given, adds a Rules tab backed by TargetRulesPanel -- the same Backup Rules editing
+ * surface as the standalone Backup Rules page, reused here rather than reimplemented. Omit it for a policy
+ * that isn't a specific, known (source, repo) pair (the global policy, a brand-new draft, a subfolder
+ * override, or a source with an unresolved/ambiguous target) -- Backup Rules' Target bucket doesn't apply there.
  */
-export function PolicyFields({ target, policyState, initialSection = "retention", hideSourceOnly = false }) {
-  const groups = hideSourceOnly ? SECTION_GROUPS.filter((g) => !g.sourceOnly) : SECTION_GROUPS;
+export function PolicyFields({ target, policyState, initialSection = "retention", hideSourceOnly = false, rulesTarget }) {
+  const baseGroups = hideSourceOnly ? SECTION_GROUPS.filter((g) => !g.sourceOnly) : SECTION_GROUPS;
+  const groups = rulesTarget ? [...baseGroups, { id: RULES_GROUP_ID, label: "Rules", sections: [RULES_GROUP_ID] }] : baseGroups;
   const [section, setSection] = useState(() =>
     groups.some((g) => g.sections.includes(initialSection)) ? initialSection : groups[0].sections[0],
   );
   const { policy, change, resolved, algorithms } = policyState;
-  const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
-  const group = groups.find((g) => g.sections.includes(current.id)) ?? groups[0];
-  const subSections = group.sections.length > 1 ? group.sections.map((id) => SECTIONS.find((s) => s.id === id)) : null;
+  const isRules = section === RULES_GROUP_ID;
+  const current = isRules ? null : (SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]);
+  const group = isRules ? groups.find((g) => g.id === RULES_GROUP_ID) : (groups.find((g) => g.sections.includes(current.id)) ?? groups[0]);
+  const subSections = !isRules && group.sections.length > 1 ? group.sections.map((id) => SECTIONS.find((s) => s.id === id)) : null;
   const groupHasValue = (g) =>
-    g.sections.some((id) => sectionHasValue(policy, SECTIONS.find((s) => s.id === id)));
+    g.id !== RULES_GROUP_ID && g.sections.some((id) => sectionHasValue(policy, SECTIONS.find((s) => s.id === id)));
 
   return (
     <div className="nx-stack" data-testid="policy-fields">
       <TabNav
         tabs={groups.map((g) => ({ id: g.id, label: g.label, strong: groupHasValue(g) }))}
         active={group.id}
-        onChange={(gid) => setSection(groups.find((g) => g.id === gid).sections[0])}
+        onChange={(gid) => setSection(gid === RULES_GROUP_ID ? RULES_GROUP_ID : groups.find((g) => g.id === gid).sections[0])}
       />
       {subSections && (
         <TabNav
@@ -473,40 +479,44 @@ export function PolicyFields({ target, policyState, initialSection = "retention"
           onChange={setSection}
         />
       )}
-      <div className="nx-policy">
-        <div className="nx-policy-row nx-policy-head">
-          <div>Setting</div>
-          <div>This policy</div>
-          <div>In effect</div>
+      {isRules ? (
+        <TargetRulesPanel source={rulesTarget.source} repoId={rulesTarget.repoId} upstreamLabel={rulesTarget.upstreamLabel} />
+      ) : (
+        <div className="nx-policy">
+          <div className="nx-policy-row nx-policy-head">
+            <div>Setting</div>
+            <div>This policy</div>
+            <div>In effect</div>
+          </div>
+          {current.fields.map((f) => (
+            <Row
+              key={f.path}
+              field={f}
+              policy={policy}
+              onChange={change}
+              resolved={resolved}
+              target={target}
+              algorithms={algorithms}
+            />
+          ))}
+          {resolved && current.id === "scheduling" && (
+            <Upcoming
+              title="Next snapshots"
+              error={resolved.schedulingError}
+              times={resolved.upcomingSnapshotTimes}
+              testId="upcoming-snapshot-times"
+            />
+          )}
+          {resolved && current.id === "verifyScheduling" && (
+            <Upcoming
+              title="Next verifies"
+              error={resolved.verifySchedulingError}
+              times={resolved.upcomingVerifyTimes}
+              testId="upcoming-verify-times"
+            />
+          )}
         </div>
-        {current.fields.map((f) => (
-          <Row
-            key={f.path}
-            field={f}
-            policy={policy}
-            onChange={change}
-            resolved={resolved}
-            target={target}
-            algorithms={algorithms}
-          />
-        ))}
-        {resolved && current.id === "scheduling" && (
-          <Upcoming
-            title="Next snapshots"
-            error={resolved.schedulingError}
-            times={resolved.upcomingSnapshotTimes}
-            testId="upcoming-snapshot-times"
-          />
-        )}
-        {resolved && current.id === "verifyScheduling" && (
-          <Upcoming
-            title="Next verifies"
-            error={resolved.verifySchedulingError}
-            times={resolved.upcomingVerifyTimes}
-            testId="upcoming-verify-times"
-          />
-        )}
-      </div>
+      )}
     </div>
   );
 }

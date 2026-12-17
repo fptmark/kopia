@@ -8,6 +8,7 @@ import { SnapshotFrequency } from "../../components/SnapshotFrequency";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
+import { copyTargetRules } from "../exclusions";
 import { formatLongDateTime } from "../format";
 import { useLoad } from "../hooks";
 import { removePolicy, resolveEffectivePolicy, scheduleState, setPolicy } from "../policy/scheduleState";
@@ -38,6 +39,7 @@ import {
   SizeText,
   StatusBadge,
   Toolbar,
+  TypedKeepDeleteDialog,
   VerifyDialog,
 } from "../ui";
 import { groupVerifications, loadSourceVerifications, loadVerifications, verifySnapshots } from "../verification";
@@ -246,71 +248,28 @@ function lastPathSegment(path) {
 /** Removing one target from a source -- used both directly (a sub-row's own Delete button) and as the
  * per-target confirmation step AssignReposDialog walks through when it removes several at once. Always
  * scoped to exactly one target: it never touches the source's own record (see DeleteSourceDialog for
- * that, a distinct action). Typing the folder's own name before Keep/Delete enable, since this can lose
- * data with a single careless click. */
+ * that, a distinct action). */
 function RemoveTargetDialog({ source, repoId, repoName, onClose, onRemoved }) {
-  const [confirmText, setConfirmText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
-
   const confirmName = lastPathSegment(source.path);
-  const matched = confirmText === confirmName;
-
-  const remove = async (keepSnapshots) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await unassignSource(repoId, source, keepSnapshots);
-      onRemoved();
-    } catch (e) {
-      setBusy(false);
-      setError(errorMessage(e));
-    }
-  };
 
   return (
-    <Modal show onHide={() => !busy && onClose()}>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
-          Remove {repoName}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {error && (
-          <Notice kind="error" onClose={() => setError(null)}>
-            {error}
-          </Notice>
-        )}
-        <p>
-          Stop backing up this source to {repoName}. This only affects {repoName} -- the source stays assigned to
-          any other target, even if this is the last one. Keep what has already been snapshotted there (no new
-          snapshot will ever be taken there again), or delete it outright.
-        </p>
-        <Field label={`Type "${confirmName}" to confirm`}>
-          {(id) => (
-            <Form.Control
-              id={id}
-              autoFocus
-              value={confirmText}
-              onChange={(e) => setConfirmText(e.target.value)}
-              placeholder={confirmName}
-              data-testid="confirm-remove-target-name"
-            />
-          )}
-        </Field>
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" disabled={busy} onClick={onClose}>
-          Back
-        </Button>
-        <Button variant="danger" disabled={busy || !matched} data-testid="remove-target-delete" onClick={() => remove(false)}>
-          Delete data there
-        </Button>
-        <Button variant="primary" disabled={busy || !matched} data-testid="remove-target-keep" onClick={() => remove(true)}>
-          Keep data there
-        </Button>
-      </Modal.Footer>
-    </Modal>
+    <TypedKeepDeleteDialog
+      title={`Remove ${repoName}`}
+      confirmName={confirmName}
+      onClose={onClose}
+      keepLabel="Keep data there"
+      deleteLabel="Delete data there"
+      nameTestId="confirm-remove-target-name"
+      keepTestId="remove-target-keep"
+      deleteTestId="remove-target-delete"
+      onKeep={() => unassignSource(repoId, source, true).then(onRemoved)}
+      onDelete={() => unassignSource(repoId, source, false).then(onRemoved)}
+    >
+      Stop backing up this source to {repoName}. This only affects {repoName} -- the source stays assigned to any
+      other target, even if this is the last one. Keep what has already been snapshotted there (no new snapshot
+      will ever be taken there again), or delete its snapshot record now -- the space itself is freed by the next
+      maintenance cleanup, not instantly (a cleanup is nudged to run right away, but a safety delay still applies).
+    </TypedKeepDeleteDialog>
   );
 }
 
@@ -453,24 +412,37 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
   const resolvePolicyChoice = async (choice) =>
     !choice || choice === TARGET_DEFAULT ? {} : resolveEffectivePolicy(group.source, choice);
 
+  // Copying a policy from another target also copies that target's own Backup Rules onto this one, as real
+  // rows -- Backup Rules is a separate store from Kopia's native policy (all resolvePolicyChoice/setPolicy
+  // ever touch), so without this, picking "copy from S3" would silently leave S3's exclude/include rules
+  // behind. A no-op for TARGET_DEFAULT/no choice, same as resolvePolicyChoice.
+  const copyPolicyChoiceRules = (id) =>
+    policyChoice[id] && policyChoice[id] !== TARGET_DEFAULT
+      ? copyTargetRules(group.source.path, policyChoice[id], id)
+      : Promise.resolve();
+
   const finish = async () => {
     setBusy(true);
     setError(null);
     try {
       await Promise.all(
-        added.map(async (id) =>
-          createSource(id, { path: group.source.path, createSnapshot: false, policy: await resolvePolicyChoice(policyChoice[id]) }),
-        ),
+        added.map(async (id) => {
+          await createSource(id, { path: group.source.path, createSnapshot: false, policy: await resolvePolicyChoice(policyChoice[id]) });
+          await copyPolicyChoiceRules(id);
+        }),
       );
 
       // Already-assigned targets the user explicitly pointed away from "itself" (keep current).
       const reassigned = original.filter((id) => selected.includes(id) && policyChoice[id] && policyChoice[id] !== id);
       await Promise.all(
-        reassigned.map(async (id) =>
-          policyChoice[id] === TARGET_DEFAULT
-            ? removePolicy(group.source, id)
-            : setPolicy(group.source, id, await resolveEffectivePolicy(group.source, policyChoice[id])),
-        ),
+        reassigned.map(async (id) => {
+          if (policyChoice[id] === TARGET_DEFAULT) {
+            await removePolicy(group.source, id);
+            return;
+          }
+          await setPolicy(group.source, id, await resolveEffectivePolicy(group.source, policyChoice[id]));
+          await copyPolicyChoiceRules(id);
+        }),
       );
 
       const unscheduled = [];
@@ -719,10 +691,11 @@ export function Snapshots() {
   const act = (promise, failure) =>
     promise.then(state.refresh).catch((e) => setMessage({ kind: "error", text: failure + errorMessage(e) }));
 
-  /** "Snap all" on a multi-target source's own row -- fires Snap on every one of its targets at once
-   * instead of making the user click each target's own Snap button in turn. Each target starts
-   * independently (same as clicking them one at a time would), so one target being paused, already
-   * uploading, or unreachable doesn't block the others -- it's just named in the failure message. */
+  /** The source group row's own Snap button -- fires Snap on every one of its targets at once (just one,
+   * for a single-target source) instead of making the user expand the row to click each target's own
+   * Snap button in turn. Each target starts independently (same as clicking them one at a time would), so
+   * one target being paused, already uploading, or unreachable doesn't block the others -- it's just
+   * named in the failure message. */
   const snapAllTargets = (g) =>
     Promise.all(
       g.repos.map((r) =>
@@ -926,16 +899,16 @@ export function Snapshots() {
                             </td>
                             <td className="end" onClick={(e) => e.stopPropagation()}>
                               <span className="nx-inline">
-                                {g.repos.length > 1 && (
+                                {g.repos.length > 0 && (
                                   <Button
                                     size="sm"
                                     variant="secondary"
                                     data-testid="snapshot-now-all"
                                     disabled={g.repos.some((r) => r.status?.status === "PENDING" || r.status?.status === "UPLOADING")}
-                                    title={"Snapshot now on all " + g.repos.length + " targets"}
+                                    title={g.repos.length > 1 ? "Snapshot now on all " + g.repos.length + " targets" : "Snapshot now"}
                                     onClick={() => snapAllTargets(g)}
                                   >
-                                    Snap all
+                                    {g.repos.length > 1 ? "Snap all" : "Snap"}
                                   </Button>
                                 )}
                                 <Button

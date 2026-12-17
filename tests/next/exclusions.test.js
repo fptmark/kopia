@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
 import {
   addExclusions,
+  copyTargetRules,
   describePattern,
   escapeLiteral,
   hasWildcard,
@@ -85,5 +86,44 @@ describe("exclusions API", () => {
       source: "/Users/me",
       patterns: ["a/"],
     });
+  });
+});
+
+describe("copyTargetRules", () => {
+  beforeEach(() => {
+    axios.get.mockReset();
+    axios.post.mockReset().mockResolvedValue({ data: { ok: 1 } });
+  });
+
+  it("copies one target's own rules into another target's bucket, as one request", async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        rules: [
+          { id: "1", source: "/Users/me/Downloads", repoId: "s3", type: "exclude", pattern: "*.zip", order: 0 },
+          { id: "2", source: "/Users/me/Downloads", repoId: "s3", type: "exclude", pattern: "*.jpg", order: 1 },
+          // a different target's own rule, and a Global-level rule for the same source: neither belongs to s3
+          { id: "3", source: "/Users/me/Downloads", repoId: "other", type: "exclude", pattern: "*.pdf", order: 0 },
+          { id: "4", source: "/Users/me/Downloads", repoId: "", type: "exclude", pattern: "*.tmp", order: 0 },
+        ],
+      },
+    });
+
+    await copyTargetRules("/Users/me/Downloads", "s3", "local-fs");
+
+    expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/local-fs/exclusions", {
+      rules: [
+        { level: "target", source: "/Users/me/Downloads", pattern: "*.zip", type: "exclude", note: undefined },
+        { level: "target", source: "/Users/me/Downloads", pattern: "*.jpg", type: "exclude", note: undefined },
+      ],
+      addedBy: "manual",
+    });
+  });
+
+  it("does nothing when the source target has no rules of its own", async () => {
+    axios.get.mockResolvedValue({ data: { rules: [] } });
+
+    await copyTargetRules("/Users/me/Downloads", "s3", "local-fs");
+
+    expect(axios.post).not.toHaveBeenCalled();
   });
 });

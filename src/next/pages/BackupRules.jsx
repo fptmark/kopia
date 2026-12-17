@@ -263,7 +263,7 @@ function AddRuleForm({ level, source, repoId, allowIgnore, onAdded }) {
  * errors, its kind and expiry. The mechanism itself (Exclude/Include vs. Ignore errors) is fixed here --
  * re-homing a rule to the other mechanism is still a remove-then-add, same as moving it to a different
  * level or target already is. */
-function EditRuleDialog({ rule, onClose, onSaved }) {
+export function EditRuleDialog({ rule, onClose, onSaved }) {
   const isIgnore = (rule.type || "exclude") === "ignore";
   const [type, setType] = useState(rule.type || "exclude");
   const [pattern, setPattern] = useState(rule.pattern);
@@ -340,7 +340,7 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
 /** The Global/Source/Target tab body: a respect-upstream toggle (Global has no upstream, so none), the
  * rule list, and the add-row form. Loads its own respect-upstream state since it only matters for this one
  * (source, repoId) context. */
-function RulesTab({ level, source, repoId, upstreamLabel, rules, onChanged, onEdit, onRemove }) {
+export function RulesTab({ level, source, repoId, upstreamLabel, rules, onChanged, onEdit, onRemove }) {
   // The bucket this tab edits, and -- for Target -- its own upstream (Source) too, since the sequence
   // Target resolves into depends on whether Source itself respects Global, one level further up.
   const ownResp = useLoad(() => loadRespectsUpstream(source, repoId), [source, repoId], { enabled: level !== "global" });
@@ -406,6 +406,88 @@ function RulesTab({ level, source, repoId, upstreamLabel, rules, onChanged, onEd
         onAdded={(type, pattern) => onChanged("success", `Added ${pattern}.`)}
       />
     </>
+  );
+}
+
+/**
+ * A single target's own Backup Rules, standalone -- reuses RulesTab/EditRuleDialog (the same components
+ * Backup Rules' own Target tab uses) instead of re-implementing the add/edit/move/remove machinery a second
+ * time. Used by the Policy page's Rules tab (see PolicyFields' rulesTarget prop), so a target's rules can be
+ * edited right where the rest of its policy is, without losing the one shared implementation.
+ */
+export function TargetRulesPanel({ source, repoId, upstreamLabel = "Source" }) {
+  const exState = useLoad(loadExclusions, [source, repoId]);
+  const [message, setMessage] = useState(null);
+  const [removing, setRemoving] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const done = (kind, text) => {
+    if (text) {
+      setMessage({ kind, text });
+    }
+    exState.reload();
+  };
+
+  const remove = () => {
+    setBusy(true);
+    removeRule(removing.id)
+      .then(() => done("success", `Removed ${removing.pattern}.`))
+      .catch((e) => done("error", "Not removed: " + errorMessage(e)))
+      .finally(() => {
+        setBusy(false);
+        setRemoving(null);
+      });
+  };
+
+  return (
+    <Loaded state={exState}>
+      {(ex) => (
+        <>
+          {message && (
+            <Notice kind={message.kind} onClose={() => setMessage(null)}>
+              {message.text}
+            </Notice>
+          )}
+          <RulesTab
+            level="target"
+            source={source}
+            repoId={repoId}
+            upstreamLabel={upstreamLabel}
+            rules={ex.rules}
+            onChanged={done}
+            onEdit={setEditing}
+            onRemove={setRemoving}
+          />
+          <ConfirmDialog
+            show={!!removing}
+            title="Remove this rule?"
+            confirmLabel="Remove"
+            danger
+            busy={busy}
+            onCancel={() => setRemoving(null)}
+            onConfirm={remove}
+          >
+            {removing && (
+              <>
+                <PathText>{removing.pattern}</PathText> stops applying to {source}. You can restore it later from
+                the Removed rules tab in Backup Rules.
+              </>
+            )}
+          </ConfirmDialog>
+          {editing && (
+            <EditRuleDialog
+              rule={editing}
+              onClose={() => setEditing(null)}
+              onSaved={() => {
+                setEditing(null);
+                done("success", `Saved ${editing.pattern}.`);
+              }}
+            />
+          )}
+        </>
+      )}
+    </Loaded>
   );
 }
 

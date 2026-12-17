@@ -109,6 +109,30 @@ export function addRule({ level, source, pattern, type, note }, repoID) {
 }
 
 /**
+ * Copies every Exclude/Include rule in one target's own bucket into another target's bucket, as real,
+ * independent rows (same one-time-copy semantics as resolveEffectivePolicy+setPolicy -- there's no live
+ * link to the source target, so a later change there won't follow). A no-op if the source bucket is empty.
+ * Used by AssignReposDialog's Policy picker: Backup Rules is a separate store from Kopia's native policy
+ * (which is all that picker's own copy ever touched), so without this, "copy policy from X" silently
+ * dropped whatever exclude/include rules were specific to X's own target bucket.
+ */
+export function copyTargetRules(source, fromRepoID, toRepoID) {
+  return loadExclusions().then(({ rules }) => {
+    const own = ownRows(rules, source, fromRepoID);
+    if (own.length === 0) {
+      return Promise.resolve();
+    }
+
+    return api
+      .post(repoPath(toRepoID, "/api/v1/exclusions"), {
+        rules: own.map((r) => ({ level: "target", source, pattern: r.pattern, type: r.type, note: r.note })),
+        addedBy: "manual",
+      })
+      .then((r) => r.data);
+  });
+}
+
+/**
  * Rewrites a rule's pattern and/or Exclude<->Include type in place; omitting type keeps the rule's current
  * one. repoID must be given, and the request aliased to it, only when editing a Target-scoped rule (its own
  * RepoID) -- editing a Global/Source-scoped rule needs no alias.

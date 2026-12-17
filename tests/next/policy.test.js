@@ -113,9 +113,7 @@ describe("policy fields", () => {
     ]);
   });
 
-  it("points the ignore rules at the Ignores page instead of editing them", () => {
-    const f = ALL_FIELDS.find((x) => x.path === "files.ignore");
-    expect(f.type).toBe("readonly");
-    expect(f.link).toBe("/exclusions");
+  it("no longer edits files.ignore as its own field -- the Rules tab (PolicyFields' rulesTarget prop) owns it now", () => {
+    expect(ALL_FIELDS.find((x) => x.path === "files.ignore")).toBeUndefined();
   });
 });

@@ -349,8 +349,7 @@ describe("Policy page", () => {
     expect(screen.getByTestId("effective-scheduling.intervalSeconds")).toHaveTextContent("1 hr");
 
     fireEvent.click(screen.getByTestId("tab-files"));
-    expect(screen.getByTestId("effective-files.ignore")).toHaveTextContent("node_modules/");
-    expect(screen.getByText("Open exclusions")).toHaveAttribute("href", "/exclusions");
+    expect(screen.getByTestId("effective-files.ignoreCacheDirs")).toBeInTheDocument();
   });
 
   it("has its own verify schedule tab, independent of the snapshot schedule", async () => {
