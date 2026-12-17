@@ -186,13 +186,20 @@ func deleteSourceDataAndPolicy(ctx context.Context, rc requestContext, src snaps
 		return internalServerError(err)
 	}
 
-	if srv, ok := rc.srv.(*Server); ok && srv.options.LocalDB != nil {
-		if err := srv.options.LocalDB.UnassignSource(rc.repoID, src); err != nil {
-			return internalServerError(err)
-		}
+	if srv, ok := rc.srv.(*Server); ok {
+		// the manifests just deleted above orphaned whatever content only they referenced -- nudge
+		// maintenance to run now rather than leaving it for its next scheduled cycle (still not
+		// immediate: see requestManualMaintenance's own doc comment on its safety margin).
+		srv.requestManualMaintenance(rc.repoID)
 
-		if err := srv.options.LocalDB.DeleteCachedSource(rc.repoID, src.String()); err != nil {
-			return internalServerError(err)
+		if srv.options.LocalDB != nil {
+			if err := srv.options.LocalDB.UnassignSource(rc.repoID, src); err != nil {
+				return internalServerError(err)
+			}
+
+			if err := srv.options.LocalDB.DeleteCachedSource(rc.repoID, src.String()); err != nil {
+				return internalServerError(err)
+			}
 		}
 	}
 

@@ -161,6 +161,7 @@ const (
 	ErrorPathNotFound       APIErrorCode = "PATH_NOT_FOUND"
 	ErrorStorageConnection  APIErrorCode = "STORAGE_CONNECTION"
 	ErrorAccessDenied       APIErrorCode = "ACCESS_DENIED"
+	ErrorDeleteIncomplete   APIErrorCode = "DELETE_INCOMPLETE"
 )
 
 // ErrorResponse represents error response.

@@ -1879,6 +1879,17 @@ func (s *Server) requestManualSnapshot(id string, src snapshot.SourceInfo, pause
 	s.taskSched.RequestManual(id, src.String(), TaskSnapshot, nil, paused, s.retryTierSettings())
 }
 
+// requestManualMaintenance nudges maintenance to run for id now instead of waiting for its next scheduled
+// cycle -- used right after an action that just orphaned content (deleteSourceDataAndPolicy's manifest
+// deletion) so the freed space is reclaimed sooner. This does not make that content immediately
+// reclaimable: maintenance's own minimum-age safety margin (maintenance.SafetyFull) still applies, so
+// content orphaned by this very call stays "too recent to delete" until a later cycle regardless -- this
+// only avoids also waiting out the normal schedule interval on top of that. Source is the repo id itself,
+// matching every other TaskMaintenance Task (see onTaskFinished's own doc comment).
+func (s *Server) requestManualMaintenance(id string) {
+	s.taskSched.RequestManual(id, id, TaskMaintenance, nil, false, s.retryTierSettings())
+}
+
 // onTaskFinished implements taskSchedulerDeps.onTaskFinished: narrowly re-admits just this one
 // repo+source+type's natural next occurrence immediately after Execute finishes, instead of waiting out
 // the periodic tasks-future pass -- see that field's own doc comment in task_scheduler.go for why a

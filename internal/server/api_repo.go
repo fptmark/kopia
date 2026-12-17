@@ -178,6 +178,14 @@ func handleRepoExists(ctx context.Context, rc requestContext) (any, *apiError) {
 
 	st, err := blob.NewStorage(ctx, req.Storage, false)
 	if err != nil {
+		// filesystem storage (unlike S3/SFTP/etc.) stats its directory just to open it, so a brand-new
+		// target whose directory doesn't exist yet fails right here instead of reaching the ErrBlobNotFound
+		// check below -- the normal first-time-setup case, not a real error, so it gets the same
+		// "not initialized, go ahead and create it" treatment as any other backend's missing-blob case.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, requestError(serverapi.ErrorNotInitialized, "repository not initialized")
+		}
+
 		return nil, internalServerError(err)
 	}
 
@@ -586,10 +594,39 @@ func handleReposAdd(ctx context.Context, rc requestContext) (any, *apiError) {
 
 // handleReposRemove unregisters rc.repoID and disconnects it (multi-repo Stage 4's "repo remove"). Never
 // touches that repo's data -- same "disconnect never deletes" principle as the legacy repo's disconnect.
+// handleReposRemove unregisters a repo (never touches its stored data), or, with ?deleteData=true,
+// permanently deletes every blob in its storage first -- a distinct, destructive action: unassigning one
+// source from a repo (handleSourcesUnassign) can already optionally delete that one source's data, but
+// nothing previously deleted an entire repo's data in one step. deleteData requires the repo be currently
+// connected (same requirement as any other write to it); a disconnected repo can still be unregistered,
+// just not have its data deleted in the same request.
 func handleReposRemove(ctx context.Context, rc requestContext) (any, *apiError) {
 	srv, ok := rc.srv.(*Server)
 	if !ok {
 		return nil, internalServerError(errors.New("not a *Server"))
+	}
+
+	if rc.queryParam("deleteData") == "true" {
+		dr, ok := rc.rep.(repo.DirectRepository)
+		if !ok {
+			return nil, requestError(serverapi.ErrorStorageConnection, "the target must be connected to delete its data")
+		}
+
+		deleted, failed, err := deleteAllRepoBlobs(ctx, dr)
+		if err != nil {
+			// the repo couldn't even be opened for writing (format blob gone, storage wiped out from
+			// under it, etc.) -- distinct from "some blobs failed to delete" (handled below), where the
+			// repo is at least readable and genuinely still holds data. There's nothing left here to
+			// protect by refusing: insisting on a successful delete would permanently strand an
+			// already-unreachable repo registered with no way to remove it. Treat "can't even tell
+			// what's there" the same as "nothing is there" and fall through to unregister it.
+			userLog(ctx).Warnf("repo %v: could not delete its data (%v); unregistering anyway since it's unreachable", rc.repoID, err)
+		} else if failed > 0 {
+			return nil, requestError(serverapi.ErrorDeleteIncomplete, fmt.Sprintf(
+				"deleted %d of %d blobs; %d could not be deleted, likely held by a storage retention lock -- "+
+					"the target was left registered so you can retry, or remove it without deleting data",
+				deleted, deleted+failed, failed))
+		}
 	}
 
 	if err := srv.disconnect(ctx, rc.repoID); err != nil {
@@ -600,9 +637,70 @@ func handleReposRemove(ctx context.Context, rc requestContext) (any, *apiError) 
 		if err := srv.options.LocalDB.RemoveRepo(rc.repoID); err != nil {
 			return nil, internalServerError(err)
 		}
+
+		// any source still assigned to this repo would otherwise keep a dangling assignment row -- its
+		// own Remove/Unassign action could never succeed afterward, since there's no repo left to alias
+		// the request to (see UnassignAllSourcesForRepo).
+		if err := srv.options.LocalDB.UnassignAllSourcesForRepo(rc.repoID); err != nil {
+			return nil, internalServerError(err)
+		}
 	}
 
 	return &serverapi.Empty{}, nil
+}
+
+// deleteAllRepoBlobs permanently deletes every blob in dr's storage -- used only by handleReposRemove's
+// ?deleteData=true path. Every blob is attempted regardless of an earlier one failing (rather than
+// stopping at the first error), so a repo under a partial Object Lock retention still gets everything
+// deletable removed; the caller gets an honest count either way instead of an all-or-nothing result.
+func deleteAllRepoBlobs(ctx context.Context, dr repo.DirectRepository) (deleted, failed int, err error) {
+	writeErr := repo.DirectWriteSession(ctx, dr, repo.WriteSessionOptions{Purpose: "deleteRepoData"}, func(ctx context.Context, dw repo.DirectRepositoryWriter) error {
+		st := dw.BlobStorage()
+
+		var ids []blob.ID
+		if err := st.ListBlobs(ctx, "", func(bm blob.Metadata) error {
+			ids = append(ids, bm.BlobID)
+			return nil
+		}); err != nil {
+			return errors.Wrap(err, "listing blobs")
+		}
+
+		const deleteParallelism = 16
+
+		var (
+			mu sync.Mutex
+			wg sync.WaitGroup
+		)
+
+		sem := make(chan struct{}, deleteParallelism)
+
+		for _, id := range ids {
+			sem <- struct{}{}
+			wg.Add(1)
+
+			go func(id blob.ID) {
+				defer wg.Done()
+				defer func() { <-sem }()
+
+				derr := st.DeleteBlob(ctx, id)
+
+				mu.Lock()
+				defer mu.Unlock()
+
+				if derr != nil {
+					failed++
+				} else {
+					deleted++
+				}
+			}(id)
+		}
+
+		wg.Wait()
+
+		return nil
+	})
+
+	return deleted, failed, errors.Wrap(writeErr, "deleting repo data")
 }
 
 // minStallTimeoutSeconds and maxStallTimeoutSeconds bound an explicit per-repo stall-timeout override

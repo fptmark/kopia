@@ -32,6 +32,16 @@ func (s *Store) UnassignSource(repoID string, src snapshot.SourceInfo) error {
 	return errors.Wrap(err, "unable to remove source assignment")
 }
 
+// UnassignAllSourcesForRepo removes every assignment recorded under repoID -- used when a repo is removed
+// outright (RemoveRepo), so a source that was still assigned to it doesn't keep a dangling row pointing at
+// a repo id nothing can resolve anymore (its own Remove/Delete action would otherwise fail forever, since
+// there's no live repo left to alias the request to).
+func (s *Store) UnassignAllSourcesForRepo(repoID string) error {
+	_, err := s.configDB.Exec(`DELETE FROM sources WHERE repo_id = ?`, repoID)
+
+	return errors.Wrap(err, "unable to remove repo's source assignments")
+}
+
 // AllAssignments returns every recorded (repo, source) assignment, across every repo the server has ever
 // connected -- whether or not that repo is connected now. This, not any connected repo's own live
 // manifest list, is the authoritative answer to "what sources exist and where are they assigned."
