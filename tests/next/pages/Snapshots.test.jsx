@@ -394,32 +394,33 @@ describe("Snapshots page", () => {
       );
     });
 
-    it("seeds a newly-added target's policy from an already-assigned target, instead of starting empty", async () => {
-      const existingPolicy = { retention: { keepLatest: 3 } };
-      axios.get.mockImplementation((url) => {
-        if (url.includes("/api/v1/repos/default/policy")) {
-          return Promise.resolve({ data: existingPolicy });
-        }
-        if (url.includes("/api/v1/repos")) {
-          return Promise.resolve({
-            data: { repos: [{ id: "default", displayName: "Default" }, { id: "offsite", displayName: "Offsite" }] },
-          });
-        }
-        return Promise.resolve({ data: sources() });
-      });
+    it("seeds a newly-added target from the templates, unless existing policies are chosen", async () => {
+      axios.get.mockImplementation((url) =>
+        Promise.resolve({
+          data: url.includes("/api/v1/repos")
+            ? { repos: [{ id: "default", displayName: "Default" }, { id: "offsite", displayName: "Offsite" }] }
+            : sources(),
+        }),
+      );
       renderPage();
       await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
 
       fireEvent.click(screen.getAllByTestId("edit-assignment")[0]);
       await waitFor(() => expect(screen.getByTestId("assign-repo-check-offsite")).toBeInTheDocument());
       fireEvent.click(screen.getByTestId("assign-repo-check-offsite"));
+      expect(screen.getByTestId("assign-policy-offsite-Generate from templates")).toBeChecked();
+      expect(screen.getByTestId("assign-policy-default-Keep as is")).toBeChecked();
       fireEvent.click(screen.getByTestId("assign-save"));
 
       await waitFor(() =>
         expect(axios.post).toHaveBeenCalledWith(
-          expect.stringContaining("/api/v1/repos/offsite/sources"),
-          expect.objectContaining({ policy: existingPolicy }),
+          expect.stringContaining("/api/v1/repos/offsite/policy-templates/generate"),
+          {},
         ),
+      );
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/api/v1/repos/offsite/sources"),
+        expect.objectContaining({ policy: {} }),
       );
     });
 
