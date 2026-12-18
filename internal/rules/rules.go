@@ -210,6 +210,64 @@ type fileContent struct {
 	// Generated marks the concrete (source, target) buckets seeded from the templates -- the only ones a
 	// propagate may write to. Explicit, since a bucket whose templates were all empty carries no tagged row.
 	Generated map[string]bool `json:"generated,omitempty"`
+	// Applied records, per concrete (source, target) pair, which templates it uses. A pair in Generated
+	// with no entry here (written before this existed) uses all three.
+	Applied map[string]AppliedPair `json:"applied,omitempty"`
+}
+
+// TemplateRef names one template: its level and key (see TemplateGlobal and friends; the key is "" for
+// Global, a source path for a Source template, a repo id for a Target template).
+type TemplateRef struct {
+	Level string `json:"level"`
+	Key   string `json:"key"`
+}
+
+// AppliedPair is one concrete (source, target) pair and the templates it uses.
+type AppliedPair struct {
+	Source    string        `json:"source"`
+	RepoID    string        `json:"repoId"`
+	Templates []TemplateRef `json:"templates"`
+}
+
+func templateOrder(level string) int {
+	switch level {
+	case TemplateGlobal:
+		return 0
+	case TemplateSource:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// ValidateTemplateRef checks that (level, key) names a template.
+func ValidateTemplateRef(ref TemplateRef) error {
+	switch ref.Level {
+	case TemplateGlobal:
+		if ref.Key != "" {
+			return errors.New("the Global template has no key")
+		}
+	case TemplateSource, TemplateTarget:
+		if ref.Key == "" {
+			return errors.Errorf("a %s template needs a key", ref.Level)
+		}
+	default:
+		return errors.Errorf("unknown template level %q", ref.Level)
+	}
+
+	return nil
+}
+
+// templateBucket is the (source, repoID) bucket holding a template's own rules.
+func templateBucket(ref TemplateRef) (source, repoID string) {
+	switch ref.Level {
+	case TemplateSource:
+		return NormalizeSource(ref.Key), ""
+	case TemplateTarget:
+		return "", ref.Key
+	default:
+		return "", ""
+	}
 }
 
 // Store keeps the rules in a file.
@@ -878,23 +936,22 @@ func (s *Store) ApplyTemplate(level, key, source, repoID string) ([]Rule, error)
 
 // Generate builds source/repoID's full rule set from every applicable template -- Global, source's own
 // Source template, and repoID's own Target template, in that order -- by calling ApplyTemplate once per
-// level. Used both to seed a brand-new source/target assignment and, called again later for every level,
-// to fully regenerate one. A caller that only wants to propagate a single changed template calls
-// ApplyTemplate directly instead (see its own doc comment for why that is only safe on an already
-// generated bucket).
+// level, and records all three as the templates the pair uses. Used to seed a brand-new source/target
+// assignment and, called again later, to fully regenerate one. A caller that only wants to propagate
+// chosen templates uses ReapplyTemplate; adding or removing one is AddTemplate and DetachTemplate.
 func (s *Store) Generate(source, repoID string) ([]Rule, error) {
 	if source == "" || repoID == "" {
 		return nil, errors.New("Generate needs a concrete source and repo id")
 	}
 
+	source = NormalizeSource(source)
+
+	refs := []TemplateRef{{TemplateGlobal, ""}, {TemplateSource, source}, {TemplateTarget, repoID}}
+
 	var out []Rule
 
-	for _, lv := range []struct{ level, key string }{
-		{TemplateGlobal, ""},
-		{TemplateSource, source},
-		{TemplateTarget, repoID},
-	} {
-		added, err := s.ApplyTemplate(lv.level, lv.key, source, repoID)
+	for _, ref := range refs {
+		added, err := s.ApplyTemplate(ref.Level, ref.Key, source, repoID)
 		if err != nil {
 			return nil, err
 		}
@@ -902,47 +959,213 @@ func (s *Store) Generate(source, repoID string) ([]Rule, error) {
 		out = append(out, added...)
 	}
 
-	if err := s.setGenerated(source, repoID, true); err != nil {
-		return nil, err
-	}
-
-	return out, nil
+	return out, s.SetApplied(source, repoID, refs)
 }
 
-// IsGenerated reports whether Generate has seeded source/repoID since it was last forgotten.
-func (s *Store) IsGenerated(source, repoID string) bool {
+func sortRefs(refs []TemplateRef) []TemplateRef {
+	seen := map[TemplateRef]bool{}
+	out := []TemplateRef{}
+
+	for _, r := range refs {
+		if !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+
+	sort.SliceStable(out, func(i, j int) bool { return templateOrder(out[i].Level) < templateOrder(out[j].Level) })
+
+	return out
+}
+
+// AppliedTemplates returns the templates source/repoID uses, Global first.
+func (s *Store) AppliedTemplates(source, repoID string) []TemplateRef {
+	source = NormalizeSource(source)
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	return s.content.Generated[scopeKey(NormalizeSource(source), repoID)]
+	return s.appliedLocked(source, repoID)
+}
+
+func (s *Store) appliedLocked(source, repoID string) []TemplateRef {
+	k := scopeKey(source, repoID)
+
+	if p, ok := s.content.Applied[k]; ok {
+		return append([]TemplateRef{}, p.Templates...)
+	}
+
+	if s.content.Generated[k] {
+		return []TemplateRef{{TemplateGlobal, ""}, {TemplateSource, source}, {TemplateTarget, repoID}}
+	}
+
+	return []TemplateRef{}
+}
+
+// UsesTemplate reports whether source/repoID uses the template.
+func (s *Store) UsesTemplate(source, repoID string, ref TemplateRef) bool {
+	for _, r := range s.AppliedTemplates(source, repoID) {
+		if r == ref {
+			return true
+		}
+	}
+
+	return false
+}
+
+// SetApplied records the templates source/repoID uses; none at all takes the pair out of every propagate.
+func (s *Store) SetApplied(source, repoID string, refs []TemplateRef) error {
+	source = NormalizeSource(source)
+	refs = sortRefs(refs)
+
+	for _, r := range refs {
+		if err := ValidateTemplateRef(r); err != nil {
+			return err
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	k := scopeKey(source, repoID)
+
+	delete(s.content.Generated, k)
+
+	if len(refs) == 0 {
+		delete(s.content.Applied, k)
+	} else {
+		if s.content.Applied == nil {
+			s.content.Applied = map[string]AppliedPair{}
+		}
+
+		s.content.Applied[k] = AppliedPair{Source: source, RepoID: repoID, Templates: refs}
+	}
+
+	return s.save()
+}
+
+// AppliedPairs lists every pair that uses at least one template.
+func (s *Store) AppliedPairs() []AppliedPair {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := []AppliedPair{}
+
+	for _, p := range s.content.Applied {
+		out = append(out, p)
+	}
+
+	for k := range s.content.Generated {
+		if _, ok := s.content.Applied[k]; ok {
+			continue
+		}
+
+		rest, ok := strings.CutPrefix(k, "target:")
+		if !ok {
+			continue
+		}
+
+		i := strings.LastIndex(rest, ":")
+		if i < 0 {
+			continue
+		}
+
+		src, repoID := rest[:i], rest[i+1:]
+		out = append(out, AppliedPair{Source: src, RepoID: repoID, Templates: s.appliedLocked(src, repoID)})
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Source != out[j].Source {
+			return out[i].Source < out[j].Source
+		}
+
+		return out[i].RepoID < out[j].RepoID
+	})
+
+	return out
+}
+
+// AddTemplate makes source/repoID use the template: its rules are written into the pair and recorded.
+func (s *Store) AddTemplate(ref TemplateRef, source, repoID string) ([]Rule, error) {
+	source = NormalizeSource(source)
+
+	added, err := s.ApplyTemplate(ref.Level, ref.Key, source, repoID)
+	if err != nil {
+		return nil, err
+	}
+
+	return added, s.SetApplied(source, repoID, append(s.AppliedTemplates(source, repoID), ref))
+}
+
+// ReapplyTemplate writes the template's current rules into a pair that already uses it.
+func (s *Store) ReapplyTemplate(ref TemplateRef, source, repoID string) ([]Rule, error) {
+	if !s.UsesTemplate(source, repoID, ref) {
+		return nil, errors.Errorf("%s does not use the %s template", source, ref.Level)
+	}
+
+	return s.ApplyTemplate(ref.Level, ref.Key, NormalizeSource(source), repoID)
+}
+
+// DetachTemplate stops source/repoID using the template and removes the rules it had written there. A rule
+// typed on the pair by hand stays.
+func (s *Store) DetachTemplate(ref TemplateRef, source, repoID string) ([]Rule, error) {
+	source = NormalizeSource(source)
+
+	var removed []Rule
+
+	for _, r := range s.BucketRules(source, repoID) {
+		if r.TemplateLevel != ref.Level || r.TemplateKey != ref.Key {
+			continue
+		}
+
+		gone, _, err := s.Remove(r.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		removed = append(removed, gone)
+	}
+
+	var keep []TemplateRef
+
+	for _, r := range s.AppliedTemplates(source, repoID) {
+		if r != ref {
+			keep = append(keep, r)
+		}
+	}
+
+	return removed, s.SetApplied(source, repoID, keep)
+}
+
+// TemplateHasRules reports whether the template has rules of its own.
+func (s *Store) TemplateHasRules(ref TemplateRef) bool {
+	src, repoID := templateBucket(ref)
+
+	return len(s.BucketRules(src, repoID)) > 0
+}
+
+// RemoveTemplateRules removes every rule of the template itself (they can be restored from Removed).
+func (s *Store) RemoveTemplateRules(ref TemplateRef) error {
+	src, repoID := templateBucket(ref)
+
+	for _, r := range s.BucketRules(src, repoID) {
+		if _, _, err := s.Remove(r.ID); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// IsGenerated reports whether source/repoID uses any template.
+func (s *Store) IsGenerated(source, repoID string) bool {
+	return len(s.AppliedTemplates(source, repoID)) > 0
 }
 
 // ForgetGenerated takes source/repoID out of every later propagate -- it was unassigned, or its policy was
 // cleared back to the default on purpose.
 func (s *Store) ForgetGenerated(source, repoID string) error {
-	return s.setGenerated(source, repoID, false)
-}
-
-func (s *Store) setGenerated(source, repoID string, v bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	k := scopeKey(NormalizeSource(source), repoID)
-	if s.content.Generated[k] == v {
-		return nil
-	}
-
-	if v {
-		if s.content.Generated == nil {
-			s.content.Generated = map[string]bool{}
-		}
-
-		s.content.Generated[k] = true
-	} else {
-		delete(s.content.Generated, k)
-	}
-
-	return s.save()
+	return s.SetApplied(source, repoID, nil)
 }
 
 // Import sets up Exclude rules from patterns that already exist in policies: global patterns, and per

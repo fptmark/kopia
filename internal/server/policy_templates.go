@@ -181,23 +181,34 @@ func loadPolicyTemplate(db *taskstore.Store, level taskstore.PolicyTemplateLevel
 //
 // GenerateSTPolicy passes all three levels at once (seeding a brand-new assignment, or fully regenerating
 // one); a single-level propagate passes just the one that changed.
-func (s *Server) syncSTPolicyFields(ctx context.Context, rep repo.Repository, source, repoID string, levels [][2]string) ([]string, error) {
+func (s *Server) syncSTPolicyFields(ctx context.Context, rep repo.Repository, source, repoID string, levels [][2]string, applied []rules.TemplateRef) ([]string, error) {
 	db := s.options.LocalDB
 	if db == nil {
 		return nil, nil
 	}
 
-	global, err := loadPolicyTemplate(db, taskstore.PolicyTemplateGlobal, "")
+	// only the templates this pair uses take part in the merge; any other contributes nothing
+	load := func(level taskstore.PolicyTemplateLevel, key string) (*policy.Policy, error) {
+		for _, a := range applied {
+			if a.Level == string(level) && a.Key == key {
+				return loadPolicyTemplate(db, level, key)
+			}
+		}
+
+		return &policy.Policy{}, nil
+	}
+
+	global, err := load(taskstore.PolicyTemplateGlobal, "")
 	if err != nil {
 		return nil, err
 	}
 
-	sourceTpl, err := loadPolicyTemplate(db, taskstore.PolicyTemplateSource, source)
+	sourceTpl, err := load(taskstore.PolicyTemplateSource, source)
 	if err != nil {
 		return nil, err
 	}
 
-	targetTpl, err := loadPolicyTemplate(db, taskstore.PolicyTemplateTarget, repoID)
+	targetTpl, err := load(taskstore.PolicyTemplateTarget, repoID)
 	if err != nil {
 		return nil, err
 	}
@@ -298,6 +309,10 @@ func (s *Server) GenerateSTPolicy(ctx context.Context, rep repo.Repository, sour
 		{rules.TemplateGlobal, ""},
 		{rules.TemplateSource, source},
 		{rules.TemplateTarget, repoID},
+	}, []rules.TemplateRef{
+		{Level: rules.TemplateGlobal},
+		{Level: rules.TemplateSource, Key: source},
+		{Level: rules.TemplateTarget, Key: repoID},
 	})
 }
 
@@ -306,7 +321,17 @@ func (s *Server) GenerateSTPolicy(ctx context.Context, rep repo.Repository, sour
 // level never touched, on an assignment that was never generated, is simply left alone (there is nothing
 // to clear or retag).
 func (s *Server) PropagateSTPolicy(ctx context.Context, rep repo.Repository, level, key, source, repoID string) ([]string, error) {
-	return s.syncSTPolicyFields(ctx, rep, source, repoID, [][2]string{{level, key}})
+	// without a rules store nothing records which templates a pair uses: it uses all three
+	applied := []rules.TemplateRef{
+		{Level: rules.TemplateGlobal},
+		{Level: rules.TemplateSource, Key: source},
+		{Level: rules.TemplateTarget, Key: repoID},
+	}
+	if s.rules != nil {
+		applied = s.rules.AppliedTemplates(source, repoID)
+	}
+
+	return s.syncSTPolicyFields(ctx, rep, source, repoID, [][2]string{{level, key}}, applied)
 }
 
 // TemplatePropagationResult is one (source, repoID) pair's own outcome from a PropagateTemplate fan-out.
@@ -347,7 +372,7 @@ func (s *Server) propagationTargets(level, key string) ([]taskstore.SourceAssign
 		}
 
 		// another machine's source in a shared repo can have the same path; templates never apply to it
-		if s.isForeignSource(a.Source, a.RepoID) || !s.rules.IsGenerated(a.Source.Path, a.RepoID) {
+		if s.isForeignSource(a.Source, a.RepoID) || !s.rules.UsesTemplate(a.Source.Path, a.RepoID, rules.TemplateRef{Level: level, Key: key}) {
 			continue
 		}
 

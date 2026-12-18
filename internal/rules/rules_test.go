@@ -797,3 +797,95 @@ func TestIgnoreHelpersFilterToIgnoreRowsAndRespectExpiry(t *testing.T) {
 	require.True(t, exact, "an unescaped literal pattern is an exact match for this one object")
 	require.Len(t, ids, 1)
 }
+
+func TestAppliedTemplatesAddDetachAndReapply(t *testing.T) {
+	s, _ := open(t)
+
+	_, _, err := s.Add(rules.Rule{Pattern: "*.tmp", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
+	require.NoError(t, err)
+	_, _, err = s.Add(rules.Rule{Source: "/home", Pattern: "node_modules/", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
+	require.NoError(t, err)
+
+	global := rules.TemplateRef{Level: rules.TemplateGlobal}
+	source := rules.TemplateRef{Level: rules.TemplateSource, Key: "/home"}
+
+	require.False(t, s.IsGenerated("/home", "s3"))
+
+	added, err := s.AddTemplate(global, "/home/", "s3")
+	require.NoError(t, err)
+	require.Len(t, added, 1)
+
+	_, err = s.AddTemplate(source, "/home", "s3")
+	require.NoError(t, err)
+	require.Equal(t, []rules.TemplateRef{global, source}, s.AppliedTemplates("/home", "s3"))
+
+	// a manual rule on the pair survives a detach; the template's own rows go
+	_, _, err = s.Add(rules.Rule{Source: "/home", RepoID: "s3", Pattern: "by-hand/", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
+	require.NoError(t, err)
+
+	removed, err := s.DetachTemplate(global, "/home", "s3")
+	require.NoError(t, err)
+	require.Len(t, removed, 1)
+	require.Equal(t, "*.tmp", removed[0].Pattern)
+	require.Equal(t, []rules.TemplateRef{source}, s.AppliedTemplates("/home", "s3"))
+
+	var patterns []string
+	for _, r := range s.BucketRules("/home", "s3") {
+		patterns = append(patterns, r.Pattern)
+	}
+
+	require.ElementsMatch(t, []string{"node_modules/", "by-hand/"}, patterns)
+
+	// reapply works only for a template the pair uses
+	_, err = s.ReapplyTemplate(global, "/home", "s3")
+	require.Error(t, err)
+
+	_, err = s.ReapplyTemplate(source, "/home", "s3")
+	require.NoError(t, err)
+
+	pairs := s.AppliedPairs()
+	require.Len(t, pairs, 1)
+	require.Equal(t, "/home", pairs[0].Source)
+
+	// detaching the last template takes the pair out of every propagate
+	_, err = s.DetachTemplate(source, "/home", "s3")
+	require.NoError(t, err)
+	require.False(t, s.IsGenerated("/home", "s3"))
+	require.Empty(t, s.AppliedPairs())
+}
+
+func TestGeneratedPairsWithoutAnAppliedListUseAllThreeTemplates(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "rules.json"),
+		[]byte(`{"version":1,"rules":[],"generated":{"target:/home:s3":true}}`), 0o600))
+
+	s, err := rules.Open(dir, time.Now)
+	require.NoError(t, err)
+
+	require.Equal(t, []rules.TemplateRef{
+		{Level: rules.TemplateGlobal},
+		{Level: rules.TemplateSource, Key: "/home"},
+		{Level: rules.TemplateTarget, Key: "s3"},
+	}, s.AppliedTemplates("/home", "s3"))
+
+	pairs := s.AppliedPairs()
+	require.Len(t, pairs, 1)
+	require.Equal(t, "s3", pairs[0].RepoID)
+}
+
+func TestRemoveTemplateRulesAndValidateRef(t *testing.T) {
+	s, _ := open(t)
+
+	_, _, err := s.Add(rules.Rule{RepoID: "s3", Pattern: "*.log", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
+	require.NoError(t, err)
+
+	ref := rules.TemplateRef{Level: rules.TemplateTarget, Key: "s3"}
+	require.True(t, s.TemplateHasRules(ref))
+	require.NoError(t, s.RemoveTemplateRules(ref))
+	require.False(t, s.TemplateHasRules(ref))
+
+	require.Error(t, rules.ValidateTemplateRef(rules.TemplateRef{Level: rules.TemplateSource}))
+	require.Error(t, rules.ValidateTemplateRef(rules.TemplateRef{Level: rules.TemplateGlobal, Key: "x"}))
+	require.Error(t, rules.ValidateTemplateRef(rules.TemplateRef{Level: "nope"}))
+	require.NoError(t, rules.ValidateTemplateRef(rules.TemplateRef{Level: rules.TemplateGlobal}))
+}
