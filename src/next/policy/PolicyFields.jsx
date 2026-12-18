@@ -8,7 +8,8 @@ import { loadExclusions } from "../exclusions";
 import { useLoad } from "../hooks";
 import { NumberField, PathText, StatusBadge, TabNav } from "../ui";
 import { SECTIONS, SECTION_GROUPS } from "./fields";
-import { definedBy, getPath, hasValue, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
+import { hasRules, rulesBucket, sectionHasValue } from "./summary";
+import { definedBy, getPath, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
 
 // Synthetic group id for the Rules tab (see PolicyFields' rulesTarget prop) -- not a real SECTIONS entry,
 // since its content is RulesPanel's rule list, not a table of policy-field rows.
@@ -450,18 +451,6 @@ function Row({ field, policy, onChange, resolved, target, algorithms, hideEffect
   );
 }
 
-/** Whether this policy (not what it inherits) sets anything in a section, for bolding its tab. */
-function sectionHasValue(policy, section) {
-  return section.fields.some(
-    (f) =>
-      hasValue(getPath(policy, f.path)) ||
-      (f.altPath && hasValue(getPath(policy, f.altPath))) ||
-      (f.modePath && hasValue(getPath(policy, f.modePath))) ||
-      (f.manualPath && hasValue(getPath(policy, f.manualPath))) ||
-      (f.percentPath && hasValue(getPath(policy, f.percentPath))),
-  );
-}
-
 /**
  * All the settings of a policy, one section at a time. policyState is what usePolicy returns. hideSourceOnly
  * drops the tabs that only ever take effect for a source itself (Retention, Schedule, Upload) -- pass it for a
@@ -495,11 +484,9 @@ export function PolicyFields({
   const { policy, change, resolved, algorithms } = policyState;
   // the rules are kept apart from the policy, so the Rules tab reads them to tell whether to be bold
   const rulesState = useLoad(loadExclusions, [], { enabled: !!(rulesTarget || template) });
-  const rulesBucket = template
-    ? { source: template.source || "", repoId: template.level === "source" ? "" : template.repoId || "" }
-    : { source: rulesTarget?.source || "", repoId: rulesTarget?.repoId || "" };
-  const hasRules = (rulesState.data?.rules ?? []).some(
-    (r) => r.source === rulesBucket.source && (r.repoId || "") === rulesBucket.repoId,
+  const levelHasRules = hasRules(
+    rulesState.data?.rules,
+    template ? rulesBucket(template) : rulesBucket({ level: "pair", ...rulesTarget }),
   );
   const isRules = section === RULES_GROUP_ID;
   const current = isRules ? null : (SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]);
@@ -510,7 +497,7 @@ export function PolicyFields({
     !isRules && group.sections.length > 1 ? group.sections.map((id) => SECTIONS.find((s) => s.id === id)) : null;
   const groupHasValue = (g) =>
     g.id === RULES_GROUP_ID
-      ? hasRules
+      ? levelHasRules
       : g.sections.some((id) =>
           sectionHasValue(
             policy,

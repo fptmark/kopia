@@ -6,12 +6,13 @@ import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { api } from "../api";
 import { useLoad } from "../hooks";
-import { SECTIONS } from "../policy/fields";
 import { TemplateTree } from "./TemplateTree";
 import { DriftNotice } from "../policy/Rules";
-import { hasValue } from "../policy/helpers";
+import { SetsBadges } from "../policy/SetsBadges";
+import { rulesBucket, setSections } from "../policy/summary";
+import { loadExclusions } from "../exclusions";
 import { ownerName } from "../snapshots";
-import { CliCommand, DataTable, Loaded, Page, SearchBox, StatusBadge, Toolbar } from "../ui";
+import { CliCommand, DataTable, Loaded, Page, SearchBox, Toolbar } from "../ui";
 
 const VIEWS = [
   ["applicable", "Policies that apply here"],
@@ -21,21 +22,6 @@ const VIEWS = [
   ["users", "Per-user policies"],
   ["hosts", "Per-host policies"],
 ];
-
-// A few policy sections have no editor tab yet, so they can't borrow a label from SECTIONS below.
-const SECTIONS_WITHOUT_A_TAB_YET = {
-  metadataCompression: "Metadata compression",
-  splitter: "Splitter",
-  osSnapshots: "OS snapshots",
-};
-
-// The label and editor tab id for each section, keyed by that section's own field's top-level key, so
-// renaming a tab there keeps this in sync instead of drifting into a second hand-written list. A section
-// without an editor tab yet has no id, so its chip below renders as plain text instead of a link.
-const SECTION_BY_KEY = SECTIONS.reduce((out, s) => {
-  const key = s.fields[0]?.path.split(".")[0];
-  return key ? { ...out, [key]: { label: s.label, id: s.id } } : out;
-}, Object.fromEntries(Object.entries(SECTIONS_WITHOUT_A_TAB_YET).map(([k, label]) => [k, { label }])));
 
 function describe(t) {
   if (!t.host && !t.userName) {
@@ -50,19 +36,13 @@ function describe(t) {
   return t.path;
 }
 
-/** Which sections of a policy have anything set: its editor label, and tab id when it has one. */
-function definedSections(policy) {
-  return Object.entries(policy || {})
-    .filter(([, v]) => hasValue(v))
-    .map(([k]) => ({ key: k, ...(SECTION_BY_KEY[k] ?? { label: k }) }));
-}
-
 export function Policies() {
   const state = useLoad(
     () =>
-      Promise.all([api.get("/api/v1/policies"), api.get("/api/v1/sources")]).then(([p, s]) => ({
+      Promise.all([api.get("/api/v1/policies"), api.get("/api/v1/sources"), loadExclusions()]).then(([p, s, ex]) => ({
         policies: p.data.policies,
         sources: s.data,
+        rules: ex.rules,
       })),
     [],
   );
@@ -83,7 +63,7 @@ export function Policies() {
       <TemplateTree />
       <h2 className="fs-5">Stored policies</h2>
       <Loaded state={state}>
-        {({ policies, sources }) => {
+        {({ policies, sources, rules }) => {
           const me = sources.localUsername + "@" + sources.localHost;
           const isGlobal = (t) => !t.userName && !t.host && !t.path;
           const isMyHost = (t) => !t.userName && t.host === sources.localHost && !t.path;
@@ -95,6 +75,14 @@ export function Policies() {
             users: (t) => !!t.userName && !!t.host && !t.path,
             hosts: (t) => !t.userName && !!t.host && !t.path,
           }[view];
+
+          // rules belong to Global and to this machine's sources; a user, host or foreign policy has none
+          const bucketOf = (t) =>
+            isGlobal(t)
+              ? rulesBucket({ level: "global" })
+              : t.path && ownerName(t) === me
+                ? rulesBucket({ level: "pair", source: t.path })
+                : null;
 
           const rows = policies.filter((p) => pick(p.target) && includesText(describe(p.target), filter));
 
@@ -147,19 +135,10 @@ export function Policies() {
                     id: "defined",
                     header: "Sets",
                     cell: (p) => (
-                      <span className="nx-inline">
-                        {definedSections(p.policy).map((s) =>
-                          s.id ? (
-                            <Link key={s.key} className="nx-badge neutral" to={policyEditorURL(p.target, s.id)}>
-                              {s.label}
-                            </Link>
-                          ) : (
-                            <StatusBadge key={s.key} kind="neutral">
-                              {s.label}
-                            </StatusBadge>
-                          ),
-                        )}
-                      </span>
+                      <SetsBadges
+                        sections={setSections(p.policy, rules, bucketOf(p.target))}
+                        editorURL={(id) => policyEditorURL(p.target, id)}
+                      />
                     ),
                   },
                 ]}
