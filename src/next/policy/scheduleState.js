@@ -1,6 +1,5 @@
 import { sourceQueryStringParams } from "../../utils/policyutil";
 import { api } from "../api";
-import { cleanPolicy } from "./helpers";
 import { repoPath } from "../repository";
 
 /**
@@ -23,10 +22,10 @@ export function scheduleState(p) {
 
 /** The fully resolved (parent-merged) policy in effect for one source on one target -- what will actually
  * run, not just what's explicitly defined there (which may be nothing at all, relying entirely on that
- * target's own global policy). The only callers of this (AssignReposDialog) go on to write the result back
- * as an explicit per-path policy, where maxParallelSnapshots is rejected outright (it's only valid at
- * global/user@host/@host scope) -- strip it here rather than silently carrying forward a merged value that
- * can never legally be re-saved at this scope. */
+ * target's own global policy). AssignReposDialog's only remaining use is checking a just-added target's
+ * resolved scheduling right after creation, to warn if nothing will ever run automatically -- strip
+ * maxParallelSnapshots here regardless, since it's only valid at global/user@host/@host scope and nothing
+ * sane could do with a per-path copy of it anyway. */
 export function resolveEffectivePolicy(source, repoID) {
   return api
     .post(repoPath(repoID, "/api/v1/policy/resolve") + "?" + sourceQueryStringParams(source), {
@@ -44,13 +43,6 @@ export function resolveEffectivePolicy(source, repoID) {
 }
 
 const policyUrl = (source, repoID) => repoPath(repoID, "/api/v1/policy") + "?" + sourceQueryStringParams(source);
-
-/** Writes an explicit, source-specific policy for one target -- used to reassign an already-assigned
- * target's policy to a snapshot of another target's effective policy (there's no live link between
- * repositories to reference instead; each is an independent store, so this is a one-time copy). */
-export function setPolicy(source, repoID, policy) {
-  return api.put(policyUrl(source, repoID), cleanPolicy(policy));
-}
 
 /** Clears a target's explicit source-specific policy, falling back to that target's own default
  * (host/user/global) policy -- used when reassigning a target to "Target default". */

@@ -109,27 +109,19 @@ export function addRule({ level, source, pattern, type, note }, repoID) {
 }
 
 /**
- * Copies every Exclude/Include rule in one target's own bucket into another target's bucket, as real,
- * independent rows (same one-time-copy semantics as resolveEffectivePolicy+setPolicy -- there's no live
- * link to the source target, so a later change there won't follow). A no-op if the source bucket is empty.
- * Used by AssignReposDialog's Policy picker: Backup Rules is a separate store from Kopia's native policy
- * (which is all that picker's own copy ever touched), so without this, "copy policy from X" silently
- * dropped whatever exclude/include rules were specific to X's own target bucket.
+ * Seeds (or re-seeds) one (source, target) pair's real Backup Rules and native policy fields by combining
+ * its Global template, that source's own Source template, and that target's own Target template -- most
+ * specific wins per field/pattern, each copied row/field tagged with which template it came from so a
+ * later Propagate can tell templated content apart from what's since been hand-edited. Safe to call again
+ * on an already-generated pair: it re-applies every template's current content in place of what it
+ * contributed last time, same as a from-scratch seed. Used by AssignReposDialog in place of the old
+ * "copy policy from another target" picker, which depended on some other target happening to already be
+ * configured the way you wanted.
  */
-export function copyTargetRules(source, fromRepoID, toRepoID) {
-  return loadExclusions().then(({ rules }) => {
-    const own = ownRows(rules, source, fromRepoID);
-    if (own.length === 0) {
-      return Promise.resolve();
-    }
-
-    return api
-      .post(repoPath(toRepoID, "/api/v1/exclusions"), {
-        rules: own.map((r) => ({ level: "target", source, pattern: r.pattern, type: r.type, note: r.note })),
-        addedBy: "manual",
-      })
-      .then((r) => r.data);
-  });
+export function generateSTPolicy(source, repoID) {
+  return api
+    .post(repoPath(repoID, "/api/v1/policy-templates/generate") + "?source=" + encodeURIComponent(source), {})
+    .then((r) => r.data);
 }
 
 /**

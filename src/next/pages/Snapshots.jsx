@@ -8,10 +8,10 @@ import { SnapshotFrequency } from "../../components/SnapshotFrequency";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
-import { copyTargetRules } from "../exclusions";
+import { generateSTPolicy } from "../exclusions";
 import { formatLongDateTime } from "../format";
 import { useLoad } from "../hooks";
-import { removePolicy, resolveEffectivePolicy, scheduleState, setPolicy } from "../policy/scheduleState";
+import { removePolicy, resolveEffectivePolicy, scheduleState } from "../policy/scheduleState";
 import { loadRepos } from "../repos";
 import {
   cancelSnapshot,
@@ -376,9 +376,24 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
   );
 }
 
-// Sentinel for "Existing policies" in policyChoice -- a plain string like "default" would collide with a
-// real repo id (Kopia's legacy/first-registered repo is literally id "default").
-const TARGET_DEFAULT = Symbol("target-default");
+// policyChoice sentinels. Plain strings would collide with a real repo id (Kopia's legacy/first-registered
+// repo is literally id "default"), so these are unique symbols instead.
+const TARGET_DEFAULT = Symbol("target-default"); // clear to that target's own default (host/user/global) policy
+const GENERATE = Symbol("generate"); // (re-)seed from the Global/Source/Target policy templates
+const KEEP = Symbol("keep"); // already-assigned only: leave this target's policy and rules untouched
+
+const rowLabel = (rowId) => {
+  switch (rowId) {
+    case GENERATE:
+      return "Generate from templates";
+    case TARGET_DEFAULT:
+      return "Existing policies";
+    case KEEP:
+      return "Keep as is";
+    default:
+      return String(rowId);
+  }
+};
 
 /** Lets the user add or remove which targets back up an already-created source. Removing a target --
  * even the last one -- only ever unassigns it (through RemoveTargetDialog, one at a time so each gets its
@@ -390,13 +405,14 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
   const [removeQueue, setRemoveQueue] = useState(null); // repoIds still to confirm removal of, one at a time
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  // Per-target policy choice: TARGET_DEFAULT, another target's id (a one-time snapshot copy of its
-  // current effective policy -- there's no live cross-repo link to reference instead), or undefined (no
-  // choice yet). Already-assigned targets start pointed at themselves, meaning "keep its
-  // current policy as is" -- a real, visible, changeable state, not a hidden default. A newly-checked
-  // target starts with no entry at all, since it has no current policy and nothing should be guessed.
-  const [policyChoice, setPolicyChoiceState] = useState(() => Object.fromEntries(original.map((id) => [id, id])));
+  // Per-target policy choice: GENERATE, TARGET_DEFAULT, or (already-assigned only) KEEP. Explicit picks
+  // only; effectiveChoice below supplies the default for anything not yet touched, so there's nothing to
+  // migrate when a target moves between "added" and "already assigned" as selected changes.
+  const [policyChoice, setPolicyChoiceState] = useState({});
   const setPolicyChoice = (id, value) => setPolicyChoiceState((p) => ({ ...p, [id]: value }));
+  // A newly-added target defaults to GENERATE (there's no longer a "which peer to copy" question --
+  // templates are the one deterministic answer); an already-assigned one defaults to KEEP, unchanged.
+  const effectiveChoice = (id) => policyChoice[id] ?? (original.includes(id) ? KEEP : GENERATE);
   // Targets just added that turned out to have no snapshot schedule at all -- told to the user once
   // creation succeeds, dismissibly, rather than silently leaving them unprotected (see scheduleState).
   const [scheduleWarnings, setScheduleWarnings] = useState(null);
@@ -404,22 +420,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
   const toggle = (id) => setSelected((sel) => (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]));
 
   const added = selected.filter((id) => !original.includes(id));
-  // Policies that actually exist right now to assign from: "Existing policies" plus any already-assigned
-  // target that's staying assigned (one being removed in this same save can't be relied on as a source).
-  const policyRows = [TARGET_DEFAULT, ...original.filter((id) => selected.includes(id))];
-  const needsPolicyChoice = added.some((id) => !policyChoice[id]);
-
-  const resolvePolicyChoice = async (choice) =>
-    !choice || choice === TARGET_DEFAULT ? {} : resolveEffectivePolicy(group.source, choice);
-
-  // Copying a policy from another target also copies that target's own Backup Rules onto this one, as real
-  // rows -- Backup Rules is a separate store from Kopia's native policy (all resolvePolicyChoice/setPolicy
-  // ever touch), so without this, picking "copy from S3" would silently leave S3's exclude/include rules
-  // behind. A no-op for TARGET_DEFAULT/no choice, same as resolvePolicyChoice.
-  const copyPolicyChoiceRules = (id) =>
-    policyChoice[id] && policyChoice[id] !== TARGET_DEFAULT
-      ? copyTargetRules(group.source.path, policyChoice[id], id)
-      : Promise.resolve();
+  const policyRows = [GENERATE, TARGET_DEFAULT, KEEP];
 
   const finish = async () => {
     setBusy(true);
@@ -427,21 +428,22 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
     try {
       await Promise.all(
         added.map(async (id) => {
-          await createSource(id, { path: group.source.path, createSnapshot: false, policy: await resolvePolicyChoice(policyChoice[id]) });
-          await copyPolicyChoiceRules(id);
+          await createSource(id, { path: group.source.path, createSnapshot: false, policy: {} });
+          if (effectiveChoice(id) === GENERATE) {
+            await generateSTPolicy(group.source.path, id);
+          }
         }),
       );
 
-      // Already-assigned targets the user explicitly pointed away from "itself" (keep current).
-      const reassigned = original.filter((id) => selected.includes(id) && policyChoice[id] && policyChoice[id] !== id);
+      // Already-assigned targets the user explicitly moved off KEEP.
+      const reassigned = original.filter((id) => selected.includes(id) && effectiveChoice(id) !== KEEP);
       await Promise.all(
         reassigned.map(async (id) => {
-          if (policyChoice[id] === TARGET_DEFAULT) {
+          if (effectiveChoice(id) === TARGET_DEFAULT) {
             await removePolicy(group.source, id);
             return;
           }
-          await setPolicy(group.source, id, await resolveEffectivePolicy(group.source, policyChoice[id]));
-          await copyPolicyChoiceRules(id);
+          await generateSTPolicy(group.source.path, id);
         }),
       );
 
@@ -577,7 +579,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
             />
           ))}
         </div>
-        {original.length > 0 && selected.length > 0 && (
+        {selected.length > 0 && (
           <div className="mt-4">
             <h3 className="fs-6 mb-2">Policy</h3>
             <table className="table table-sm nx-table" data-testid="assign-policy-matrix">
@@ -587,26 +589,32 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
                   {selected.map((id) => (
                     <th key={id} className="text-center fw-normal">
                       {repos.find((r) => r.id === id)?.displayName || id}
-                      {!original.includes(id) && !policyChoice[id] && <div className="small text-danger">choose one</div>}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {policyRows.map((rowId) => (
-                  <tr key={typeof rowId === "symbol" ? "target-default" : rowId}>
-                    <td className="nx-muted small">{rowId === TARGET_DEFAULT ? "Existing policies" : repos.find((r) => r.id === rowId)?.displayName || rowId}</td>
-                    {selected.map((colId) => (
-                      <td key={colId} className="text-center">
-                        <Form.Check
-                          type="radio"
-                          name={"policy-col-" + colId}
-                          checked={policyChoice[colId] === rowId}
-                          onChange={() => setPolicyChoice(colId, rowId)}
-                          data-testid={"assign-policy-" + colId + "-" + (typeof rowId === "symbol" ? "target-default" : rowId)}
-                        />
-                      </td>
-                    ))}
+                  <tr key={rowLabel(rowId)}>
+                    <td className="nx-muted small">{rowLabel(rowId)}</td>
+                    {selected.map((colId) => {
+                      // KEEP only means something for a target that already has a policy to keep.
+                      if (rowId === KEEP && !original.includes(colId)) {
+                        return <td key={colId} />;
+                      }
+
+                      return (
+                        <td key={colId} className="text-center">
+                          <Form.Check
+                            type="radio"
+                            name={"policy-col-" + colId}
+                            checked={effectiveChoice(colId) === rowId}
+                            onChange={() => setPolicyChoice(colId, rowId)}
+                            data-testid={"assign-policy-" + colId + "-" + rowLabel(rowId)}
+                          />
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>
@@ -618,7 +626,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
         <Button variant="secondary" onClick={onClose}>
           Cancel
         </Button>
-        <Button variant="primary" disabled={busy || needsPolicyChoice} data-testid="assign-save" onClick={save}>
+        <Button variant="primary" disabled={busy} data-testid="assign-save" onClick={save}>
           Save
         </Button>
       </Modal.Footer>
