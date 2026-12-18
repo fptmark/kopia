@@ -10,7 +10,7 @@ import { DriftNotice } from "../policy/Rules";
 import { SetsBadges } from "../policy/SetsBadges";
 import { rulesBucket, setSections } from "../policy/summary";
 import { loadExclusions } from "../exclusions";
-import { ownerName } from "../snapshots";
+import { localOwner, ownerName } from "../snapshots";
 import { CliCommand, DataTable, Loaded, Page, SearchBox, Select, Toolbar } from "../ui";
 
 const VIEWS = [
@@ -63,7 +63,7 @@ export function Policies() {
       <h2 className="fs-5">Stored policies</h2>
       <Loaded state={state}>
         {({ policies, sources, rules }) => {
-          const me = sources.localUsername + "@" + sources.localHost;
+          const me = localOwner(sources);
           const isGlobal = (t) => !t.userName && !t.host && !t.path;
           const isMyHost = (t) => !t.userName && t.host === sources.localHost && !t.path;
           const pick = {

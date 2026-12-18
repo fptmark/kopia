@@ -10,6 +10,7 @@ import {
   failedSummary,
   historyUrl,
   loadAllSources,
+  localOwner,
   ownerName,
   sourceString,
   startSnapshot,
@@ -174,7 +175,7 @@ export function Snapshots() {
       <NoticeBar notice={notice} />
       <Loaded state={state}>
         {(d) => {
-          const local = d.localUsername + "@" + d.localHost;
+          const local = localOwner(d);
           const groups = d.sources.filter((g) => owner === ALL || ownerName(g.source) === local);
           const showOwner = d.multiUser && owner === ALL;
           const allStatuses = d.sources.flatMap((g) => g.repos.map((r) => r.status));

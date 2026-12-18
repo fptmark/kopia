@@ -66,6 +66,11 @@ export function ownerName(source) {
   return source.userName + "@" + source.host;
 }
 
+/** The owner this server runs as ("user@host"), from a response that carries localUsername and localHost. */
+export function localOwner(d) {
+  return d.localUsername + "@" + d.localHost;
+}
+
 /** A source as Kopia writes it, user@host:/path: its name on the command line and its identity in a list. */
 export function sourceString(source) {
   return ownerName(source) + ":" + source.path;
