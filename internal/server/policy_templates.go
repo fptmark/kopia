@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/taskstore"
@@ -301,4 +302,133 @@ func (s *Server) GenerateSTPolicy(ctx context.Context, rep repo.Repository, sour
 // to clear or retag).
 func (s *Server) PropagateSTPolicy(ctx context.Context, rep repo.Repository, level, key, source, repoID string) ([]string, error) {
 	return s.syncSTPolicyFields(ctx, rep, source, repoID, [][2]string{{level, key}})
+}
+
+// TemplatePropagationResult is one (source, repoID) pair's own outcome from a PropagateTemplate fan-out.
+// RulesError/PolicyError are set, independently of each other, only when that half failed for this one
+// pair -- a failure here never stops the fan-out from continuing to every other affected pair.
+type TemplatePropagationResult struct {
+	Source       string            `json:"source"`
+	RepoID       string            `json:"repoId"`
+	RuleChanges  []exclusionChange `json:"ruleChanges,omitempty"`
+	PolicyFields []string          `json:"policyFields,omitempty"`
+	RulesError   string            `json:"rulesError,omitempty"`
+	PolicyError  string            `json:"policyError,omitempty"`
+}
+
+// propagationTargets returns the (source, repoID) assignments a change to the (level, key) template
+// reaches: currently assigned, generated from the templates before, and under that template -- every one
+// for Global, one source's for Source, one repo's for Target.
+func (s *Server) propagationTargets(level, key string) ([]taskstore.SourceAssignment, error) {
+	db := s.options.LocalDB
+	if db == nil {
+		return nil, nil
+	}
+
+	all, err := db.AllAssignments()
+	if err != nil {
+		return nil, errors.Wrap(err, "unable to read source assignments")
+	}
+
+	var out []taskstore.SourceAssignment
+
+	for _, a := range all {
+		if level == rules.TemplateSource && a.Source.Path != rules.NormalizeSource(key) {
+			continue
+		}
+
+		if level == rules.TemplateTarget && a.RepoID != key {
+			continue
+		}
+
+		// another machine's source in a shared repo can have the same path; templates never apply to it
+		if s.isForeignSource(a.Source, a.RepoID) || !s.rules.IsGenerated(a.Source.Path, a.RepoID) {
+			continue
+		}
+
+		out = append(out, a)
+	}
+
+	return out, nil
+}
+
+// isForeignSource reports whether src belongs to another user or host than the connected repo writes as.
+// Unknown (not connected) is not foreign.
+func (s *Server) isForeignSource(src snapshot.SourceInfo, repoID string) bool {
+	s.serverMutex.RLock()
+	defer s.serverMutex.RUnlock()
+
+	cr := s.repos[repoID]
+	if cr == nil {
+		return false
+	}
+
+	opts := cr.rep.ClientOptions()
+
+	return src.Host != opts.Hostname || src.UserName != opts.Username
+}
+
+// forgetGenerated takes one assignment out of every later propagate.
+func (s *Server) forgetGenerated(src snapshot.SourceInfo, repoID string) error {
+	if s.rules == nil || src.Path == "" || s.isForeignSource(src, repoID) {
+		return nil
+	}
+
+	return errors.Wrap(s.rules.ForgetGenerated(src.Path, repoID), "unable to update the backup rules")
+}
+
+// PropagateTemplate pushes one (level, key) template's current content, Backup Rules and native policy
+// fields both, to every assignment propagationTargets names, each through its own repo. A pair that fails,
+// or whose repo isn't connected, is reported in its result without stopping the others.
+func (s *Server) PropagateTemplate(ctx context.Context, level, key string) ([]TemplatePropagationResult, error) {
+	targets, err := s.propagationTargets(level, key)
+	if err != nil {
+		return nil, err
+	}
+
+	results := make([]TemplatePropagationResult, len(targets))
+
+	var g errgroup.Group
+
+	g.SetLimit(maxRulesPushConcurrency)
+
+	for i, t := range targets {
+		s.serverMutex.RLock()
+		cr := s.repos[t.RepoID]
+		s.serverMutex.RUnlock()
+
+		result := &results[i]
+		result.Source, result.RepoID = t.Source.Path, t.RepoID
+
+		if cr == nil {
+			result.RulesError = "target is not connected"
+			result.PolicyError = result.RulesError
+
+			continue
+		}
+
+		g.Go(func() error {
+			changes, err := s.propagateSTRules(ctx, cr.rep, level, key, result.Source, result.RepoID)
+			if err != nil {
+				userLog(ctx).Errorf("unable to propagate rules template %s/%s to %s on repo %s: %v", level, key, result.Source, result.RepoID, err)
+				result.RulesError = err.Error()
+			}
+
+			result.RuleChanges = changes
+
+			fields, err := s.PropagateSTPolicy(ctx, cr.rep, level, key, result.Source, result.RepoID)
+			if err != nil {
+				userLog(ctx).Errorf("unable to propagate policy template %s/%s to %s on repo %s: %v", level, key, result.Source, result.RepoID, err)
+				result.PolicyError = err.Error()
+			}
+
+			result.PolicyFields = fields
+
+			return nil
+		})
+	}
+
+	_ = g.Wait() // every Go() above records its own error in its result
+
+	return results, nil
 }

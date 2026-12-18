@@ -140,6 +140,13 @@ func handlePolicyDelete(ctx context.Context, rc requestContext) (any, *apiError)
 		return nil, internalServerError(err)
 	}
 
+	// clearing a source's policy is a choice to stop following the templates
+	if srv, ok := rc.srv.(*Server); ok {
+		if err := srv.forgetGenerated(sourceInfo, rc.repoID); err != nil {
+			return nil, internalServerError(err)
+		}
+	}
+
 	rc.srv.Refresh()
 
 	return &serverapi.Empty{}, nil

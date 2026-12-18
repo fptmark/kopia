@@ -313,6 +313,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/exclusions/respect-upstream", s.handleUI(handleExclusionsRespectUpstreamGet), http.MethodGet)
 	registerAPI(m, "/api/v1/exclusions/respect-upstream", s.handleUI(handleExclusionsRespectUpstreamSet), http.MethodPut)
 	registerAPI(m, "/api/v1/policy-templates/generate", s.handleUI(handlePolicyTemplatesGenerate), http.MethodPost)
+	registerAPI(m, "/api/v1/policy-templates/propagate", s.handleUI(handlePolicyTemplatesPropagate), http.MethodPost)
 	registerAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsList), http.MethodGet)
 	registerAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsAdd), http.MethodPost)
 	registerAPI(m, "/api/v1/ignored-errors/{id}", s.handleUIPossiblyNotConnected(handleIgnoredErrorsRemove), http.MethodDelete)

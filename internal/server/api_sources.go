@@ -194,6 +194,12 @@ func handleSourcesUnassign(ctx context.Context, rc requestContext) (any, *apiErr
 		return nil, requestError(serverapi.ErrorNotFound, "unknown source")
 	}
 
+	if srv, ok := rc.srv.(*Server); ok {
+		if err := srv.forgetGenerated(req.Source, rc.repoID); err != nil {
+			return nil, internalServerError(err)
+		}
+	}
+
 	if srv, ok := rc.srv.(*Server); ok && srv.options.LocalDB != nil {
 		if err := srv.options.LocalDB.Retire(rc.repoID, req.Source.String()); err != nil {
 			return nil, internalServerError(err)

@@ -305,6 +305,21 @@ func TestGenerateRejectsAnIncompleteTarget(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestGeneratedMarkerIsPersistedAndForgettable(t *testing.T) {
+	s, dir := open(t)
+
+	_, err := s.Generate("/home", "s3") // every template empty: the marker is the only trace
+	require.NoError(t, err)
+
+	reopened, err := rules.Open(dir, time.Now)
+	require.NoError(t, err)
+	require.True(t, reopened.IsGenerated("/home/", "s3"))
+	require.False(t, reopened.IsGenerated("/home", "local"))
+
+	require.NoError(t, reopened.ForgetGenerated("/home", "s3"))
+	require.False(t, reopened.IsGenerated("/home", "s3"))
+}
+
 func TestRespectsUpstreamDefaultsTrue(t *testing.T) {
 	s, dir := open(t)
 

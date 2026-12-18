@@ -192,6 +192,10 @@ func deleteSourceDataAndPolicy(ctx context.Context, rc requestContext, src snaps
 		// immediate: see requestManualMaintenance's own doc comment on its safety margin).
 		srv.requestManualMaintenance(rc.repoID)
 
+		if err := srv.forgetGenerated(src, rc.repoID); err != nil {
+			return internalServerError(err)
+		}
+
 		if srv.options.LocalDB != nil {
 			if err := srv.options.LocalDB.UnassignSource(rc.repoID, src); err != nil {
 				return internalServerError(err)

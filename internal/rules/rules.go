@@ -207,6 +207,9 @@ type fileContent struct {
 	// rows after its own. Absent means true -- a bucket that never touches this setting behaves exactly as
 	// it always did (always inherits).
 	RespectUpstream map[string]bool `json:"respectUpstream,omitempty"`
+	// Generated marks the concrete (source, target) buckets seeded from the templates -- the only ones a
+	// propagate may write to. Explicit, since a bucket whose templates were all empty carries no tagged row.
+	Generated map[string]bool `json:"generated,omitempty"`
 }
 
 // Store keeps the rules in a file.
@@ -899,7 +902,47 @@ func (s *Store) Generate(source, repoID string) ([]Rule, error) {
 		out = append(out, added...)
 	}
 
+	if err := s.setGenerated(source, repoID, true); err != nil {
+		return nil, err
+	}
+
 	return out, nil
+}
+
+// IsGenerated reports whether Generate has seeded source/repoID since it was last forgotten.
+func (s *Store) IsGenerated(source, repoID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.content.Generated[scopeKey(NormalizeSource(source), repoID)]
+}
+
+// ForgetGenerated takes source/repoID out of every later propagate -- it was unassigned, or its policy was
+// cleared back to the default on purpose.
+func (s *Store) ForgetGenerated(source, repoID string) error {
+	return s.setGenerated(source, repoID, false)
+}
+
+func (s *Store) setGenerated(source, repoID string, v bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	k := scopeKey(NormalizeSource(source), repoID)
+	if s.content.Generated[k] == v {
+		return nil
+	}
+
+	if v {
+		if s.content.Generated == nil {
+			s.content.Generated = map[string]bool{}
+		}
+
+		s.content.Generated[k] = true
+	} else {
+		delete(s.content.Generated, k)
+	}
+
+	return s.save()
 }
 
 // Import sets up Exclude rules from patterns that already exist in policies: global patterns, and per
