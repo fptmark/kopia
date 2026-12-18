@@ -4,6 +4,8 @@ import { DurationInput } from "../../components/DurationInput";
 import { formatDuration } from "../../utils/duration";
 import { formatDateTime } from "../format";
 import { RulesPanel, TemplateRulesPanel } from "./Rules";
+import { loadExclusions } from "../exclusions";
+import { useLoad } from "../hooks";
 import { NumberField, PathText, StatusBadge, TabNav } from "../ui";
 import { SECTIONS, SECTION_GROUPS } from "./fields";
 import { definedBy, getPath, hasValue, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
@@ -491,6 +493,14 @@ export function PolicyFields({
     groups.some((g) => g.sections.includes(initialSection)) ? initialSection : groups[0].sections[0],
   );
   const { policy, change, resolved, algorithms } = policyState;
+  // the rules are kept apart from the policy, so the Rules tab reads them to tell whether to be bold
+  const rulesState = useLoad(loadExclusions, [], { enabled: !!(rulesTarget || template) });
+  const rulesBucket = template
+    ? { source: template.source || "", repoId: template.level === "source" ? "" : template.repoId || "" }
+    : { source: rulesTarget?.source || "", repoId: rulesTarget?.repoId || "" };
+  const hasRules = (rulesState.data?.rules ?? []).some(
+    (r) => r.source === rulesBucket.source && (r.repoId || "") === rulesBucket.repoId,
+  );
   const isRules = section === RULES_GROUP_ID;
   const current = isRules ? null : (SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]);
   const group = isRules
@@ -499,13 +509,14 @@ export function PolicyFields({
   const subSections =
     !isRules && group.sections.length > 1 ? group.sections.map((id) => SECTIONS.find((s) => s.id === id)) : null;
   const groupHasValue = (g) =>
-    g.id !== RULES_GROUP_ID &&
-    g.sections.some((id) =>
-      sectionHasValue(
-        policy,
-        SECTIONS.find((s) => s.id === id),
-      ),
-    );
+    g.id === RULES_GROUP_ID
+      ? hasRules
+      : g.sections.some((id) =>
+          sectionHasValue(
+            policy,
+            SECTIONS.find((s) => s.id === id),
+          ),
+        );
 
   return (
     <div className="nx-stack" data-testid="policy-fields">
@@ -525,12 +536,18 @@ export function PolicyFields({
       )}
       {isRules ? (
         template ? (
-          <TemplateRulesPanel level={template.level} source={template.source} repoId={template.repoId} />
+          <TemplateRulesPanel
+            level={template.level}
+            source={template.source}
+            repoId={template.repoId}
+            onChanged={rulesState.reload}
+          />
         ) : (
           <RulesPanel
             source={rulesTarget.source}
             repoId={rulesTarget.repoId}
             upstreamLabel={rulesTarget.upstreamLabel}
+            onChanged={rulesState.reload}
           />
         )
       ) : (

@@ -559,7 +559,14 @@ function EffectiveRules({ source, repoId, rules }) {
  * source on a target (template false, level "target") -- what is in effect there. level "repo" is a target
  * template: every source on one target.
  */
-export function RulesPanel({ source = "", repoId = "", upstreamLabel = "Source", level = "target", template = false }) {
+export function RulesPanel({
+  source = "",
+  repoId = "",
+  upstreamLabel = "Source",
+  level = "target",
+  template = false,
+  onChanged,
+}) {
   const exState = useLoad(loadExclusions, [source, repoId]);
   const [message, setMessage] = useState(null);
   const [removing, setRemoving] = useState(null);
@@ -571,6 +578,7 @@ export function RulesPanel({ source = "", repoId = "", upstreamLabel = "Source",
       setMessage({ kind, text });
     }
     exState.reload();
+    onChanged?.();
   };
 
   const remove = () => {
@@ -658,7 +666,7 @@ const TEMPLATE_RULES_HELP = {
 };
 
 /** A policy template's own rules. */
-export function TemplateRulesPanel({ level, source, repoId }) {
+export function TemplateRulesPanel({ level, source, repoId, onChanged }) {
   return (
     <>
       <div className="nx-help">Rules are saved as you make them. {TEMPLATE_RULES_HELP[level]}</div>
@@ -668,6 +676,7 @@ export function TemplateRulesPanel({ level, source, repoId }) {
         repoId={repoId}
         upstreamLabel="Global"
         template
+        onChanged={onChanged}
       />
     </>
   );

@@ -10,8 +10,11 @@ vi.mock("axios");
 
 const repos = { repos: [{ id: "default", displayName: "NAS" }] };
 
-function mock(targets) {
+function mock(targets, rules = []) {
   axios.get.mockImplementation((url) => {
+    if (url === "/api/v1/exclusions") {
+      return Promise.resolve({ data: { rules, removed: [], drift: [] } });
+    }
     if (url.startsWith("/api/v1/policy-templates")) {
       return Promise.resolve({ data: { policy: { retention: { keepDaily: 5 } }, targets } });
     }
@@ -65,5 +68,18 @@ describe("Policy template page", () => {
     fireEvent.click(screen.getByTestId("propagate"));
     await waitFor(() => expect(screen.getByText(/nothing to update/)).toBeInTheDocument());
     expect(screen.getByTestId("confirm")).toBeDisabled();
+  });
+
+  it("bolds the Rules tab only when that level has rules", async () => {
+    mock([], [{ id: "r1", source: "", pattern: "node_modules/", type: "exclude", order: 0 }]);
+    renderAt("?level=global");
+    await waitFor(() => expect(screen.getByTestId("tab-rules")).toHaveClass("fw-semibold"));
+  });
+
+  it("leaves the Rules tab plain when the level has none of its own", async () => {
+    mock([], [{ id: "r1", source: "", pattern: "node_modules/", type: "exclude", order: 0 }]);
+    renderAt("?level=target&key=default");
+    await waitFor(() => expect(daily()).toHaveValue(5));
+    expect(screen.getByTestId("tab-rules")).not.toHaveClass("fw-semibold");
   });
 });
