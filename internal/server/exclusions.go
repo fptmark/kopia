@@ -575,15 +575,15 @@ func exclusionDriftHeadline(d []exclusionDrift) string {
 		return exclusionDriftOneLine(d[0].Target)
 	}
 
-	return fmt.Sprintf("%d policies don't match their Ignores rules", len(d))
+	return fmt.Sprintf("%d policies don't match their rules", len(d))
 }
 
 func exclusionDriftOneLine(target string) string {
 	if target == "global" {
-		return "the global policy doesn't match the Ignores rules"
+		return "the global policy doesn't match the rules"
 	}
 
-	return fmt.Sprintf("%s's backup policy doesn't match its Ignores rules", target)
+	return fmt.Sprintf("%s's backup policy doesn't match its rules", target)
 }
 
 // exclusionCheck is the health check that Kopia's policies still say what the rules say. It reports nothing
