@@ -20,6 +20,7 @@ import { addIgnoredError, editIgnoredError, KIND_LABELS, EXPIRY_CHOICES } from "
 import {
   Check,
   ConfirmDialog,
+  DataTable,
   DateTimeText,
   ExclusionDriftList,
   Loaded,
@@ -60,49 +61,60 @@ function driftHeadline(drift) {
   return `${drift.length} policies don't match their rules.`;
 }
 
-/** One row of a rule list: pattern, type, any shadow warning, move up/down, edit, remove. seq is the full
- * resolved sequence this bucket's rows sit in (upstream rows included) so shadowWarning can see across the
- * bucket boundary into the same bucket's earlier rows and later, more specific buckets. */
-function RuleRow({ row, atTop, atBottom, seq, seqIdx, busy, onMove, onEdit, onRemove }) {
-  // an Ignore-errors rule is not part of the resolved sequence (it never reaches Kopia's policy), so nothing
-  // can shadow it
-  const warn = seqIdx < 0 ? null : shadowWarning(seq, seqIdx);
-  return (
-    <tr>
-      <td>
-        <PathText>{row.pattern}</PathText>
-        {warn && (
-          <div className="nx-help" style={{ color: "var(--bs-warning-text-emphasis, #a66a00)" }}>
-            ⚠ {warn}
+/** The shared ordered rule list: used identically for the Global, Source and Target tabs. own is this
+ * bucket's own rows of every type, order-sorted -- what this table renders and what Move's up/down bounds
+ * apply to, the same list the server moves a rule within. seq is the full resolved Exclude/Include sequence
+ * for this bucket's context, so a rule shadowed across the bucket boundary (by an earlier row of the same
+ * bucket, or a later, more specific one) is flagged. */
+function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText }) {
+  const columns = [
+    {
+      id: "pattern",
+      cell: (row) => {
+        // an Ignore-errors rule is not part of the resolved sequence (it never reaches Kopia's policy), so
+        // nothing can shadow it
+        const at = seq.findIndex((r) => r.id === row.id);
+        const warn = at < 0 ? null : shadowWarning(seq, at);
+        return (
+          <>
+            <PathText>{row.pattern}</PathText>
+            {warn && <div className="nx-help nx-warn-text">⚠ {warn}</div>}
+          </>
+        );
+      },
+    },
+    { id: "type", cell: (row) => <TypePill type={row.type || "exclude"} /> },
+    {
+      id: "move",
+      cell: (row) => {
+        const at = own.findIndex((r) => r.id === row.id);
+        return (
+          <div className="nx-inline">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={at === 0 || busy}
+              aria-label={"Move " + row.pattern + " up"}
+              onClick={() => onMove(row, -1)}
+            >
+              ↑
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={at === own.length - 1 || busy}
+              aria-label={"Move " + row.pattern + " down"}
+              onClick={() => onMove(row, 1)}
+            >
+              ↓
+            </Button>
           </div>
-        )}
-      </td>
-      <td>
-        <TypePill type={row.type || "exclude"} />
-      </td>
-      <td style={{ whiteSpace: "nowrap" }}>
-        <div className="nx-inline">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={atTop || busy}
-            aria-label={"Move " + row.pattern + " up"}
-            onClick={() => onMove(row, -1)}
-          >
-            ↑
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={atBottom || busy}
-            aria-label={"Move " + row.pattern + " down"}
-            onClick={() => onMove(row, 1)}
-          >
-            ↓
-          </Button>
-        </div>
-      </td>
-      <td style={{ whiteSpace: "nowrap" }}>
+        );
+      },
+    },
+    {
+      id: "actions",
+      cell: (row) => (
         <div className="nx-inline">
           <Button size="sm" variant="secondary" onClick={() => onEdit(row)}>
             Edit
@@ -111,40 +123,20 @@ function RuleRow({ row, atTop, atBottom, seq, seqIdx, busy, onMove, onEdit, onRe
             Remove
           </Button>
         </div>
-      </td>
-    </tr>
-  );
-}
-
-/** The shared ordered rule list: used identically for the Global, Source and Target tabs. own is this
- * bucket's own rows of every type, order-sorted -- what this table renders and what Move's up/down bounds
- * apply to, the same list the server moves a rule within. seq is the full resolved Exclude/Include sequence
- * for this bucket's context, for shadow warnings. */
-function RuleList({ own, seq, busyId, onMove, onEdit, onRemove, emptyText }) {
-  if (own.length === 0) {
-    return <div className="nx-help">{emptyText}</div>;
-  }
+      ),
+    },
+  ];
   return (
-    <div className="nx-table-scroll">
-      <table className="table table-sm">
-        <tbody>
-          {own.map((row, idx) => (
-            <RuleRow
-              key={row.id}
-              row={row}
-              atTop={idx === 0}
-              atBottom={idx === own.length - 1}
-              seq={seq}
-              seqIdx={seq.findIndex((s) => s.id === row.id)}
-              busy={busyId === row.id}
-              onMove={onMove}
-              onEdit={onEdit}
-              onRemove={onRemove}
-            />
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <DataTable
+      label="rules"
+      data={own}
+      columns={columns}
+      getRowId={(r) => r.id}
+      head={false}
+      paged={false}
+      compact
+      emptyText={emptyText}
+    />
   );
 }
 
@@ -198,7 +190,7 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
 
   return (
     <Form onSubmit={add} className="nx-row">
-      <Select size="sm" style={{ width: "auto" }} aria-label="Type" value={type} onChange={(v) => setType(v)}>
+      <Select size="sm" className="nx-w-auto" aria-label="Type" value={type} onChange={(v) => setType(v)}>
         <option value="exclude">Exclude</option>
         <option value="include">Include</option>
         {allowIgnore && <option value="ignore">Ignore errors</option>}
@@ -213,7 +205,7 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
       />
       {type === "ignore" && (
         <>
-          <Select size="sm" style={{ width: "auto" }} aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
+          <Select size="sm" className="nx-w-auto" aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
             <option value="">any kind</option>
             {Object.keys(KIND_LABELS).map((k) => (
               <option key={k} value={k}>
@@ -223,7 +215,7 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
           </Select>
           <Select
             size="sm"
-            style={{ width: "auto" }}
+            className="nx-w-auto"
             aria-label="Ignore for"
             value={days}
             onChange={(v) => setDays(Number(v))}
@@ -321,7 +313,7 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
       {isIgnore && (
         <Form.Group className="nx-row">
           <Form.Label>Error kind</Form.Label>
-          <Select size="sm" style={{ width: "auto" }} aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
+          <Select size="sm" className="nx-w-auto" aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
             <option value="">any kind</option>
             {Object.keys(KIND_LABELS).map((k) => (
               <option key={k} value={k}>
@@ -332,7 +324,7 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
           <Form.Label>Ignore for</Form.Label>
           <Select
             size="sm"
-            style={{ width: "auto" }}
+            className="nx-w-auto"
             aria-label="Ignore for"
             value={days}
             onChange={(v) => setDays(Number(v))}
@@ -447,43 +439,55 @@ function RemovedRules({ removed, notice, onChanged }) {
   if (removed.length === 0) {
     return null;
   }
+  const columns = [
+    {
+      id: "pattern",
+      cell: (r) => (
+        <span className="nx-muted nx-struck">
+          <PathText>{r.pattern}</PathText>
+        </span>
+      ),
+    },
+    { id: "type", cell: (r) => <TypePill type={r.type || "exclude"} /> },
+    {
+      id: "removed",
+      cell: (r) => (
+        <span className="nx-muted">
+          <DateTimeText value={r.removedAt} ago />
+        </span>
+      ),
+    },
+    {
+      id: "restore",
+      cell: (r) => (
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() =>
+            run(() => restoreRemovedRule(r.id), {
+              ok: `Restored ${r.pattern}.`,
+              fail: "Not restored",
+              then: onChanged,
+            })
+          }
+        >
+          Restore
+        </Button>
+      ),
+    },
+  ];
   return (
     <details data-testid="removed-rules">
       <summary>Removed rules ({removed.length})</summary>
-      <div className="nx-table-scroll">
-        <table className="table table-sm">
-          <tbody>
-            {removed.map((r) => (
-              <tr key={r.id + r.removedAt}>
-                <td className="nx-muted" style={{ textDecoration: "line-through" }}>
-                  <PathText>{r.pattern}</PathText>
-                </td>
-                <td>
-                  <TypePill type={r.type || "exclude"} />
-                </td>
-                <td className="nx-muted" style={{ whiteSpace: "nowrap" }}>
-                  <DateTimeText value={r.removedAt} ago />
-                </td>
-                <td style={{ whiteSpace: "nowrap" }}>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      run(() => restoreRemovedRule(r.id), {
-                        ok: `Restored ${r.pattern}.`,
-                        fail: "Not restored",
-                        then: onChanged,
-                      })
-                    }
-                  >
-                    Restore
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        label="removed rules"
+        data={removed}
+        columns={columns}
+        getRowId={(r) => r.id + r.removedAt}
+        head={false}
+        paged={false}
+        compact
+      />
     </details>
   );
 }
@@ -518,9 +522,7 @@ function EffectiveRules({ source, repoId, rules }) {
 
   const group = (title, arr, emptyText) => (
     <div className="col-sm-4">
-      <div className="nx-help" style={{ textTransform: "uppercase", letterSpacing: "0.04em", fontSize: "0.72rem" }}>
-        {title}
-      </div>
+      <div className="nx-help nx-eyebrow">{title}</div>
       {arr.length === 0 ? (
         <div className="nx-help">{emptyText}</div>
       ) : (

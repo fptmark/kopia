@@ -60,12 +60,17 @@ function Pager({ index, pageCount, setPageIndex }) {
  * The one table of the UI: sorting by clicking a header, paging, optional row selection with a header
  * checkbox for the current page, and an empty message.
  *
- * columns: [{ id, header, accessor?, cell?, sortable?, align?: "end", width?, sortFn? }]
+ * columns: [{ id, header, accessor?, cell?, sortable?, align?: "end" | "center", width?, sortFn? }]
  *   accessor(row) gives the value that is sorted and passed to cell(row, value); without it the column
  *   is not sortable. A row whose accessor gives undefined (a cell showing "—") sorts after the others
  *   in both directions. cell defaults to showing the value.
  * selection: { selected: {id: true}, onChange(selected), isSelectable?(row) }
  * initialSort: { id, desc }
+ * interactive: true on a column keeps clicks in its cells from reaching the row's own onClick (buttons, links).
+ * paged: false shows every row at once with no footer (a short list, or one whose order is its meaning).
+ * compact: tighter rows, for a table inside a panel. indent: set in from the left, for a table nested under a row.
+ * rowProps(row): extra props for that row's <tr> (className, onClick, data-testid, ...).
+ * rowDetail(row): a node shown in a full-width row under that row, or nothing.
  */
 export function DataTable({
   data,
@@ -79,6 +84,11 @@ export function DataTable({
   label = "table",
   oneLine = false,
   head = true,
+  paged = true,
+  compact = false,
+  indent = false,
+  rowProps,
+  rowDetail,
   ...rest
 }) {
   const prefs = use(UIPreferencesContext);
@@ -88,7 +98,8 @@ export function DataTable({
 
   const [sorting, setSorting] = useState(initialSort ? [initialSort] : []);
   const [pageIndex, setPageIndex] = useState(0);
-  const [pageSize, setPageSize] = useState(preferred);
+  const [chosenPageSize, setPageSize] = useState(preferred);
+  const pageSize = paged ? chosenPageSize : Math.max(1, data.length);
 
   const defs = useMemo(
     () =>
@@ -139,7 +150,8 @@ export function DataTable({
       ? measured.widths
       : null;
   useLayoutEffect(() => {
-    if (widths || total === 0 || !tableRef.current) {
+    // only a table that pages or sorts needs its columns held still
+    if (!paged || widths || total === 0 || !tableRef.current) {
       return;
     }
     const w = [...tableRef.current.querySelectorAll("tbody tr:first-child > *")].map(
@@ -191,7 +203,13 @@ export function DataTable({
       <div className="nx-table-scroll">
         <table
           ref={tableRef}
-          className={"table table-hover nx-table" + (oneLine ? " nx-one-line" : "") + (widths ? " fixed" : "")}
+          className={
+            "table table-hover nx-table" +
+            (compact ? " nx-table-compact" : "") +
+            (indent ? " nx-table-indent" : "") +
+            (oneLine ? " nx-one-line" : "") +
+            (widths ? " fixed" : "")
+          }
           aria-label={label}
         >
           {widths && (
@@ -228,7 +246,7 @@ export function DataTable({
                 return (
                   <th
                     key={h.id}
-                    className={(canSort ? "sortable " : "") + (c.align === "end" ? "end" : "")}
+                    className={(canSort ? "sortable " : "") + (c.align ?? "")}
                     style={c.width ? { width: c.width } : undefined}
                     aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
                     onClick={canSort ? h.column.getToggleSortingHandler() : undefined}
@@ -245,38 +263,54 @@ export function DataTable({
           <tbody>
             {rows.map((row) => {
               const isTicked = selection && selection.selected[idOf(row.original)];
+              const { className: extraClass, ...extra } = rowProps?.(row.original) ?? {};
+              const detail = rowDetail?.(row.original);
               return (
-                <tr key={row.id} className={isTicked ? "selected" : undefined}>
-                  {selection && (
-                    <td className="check">
-                      {selectable(row.original) && (
-                        <input
-                          type="checkbox"
-                          className="form-check-input"
-                          aria-label={"Select row " + row.id}
-                          checked={!!isTicked}
-                          onChange={() => toggleRow(row.original)}
-                        />
-                      )}
-                    </td>
-                  )}
-                  {row.getVisibleCells().map((cell) => {
-                    const c = cell.column.columnDef.meta;
-                    const value = cell.getValue();
-                    return (
-                      <td key={cell.id} className={c.align === "end" ? "end" : undefined}>
-                        {c.cell ? c.cell(row.original, value) : (value ?? "")}
+                <React.Fragment key={row.id}>
+                  <tr
+                    {...extra}
+                    className={[isTicked && "selected", extraClass].filter(Boolean).join(" ") || undefined}
+                  >
+                    {selection && (
+                      <td className="check">
+                        {selectable(row.original) && (
+                          <input
+                            type="checkbox"
+                            className="form-check-input"
+                            aria-label={"Select row " + row.id}
+                            checked={!!isTicked}
+                            onChange={() => toggleRow(row.original)}
+                          />
+                        )}
                       </td>
-                    );
-                  })}
-                </tr>
+                    )}
+                    {row.getVisibleCells().map((cell) => {
+                      const c = cell.column.columnDef.meta;
+                      const value = cell.getValue();
+                      return (
+                        <td
+                          key={cell.id}
+                          className={c.align}
+                          onClick={c.interactive ? (e) => e.stopPropagation() : undefined}
+                        >
+                          {c.cell ? c.cell(row.original, value) : (value ?? "")}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  {detail && (
+                    <tr className="nx-expand-row">
+                      <td colSpan={columns.length + (selection ? 1 : 0)}>{detail}</td>
+                    </tr>
+                  )}
+                </React.Fragment>
               );
             })}
           </tbody>
         </table>
       </div>
       {total === 0 && <EmptyState>{emptyText}</EmptyState>}
-      {footer && total > 0 && (
+      {footer && paged && total > 0 && (
         <div className="nx-table-foot">
           <span data-testid="range">
             {first}

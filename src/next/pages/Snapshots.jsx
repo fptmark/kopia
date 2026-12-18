@@ -29,6 +29,7 @@ import {
 import {
   Check,
   DateTimeText,
+  DataTable,
   FailedBadge,
   FailedFilesDialog,
   Field,
@@ -602,43 +603,36 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
           {selected.length > 0 && (
             <div>
               <h3 className="fs-6">Policy</h3>
-              <table className="table table-sm nx-table" data-testid="assign-policy-matrix">
-                <thead>
-                  <tr>
-                    <th />
-                    {selected.map((id) => (
-                      <th key={id} className="text-center fw-normal">
-                        {repoNameIn(repos, id)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {policyRows.map((rowId) => (
-                    <tr key={rowLabel(rowId)}>
-                      <td className="nx-muted small">{rowLabel(rowId)}</td>
-                      {selected.map((colId) => {
-                        // KEEP only means something for a target that already has a policy to keep.
-                        if (rowId === KEEP && !original.includes(colId)) {
-                          return <td key={colId} />;
-                        }
-
-                        return (
-                          <td key={colId} className="text-center">
-                            <Check
-                              type="radio"
-                              name={"policy-col-" + colId}
-                              checked={effectiveChoice(colId) === rowId}
-                              onChange={() => setPolicyChoice(colId, rowId)}
-                              data-testid={"assign-policy-" + colId + "-" + rowLabel(rowId)}
-                            />
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <DataTable
+                label="policy per target"
+                data={policyRows}
+                getRowId={rowLabel}
+                columns={[
+                  {
+                    id: "choice",
+                    header: "",
+                    cell: (rowId) => <span className="nx-muted small">{rowLabel(rowId)}</span>,
+                  },
+                  ...selected.map((colId) => ({
+                    id: colId,
+                    header: repoNameIn(repos, colId),
+                    align: "center",
+                    // KEEP only means something for a target that already has a policy to keep.
+                    cell: (rowId) =>
+                      rowId === KEEP && !original.includes(colId) ? null : (
+                        <Check
+                          type="radio"
+                          name={"policy-col-" + colId}
+                          checked={effectiveChoice(colId) === rowId}
+                          onChange={() => setPolicyChoice(colId, rowId)}
+                          data-testid={"assign-policy-" + colId + "-" + rowLabel(rowId)}
+                        />
+                      ),
+                  })),
+                ]}
+                paged={false}
+                compact
+              />
             </div>
           )}
         </div>
@@ -652,6 +646,226 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
         </Button>
       </Modal.Footer>
     </Modal>
+  );
+}
+
+/** The targets of one source, shown under its row: each target's own size, last snapshot, verify, schedule and
+ * actions. */
+function SourceTargets({
+  group: g,
+  srcVerif,
+  verified,
+  latestByTarget,
+  base2,
+  historyUrl,
+  navigate,
+  act,
+  setVerifying,
+  setRemovingTarget,
+}) {
+  const id = sourceString(g.source);
+  const rows = g.repos.map((repo) => {
+    const s = repo.status || {};
+    const paused = s.status === "PAUSED";
+    const sched = scheduleState(s.schedule);
+    const checkedSinceUnchanged = !!(s.lastSnapshot && s.lastRun && s.lastRunUnchanged);
+    // the latest verify this exact target has ever recorded for this source, whichever
+    // snapshot it checked -- never a sibling target's (see latestByTarget above)
+    const v = latestByTarget[sourceString(g.source) + "|" + repo.repoId];
+    // this target's verify of its CURRENT snapshot specifically, already correctly
+    // scoped since snapshot ids are unique per target (see loadVerifications above)
+    const curVerif = verified[s.lastSnapshot?.id]?.latest;
+    const autoVerifyOff = !s.schedule?.afterSnapshotVerify || s.schedule.afterSnapshotVerify === "off";
+    const scheduledLabel = [sched === "scheduled" && "snap", !autoVerifyOff && "verify"].filter(Boolean).join("+");
+    const verifyInfo = !s.lastSnapshot
+      ? null
+      : curVerif
+        ? curVerif.ok
+          ? { date: curVerif, title: "Verified, no issues." }
+          : {
+              date: curVerif,
+              badge: "error",
+              title: `The last verify, on this snapshot from ${formatLongDateTime(curVerif.finishedAt)}, found problems -- see Verify history.`,
+            }
+        : v
+          ? !v.ok
+            ? {
+                date: v,
+                badge: "error",
+                title: `The last verify, on the snapshot from ${formatLongDateTime(v.finishedAt)}, found problems -- see Verify history.`,
+              }
+            : autoVerifyOff
+              ? {
+                  date: v,
+                  badge: "warning",
+                  title: `Passed its last check on ${formatLongDateTime(v.finishedAt)}, but a newer snapshot has been taken since -- nothing will verify it automatically.`,
+                }
+              : {
+                  date: v,
+                  title: `A newer snapshot has been taken since the last check on ${formatLongDateTime(v.finishedAt)} -- an automatic verify is pending.`,
+                }
+          : autoVerifyOff
+            ? {
+                date: null,
+                badge: "warning",
+                title:
+                  "Not verified, and no automatic verify is configured -- nothing will check this unless you run Verify by hand.",
+              }
+            : {
+                date: null,
+                title: "Not verified yet -- an automatic verify will run after the next check.",
+              };
+
+    return { repo, s, paused, sched, checkedSinceUnchanged, scheduledLabel, verifyInfo };
+  });
+
+  const columns = [
+    { id: "target", header: "Target", cell: ({ repo }) => repoLabel(repo) },
+    {
+      id: "size",
+      header: "Logical size",
+      align: "end",
+      cell: ({ s }) => (
+        <>
+          {s.lastSnapshot ? (
+            s.lastSnapshot.incomplete ? (
+              <span
+                className="nx-muted"
+                title={`This attempt didn't finish (${s.lastSnapshot.incomplete}) -- not a completed snapshot`}
+              >
+                <SizeText bytes={s.lastSnapshot.stats?.totalSize} /> (incomplete)
+              </span>
+            ) : (
+              <SizeText bytes={s.lastSnapshot.stats?.totalSize} />
+            )
+          ) : (
+            <span className="nx-muted">{"—"}</span>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "last",
+      header: "Last snapshot",
+      cell: ({ s, paused, sched, checkedSinceUnchanged }) => (
+        <>
+          <span className="nx-inline">
+            {s.lastSnapshot ? (
+              <DateTimeText value={s.lastSnapshot.startTime} ago />
+            ) : (
+              <span className="nx-muted">none yet</span>
+            )}
+            {paused && <StatusBadge kind="warning">paused</StatusBadge>}
+            {!paused && !s.lastAttemptFailed && s.lastSnapshot?.incomplete && (
+              <StatusBadge kind="error" title={`Didn't finish (${s.lastSnapshot.incomplete})`}>
+                incomplete
+              </StatusBadge>
+            )}
+            {!paused && s.lastAttemptFailed && (
+              <StatusBadge kind="error" title={s.lastAttemptError}>
+                failed
+              </StatusBadge>
+            )}
+            {!paused && !s.lastAttemptFailed && !s.lastSnapshot?.incomplete && s.deferredReason && (
+              <StatusBadge kind="warning" title={s.deferredReason}>
+                deferred
+              </StatusBadge>
+            )}
+            {!paused && !s.lastAttemptFailed && !s.lastSnapshot?.incomplete && !s.deferredReason && s.overdue && (
+              <StatusBadge kind="error">overdue</StatusBadge>
+            )}
+            {!paused &&
+              !s.lastAttemptFailed &&
+              !s.lastSnapshot?.incomplete &&
+              !s.deferredReason &&
+              !s.overdue &&
+              checkedSinceUnchanged && (
+                <StatusBadge kind="ok" title={`Checked ${formatLongDateTime(s.lastRun)} -- nothing had changed since`}>
+                  checked, unchanged
+                </StatusBadge>
+              )}
+            {/* independent of the health badges above: whether anything runs on its own at
+                                                    all, separate from whether the data itself is fine right now. */}
+            {sched === "manual" && (
+              <span className="nx-chip-hint" title="Only snapshots when started by hand">
+                {"⚠"}
+              </span>
+            )}
+          </span>
+        </>
+      ),
+    },
+    {
+      id: "verify",
+      header: "Last verify",
+      cell: ({ repo, verifyInfo }) => (
+        <>
+          {!srcVerif.data || !verifyInfo ? (
+            <span className="nx-muted">{"—"}</span>
+          ) : !verifyInfo.date ? (
+            <span className="nx-muted" title={verifyInfo.title}>
+              never
+            </span>
+          ) : (
+            <span className="nx-inline">
+              <DateTimeText
+                value={verifyInfo.date.finishedAt}
+                ago
+                title={verifyInfo.badge ? verifyTip(verifyInfo.date) : verifyInfo.title}
+              />
+              {verifyInfo.badge && (
+                <FromLink
+                  className="nx-icon-link"
+                  to={historyUrl(g.source, repo.repoId)}
+                  onClick={(e) => e.stopPropagation()}
+                  title={verifyInfo.title}
+                >
+                  <StatusBadge kind={verifyInfo.badge}>{"⚠"}</StatusBadge>
+                </FromLink>
+              )}
+            </span>
+          )}
+        </>
+      ),
+    },
+    { id: "scheduled", header: "Scheduled", cell: ({ scheduledLabel }) => scheduledLabel },
+    {
+      id: "actions",
+      header: "Actions",
+      align: "end",
+      cell: ({ repo, s }) => (
+        <SourceActions
+          status={s}
+          source={g.source}
+          repoID={repo.repoId}
+          repoName={repoLabel(repo)}
+          base2={base2}
+          onStart={(src, id) => act(() => startSnapshot(src, id), "Not started")}
+          onCancel={(src, id) => act(() => cancelSnapshot(src, id), "Not cancelled")}
+          onVerify={(status, repoID) => setVerifying([{ status, repoID }])}
+          onDelete={(source, repoId, repoName) => setRemovingTarget({ source, repoId, repoName })}
+          verifyRunning={(verified[s.lastSnapshot?.id]?.running?.length ?? 0) > 0}
+        />
+      ),
+    },
+  ];
+
+  return (
+    <DataTable
+      label={"repos for " + id}
+      data={rows}
+      columns={columns}
+      getRowId={(row) => row.repo.repoId}
+      paged={false}
+      compact
+      indent
+      rowProps={({ repo }) => ({
+        className: "nx-clickable",
+        onClick: () => navigate(historyUrl(g.source, repo.repoId)),
+        "data-testid": "repo-status-row",
+      })}
+      emptyText="No targets assigned -- use Targets above to add one."
+    />
   );
 }
 
@@ -797,6 +1011,17 @@ export function Snapshots() {
           const groups = d.sources.filter((g) => owner === ALL || ownerName(g.source) === local);
           const showOwner = d.multiUser && owner === ALL;
           const allStatuses = d.sources.flatMap((g) => g.repos.map((r) => r.status));
+          const targetsContext = {
+            srcVerif,
+            verified,
+            latestByTarget,
+            base2,
+            historyUrl,
+            navigate,
+            act,
+            setVerifying,
+            setRemovingTarget,
+          };
 
           return (
             <>
@@ -813,392 +1038,172 @@ export function Snapshots() {
                   <SnapshotFrequency sources={allStatuses} onSaved={state.refresh} />
                 </Toolbar.Group>
               </Toolbar>
-              <div className="nx-table-scroll">
-                <table className="nx-table" aria-label="snapshot sources" data-testid="snapshot-sources-table">
-                  <thead>
-                    <tr>
-                      <th>Folder</th>
-                      {showOwner && <th>Owner</th>}
-                      <th>Targets</th>
-                      <th className="end">Logical size</th>
-                      <th>Last snapshot</th>
-                      <th>Last verify</th>
-                      <th className="end">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {groups.length === 0 && (
-                      <tr>
-                        <td colSpan={showOwner ? 7 : 6}>Nothing is backed up yet.</td>
-                      </tr>
-                    )}
-                    {groups.map((g) => {
-                      const id = sourceString(g.source);
-                      const isExpanded = expanded.has(id);
+              <DataTable
+                label="snapshot sources"
+                data={groups}
+                getRowId={(g) => sourceString(g.source)}
+                paged={false}
+                emptyText="Nothing is backed up yet."
+                data-testid="snapshot-sources-table"
+                rowProps={(g) => ({
+                  className: "nx-clickable",
+                  onClick: () => toggleExpanded(sourceString(g.source)),
+                  "data-testid": "source-group-row",
+                })}
+                rowDetail={(g) =>
+                  expanded.has(sourceString(g.source)) && <SourceTargets group={g} {...targetsContext} />
+                }
+                columns={[
+                  { id: "folder", header: "Folder", cell: (g) => <span className="nx-path">{g.source.path}</span> },
+                  ...(showOwner ? [{ id: "owner", header: "Owner", cell: (g) => ownerName(g.source) }] : []),
+                  {
+                    id: "targets",
+                    header: "Targets",
+                    interactive: true,
+                    cell: (g) => (
+                      <>
+                        {g.repos.length === 0 ? (
+                          <span className="nx-chip nx-chip-unset" title="No target assigned yet">
+                            unset
+                          </span>
+                        ) : (
+                          g.repos.map((repo) => {
+                            const name = repoLabel(repo);
+                            const conn = repoDescriptions[repo.repoId];
+                            const hint = scheduleHint(repo.status);
+                            return (
+                              <span
+                                key={repo.repoId}
+                                className={"nx-chip nx-chip-" + chipKind(repo.status)}
+                                title={`${name}${conn ? " — " + conn : ""}\n${chipStatusDetail(repo.status)}${hint ? "\n" + hint : ""}`}
+                              >
+                                <span className="nx-chip-dot" aria-hidden="true" />
+                                {name}
+                                {hint && (
+                                  <span className="nx-chip-hint" aria-hidden="true">
+                                    {"⚠"}
+                                  </span>
+                                )}
+                              </span>
+                            );
+                          })
+                        )}
+                      </>
+                    ),
+                  },
+                  {
+                    id: "size",
+                    header: "Logical size",
+                    align: "end",
+                    cell: (g) => {
                       const r = rollup(g.repos);
+                      return (
+                        <>
+                          {r.totalSize !== undefined ? (
+                            <>
+                              <SizeText bytes={r.totalSize} />
+                              <FailedBadge
+                                summ={failedSummary({
+                                  source: g.source,
+                                  lastSnapshot:
+                                    g.repos.find(
+                                      (repo) =>
+                                        repo.status?.lastSnapshot?.rootEntry?.summ?.numFailed ||
+                                        repo.status?.lastSnapshot?.rootEntry?.summ?.ignored,
+                                    )?.status?.lastSnapshot ?? g.repos[0]?.status?.lastSnapshot,
+                                })}
+                                onOpen={setFailures}
+                              />
+                            </>
+                          ) : (
+                            <span className="nx-muted">{"—"}</span>
+                          )}
+                        </>
+                      );
+                    },
+                  },
+                  {
+                    id: "newest",
+                    header: "Last snapshot",
+                    cell: (g) => {
+                      const r = rollup(g.repos);
+                      return (
+                        <>
+                          {r.newest ? (
+                            <DateTimeText value={r.newest} ago />
+                          ) : (
+                            <span className="nx-muted">none yet</span>
+                          )}
+                        </>
+                      );
+                    },
+                  },
+                  {
+                    id: "verify",
+                    header: "Last verify",
+                    cell: (g) => {
                       const sourceLastVerify = latestBySource[sourceString(g.source)];
                       return (
-                        <React.Fragment key={id}>
-                          <tr
-                            className={"nx-clickable" + (isExpanded ? " selected" : "")}
-                            onClick={() => toggleExpanded(id)}
-                            data-testid="source-group-row"
-                          >
-                            <td>
-                              <span className="nx-path">{g.source.path}</span>
-                            </td>
-                            {showOwner && <td>{ownerName(g.source)}</td>}
-                            <td onClick={(e) => e.stopPropagation()}>
-                              {g.repos.length === 0 ? (
-                                <span className="nx-chip nx-chip-unset" title="No target assigned yet">
-                                  unset
-                                </span>
-                              ) : (
-                                g.repos.map((repo) => {
-                                  const name = repoLabel(repo);
-                                  const conn = repoDescriptions[repo.repoId];
-                                  const hint = scheduleHint(repo.status);
-                                  return (
-                                    <span
-                                      key={repo.repoId}
-                                      className={"nx-chip nx-chip-" + chipKind(repo.status)}
-                                      title={`${name}${conn ? " — " + conn : ""}\n${chipStatusDetail(repo.status)}${hint ? "\n" + hint : ""}`}
-                                    >
-                                      <span className="nx-chip-dot" aria-hidden="true" />
-                                      {name}
-                                      {hint && (
-                                        <span className="nx-chip-hint" aria-hidden="true">
-                                          {"⚠"}
-                                        </span>
-                                      )}
-                                    </span>
-                                  );
-                                })
-                              )}
-                            </td>
-                            <td className="end">
-                              {r.totalSize !== undefined ? (
-                                <>
-                                  <SizeText bytes={r.totalSize} />
-                                  <FailedBadge
-                                    summ={failedSummary({
-                                      source: g.source,
-                                      lastSnapshot:
-                                        g.repos.find(
-                                          (repo) =>
-                                            repo.status?.lastSnapshot?.rootEntry?.summ?.numFailed ||
-                                            repo.status?.lastSnapshot?.rootEntry?.summ?.ignored,
-                                        )?.status?.lastSnapshot ?? g.repos[0]?.status?.lastSnapshot,
-                                    })}
-                                    onOpen={setFailures}
-                                  />
-                                </>
-                              ) : (
-                                <span className="nx-muted">{"—"}</span>
-                              )}
-                            </td>
-                            <td>
-                              {r.newest ? (
-                                <DateTimeText value={r.newest} ago />
-                              ) : (
-                                <span className="nx-muted">none yet</span>
-                              )}
-                            </td>
-                            <td>
-                              {!srcVerif.data ? (
-                                <span className="nx-muted">{"—"}</span>
-                              ) : !sourceLastVerify ? (
-                                <span className="nx-muted">never</span>
-                              ) : (
-                                <DateTimeText
-                                  value={sourceLastVerify.finishedAt}
-                                  ago
-                                  title={verifyTip(sourceLastVerify)}
-                                />
-                              )}
-                            </td>
-                            <td className="end" onClick={(e) => e.stopPropagation()}>
-                              <span className="nx-inline">
-                                {g.repos.length > 0 && (
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    data-testid="snapshot-now-all"
-                                    disabled={g.repos.some(
-                                      (r) => r.status?.status === "PENDING" || r.status?.status === "UPLOADING",
-                                    )}
-                                    title={
-                                      g.repos.length > 1
-                                        ? "Snapshot now on all " + g.repos.length + " targets"
-                                        : "Snapshot now"
-                                    }
-                                    onClick={() => snapAllTargets(g)}
-                                  >
-                                    {g.repos.length > 1 ? "Snap all" : "Snap"}
-                                  </Button>
-                                )}
-                                <Button
-                                  as={Link}
-                                  size="sm"
-                                  variant="secondary"
-                                  data-testid="view-history"
-                                  to={historyUrl(g.source)}
-                                >
-                                  History
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  data-testid="edit-assignment"
-                                  onClick={() => setAssigning(g)}
-                                >
-                                  Targets
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="danger"
-                                  data-testid="delete-source"
-                                  onClick={() => setDeleting(g)}
-                                >
-                                  Delete source
-                                </Button>
-                              </span>
-                            </td>
-                          </tr>
-                          {isExpanded && (
-                            <tr className="nx-expand-row">
-                              <td colSpan={showOwner ? 7 : 6}>
-                                <div className="nx-table-scroll">
-                                  <table
-                                    className="nx-table nx-table-compact nx-table-indent"
-                                    aria-label={"repos for " + id}
-                                  >
-                                    <thead>
-                                      <tr>
-                                        <th>Target</th>
-                                        <th className="end">Logical size</th>
-                                        <th>Last snapshot</th>
-                                        <th>Last verify</th>
-                                        <th>Scheduled</th>
-                                        <th className="end">Actions</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {g.repos.length === 0 && (
-                                        <tr>
-                                          <td colSpan={6} className="nx-muted">
-                                            No targets assigned -- use Targets above to add one.
-                                          </td>
-                                        </tr>
-                                      )}
-                                      {g.repos.map((repo) => {
-                                        const s = repo.status || {};
-                                        const paused = s.status === "PAUSED";
-                                        const sched = scheduleState(s.schedule);
-                                        const checkedSinceUnchanged = !!(
-                                          s.lastSnapshot &&
-                                          s.lastRun &&
-                                          s.lastRunUnchanged
-                                        );
-                                        // the latest verify this exact target has ever recorded for this source, whichever
-                                        // snapshot it checked -- never a sibling target's (see latestByTarget above)
-                                        const v = latestByTarget[sourceString(g.source) + "|" + repo.repoId];
-                                        // this target's verify of its CURRENT snapshot specifically, already correctly
-                                        // scoped since snapshot ids are unique per target (see loadVerifications above)
-                                        const curVerif = verified[s.lastSnapshot?.id]?.latest;
-                                        const autoVerifyOff =
-                                          !s.schedule?.afterSnapshotVerify || s.schedule.afterSnapshotVerify === "off";
-                                        const scheduledLabel = [
-                                          sched === "scheduled" && "snap",
-                                          !autoVerifyOff && "verify",
-                                        ]
-                                          .filter(Boolean)
-                                          .join("+");
-                                        const verifyInfo = !s.lastSnapshot
-                                          ? null
-                                          : curVerif
-                                            ? curVerif.ok
-                                              ? { date: curVerif, title: "Verified, no issues." }
-                                              : {
-                                                  date: curVerif,
-                                                  badge: "error",
-                                                  title: `The last verify, on this snapshot from ${formatLongDateTime(curVerif.finishedAt)}, found problems -- see Verify history.`,
-                                                }
-                                            : v
-                                              ? !v.ok
-                                                ? {
-                                                    date: v,
-                                                    badge: "error",
-                                                    title: `The last verify, on the snapshot from ${formatLongDateTime(v.finishedAt)}, found problems -- see Verify history.`,
-                                                  }
-                                                : autoVerifyOff
-                                                  ? {
-                                                      date: v,
-                                                      badge: "warning",
-                                                      title: `Passed its last check on ${formatLongDateTime(v.finishedAt)}, but a newer snapshot has been taken since -- nothing will verify it automatically.`,
-                                                    }
-                                                  : {
-                                                      date: v,
-                                                      title: `A newer snapshot has been taken since the last check on ${formatLongDateTime(v.finishedAt)} -- an automatic verify is pending.`,
-                                                    }
-                                              : autoVerifyOff
-                                                ? {
-                                                    date: null,
-                                                    badge: "warning",
-                                                    title:
-                                                      "Not verified, and no automatic verify is configured -- nothing will check this unless you run Verify by hand.",
-                                                  }
-                                                : {
-                                                    date: null,
-                                                    title:
-                                                      "Not verified yet -- an automatic verify will run after the next check.",
-                                                  };
-                                        return (
-                                          <tr
-                                            key={repo.repoId}
-                                            className="nx-clickable"
-                                            onClick={() => navigate(historyUrl(g.source, repo.repoId))}
-                                            data-testid="repo-status-row"
-                                          >
-                                            <td>{repoLabel(repo)}</td>
-                                            <td className="end">
-                                              {s.lastSnapshot ? (
-                                                s.lastSnapshot.incomplete ? (
-                                                  <span
-                                                    className="nx-muted"
-                                                    title={`This attempt didn't finish (${s.lastSnapshot.incomplete}) -- not a completed snapshot`}
-                                                  >
-                                                    <SizeText bytes={s.lastSnapshot.stats?.totalSize} /> (incomplete)
-                                                  </span>
-                                                ) : (
-                                                  <SizeText bytes={s.lastSnapshot.stats?.totalSize} />
-                                                )
-                                              ) : (
-                                                <span className="nx-muted">{"—"}</span>
-                                              )}
-                                            </td>
-                                            <td>
-                                              <span className="nx-inline">
-                                                {s.lastSnapshot ? (
-                                                  <DateTimeText value={s.lastSnapshot.startTime} ago />
-                                                ) : (
-                                                  <span className="nx-muted">none yet</span>
-                                                )}
-                                                {paused && <StatusBadge kind="warning">paused</StatusBadge>}
-                                                {!paused && !s.lastAttemptFailed && s.lastSnapshot?.incomplete && (
-                                                  <StatusBadge
-                                                    kind="error"
-                                                    title={`Didn't finish (${s.lastSnapshot.incomplete})`}
-                                                  >
-                                                    incomplete
-                                                  </StatusBadge>
-                                                )}
-                                                {!paused && s.lastAttemptFailed && (
-                                                  <StatusBadge kind="error" title={s.lastAttemptError}>
-                                                    failed
-                                                  </StatusBadge>
-                                                )}
-                                                {!paused &&
-                                                  !s.lastAttemptFailed &&
-                                                  !s.lastSnapshot?.incomplete &&
-                                                  s.deferredReason && (
-                                                    <StatusBadge kind="warning" title={s.deferredReason}>
-                                                      deferred
-                                                    </StatusBadge>
-                                                  )}
-                                                {!paused &&
-                                                  !s.lastAttemptFailed &&
-                                                  !s.lastSnapshot?.incomplete &&
-                                                  !s.deferredReason &&
-                                                  s.overdue && <StatusBadge kind="error">overdue</StatusBadge>}
-                                                {!paused &&
-                                                  !s.lastAttemptFailed &&
-                                                  !s.lastSnapshot?.incomplete &&
-                                                  !s.deferredReason &&
-                                                  !s.overdue &&
-                                                  checkedSinceUnchanged && (
-                                                    <StatusBadge
-                                                      kind="ok"
-                                                      title={`Checked ${formatLongDateTime(s.lastRun)} -- nothing had changed since`}
-                                                    >
-                                                      checked, unchanged
-                                                    </StatusBadge>
-                                                  )}
-                                                {/* independent of the health badges above: whether anything runs on its own at
-                                                    all, separate from whether the data itself is fine right now. */}
-                                                {sched === "manual" && (
-                                                  <span
-                                                    className="nx-chip-hint"
-                                                    title="Only snapshots when started by hand"
-                                                  >
-                                                    {"⚠"}
-                                                  </span>
-                                                )}
-                                              </span>
-                                            </td>
-                                            <td>
-                                              {!srcVerif.data || !verifyInfo ? (
-                                                <span className="nx-muted">{"—"}</span>
-                                              ) : !verifyInfo.date ? (
-                                                <span className="nx-muted" title={verifyInfo.title}>
-                                                  never
-                                                </span>
-                                              ) : (
-                                                <span className="nx-inline">
-                                                  <DateTimeText
-                                                    value={verifyInfo.date.finishedAt}
-                                                    ago
-                                                    title={
-                                                      verifyInfo.badge ? verifyTip(verifyInfo.date) : verifyInfo.title
-                                                    }
-                                                  />
-                                                  {verifyInfo.badge && (
-                                                    <FromLink
-                                                      className="nx-icon-link"
-                                                      to={historyUrl(g.source, repo.repoId)}
-                                                      onClick={(e) => e.stopPropagation()}
-                                                      title={verifyInfo.title}
-                                                    >
-                                                      <StatusBadge kind={verifyInfo.badge}>{"⚠"}</StatusBadge>
-                                                    </FromLink>
-                                                  )}
-                                                </span>
-                                              )}
-                                            </td>
-                                            <td>{scheduledLabel}</td>
-                                            <td className="end">
-                                              <SourceActions
-                                                status={s}
-                                                source={g.source}
-                                                repoID={repo.repoId}
-                                                repoName={repoLabel(repo)}
-                                                base2={base2}
-                                                onStart={(src, id) => act(() => startSnapshot(src, id), "Not started")}
-                                                onCancel={(src, id) =>
-                                                  act(() => cancelSnapshot(src, id), "Not cancelled")
-                                                }
-                                                onVerify={(status, repoID) => setVerifying([{ status, repoID }])}
-                                                onDelete={(source, repoId, repoName) =>
-                                                  setRemovingTarget({ source, repoId, repoName })
-                                                }
-                                                verifyRunning={(verified[s.lastSnapshot?.id]?.running?.length ?? 0) > 0}
-                                              />
-                                            </td>
-                                          </tr>
-                                        );
-                                      })}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              </td>
-                            </tr>
+                        <>
+                          {!srcVerif.data ? (
+                            <span className="nx-muted">{"—"}</span>
+                          ) : !sourceLastVerify ? (
+                            <span className="nx-muted">never</span>
+                          ) : (
+                            <DateTimeText value={sourceLastVerify.finishedAt} ago title={verifyTip(sourceLastVerify)} />
                           )}
-                        </React.Fragment>
+                        </>
                       );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                    },
+                  },
+                  {
+                    id: "actions",
+                    header: "Actions",
+                    align: "end",
+                    interactive: true,
+                    cell: (g) => (
+                      <span className="nx-inline">
+                        {g.repos.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            data-testid="snapshot-now-all"
+                            disabled={g.repos.some(
+                              (r) => r.status?.status === "PENDING" || r.status?.status === "UPLOADING",
+                            )}
+                            title={
+                              g.repos.length > 1 ? "Snapshot now on all " + g.repos.length + " targets" : "Snapshot now"
+                            }
+                            onClick={() => snapAllTargets(g)}
+                          >
+                            {g.repos.length > 1 ? "Snap all" : "Snap"}
+                          </Button>
+                        )}
+                        <Button
+                          as={Link}
+                          size="sm"
+                          variant="secondary"
+                          data-testid="view-history"
+                          to={historyUrl(g.source)}
+                        >
+                          History
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          data-testid="edit-assignment"
+                          onClick={() => setAssigning(g)}
+                        >
+                          Targets
+                        </Button>
+                        <Button size="sm" variant="danger" data-testid="delete-source" onClick={() => setDeleting(g)}>
+                          Delete source
+                        </Button>
+                      </span>
+                    ),
+                  },
+                ]}
+              />
             </>
           );
         }}

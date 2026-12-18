@@ -26,6 +26,7 @@ import {
   AddTargetDialog,
   ConfirmDialog,
   CountText,
+  DataTable,
   ErrorState,
   Field,
   Loaded,
@@ -156,7 +157,7 @@ function TargetName({ repo, onUpdated }) {
 
   if (!renaming) {
     return (
-      <div className="nx-row" style={{ alignItems: "center", gap: "0.35rem" }}>
+      <div className="nx-row nx-row-tight">
         <span className="fw-semibold">{repo.displayName}</span>
         <Button
           variant="secondary"
@@ -175,7 +176,7 @@ function TargetName({ repo, onUpdated }) {
 
   return (
     <div onClick={(e) => e.stopPropagation()}>
-      <InputGroup size="sm" style={{ maxWidth: "20rem" }}>
+      <InputGroup size="sm" className="nx-maxw-20">
         <TextInput
           autoFocus
           value={draft}
@@ -427,9 +428,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
       <tr data-testid="repository-row">
         <td>
           <TargetName repo={repo} onUpdated={onUpdated} />
-          <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
-            {repo.configFile}
-          </div>
+          <div className="nx-subtext">{repo.configFile}</div>
         </td>
         <td>
           <span className="nx-badge error" data-testid="repo-health-badge">
@@ -460,9 +459,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
       <tr className={"nx-clickable" + (expanded ? " selected" : "")} onClick={onToggle} data-testid="repository-row">
         <td>
           <TargetName repo={repo} onUpdated={onUpdated} />
-          <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
-            {s.apiServerURL || s.storageLocation || s.username + "@" + s.hostname}
-          </div>
+          <div className="nx-subtext">{s.apiServerURL || s.storageLocation || s.username + "@" + s.hostname}</div>
         </td>
         <td>
           <span className={"nx-badge " + healthKind} data-testid="repo-health-badge">
@@ -470,7 +467,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
           </span>
         </td>
         <td className="end">
-          <div className="nx-row" style={{ justifyContent: "flex-end", gap: "0.35rem", flexWrap: "nowrap" }}>
+          <div className="nx-row nx-row-tight nx-row-end">
             {unaccountedSignificant && (
               <StatusBadge
                 kind="warning"
@@ -487,21 +484,15 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
             )}
             <SizeText bytes={sizeOnDisk} title={undefined} data-testid="size-on-disk" />
           </div>
-          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
-            {diskAge}
-          </div>
+          <div className="nx-subtext">{diskAge}</div>
         </td>
         <td className="end">
           <SizeText bytes={stats.data?.totalBytes} title={undefined} />
-          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
-            {snapshotAge}
-          </div>
+          <div className="nx-subtext">{snapshotAge}</div>
         </td>
         <td className="end">
           <SizeText bytes={pendingBytes} title={undefined} />
-          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
-            {pendingAge}
-          </div>
+          <div className="nx-subtext">{pendingAge}</div>
         </td>
         <td className="end" onClick={(e) => e.stopPropagation()}>
           <div className="nx-actions-row">
@@ -542,7 +533,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
                 {s.readonly && <Notice kind="warning">The repository is read-only.</Notice>}
                 <Field label="Description" error={!shown ? "A description is required." : undefined}>
                   {(id) => (
-                    <InputGroup style={{ maxWidth: "36rem" }}>
+                    <InputGroup className="nx-maxw-36">
                       <TextInput id={id} value={shown} isInvalid={!shown} onChange={(v) => setDescription(v)} />
                       <Button
                         variant="primary"
@@ -567,13 +558,13 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
                   }
                 >
                   {(id) => (
-                    <InputGroup size="sm" style={{ maxWidth: "20rem" }}>
+                    <InputGroup size="sm" className="nx-maxw-20">
                       <NumberField
                         id={id}
                         size="sm"
                         min={MIN_STALL_TIMEOUT_SECONDS}
                         max={MAX_STALL_TIMEOUT_SECONDS}
-                        style={{ width: "6rem" }}
+                        className="nx-w-6"
                         value={shownStallTimeout}
                         onChange={(n) => setStallTimeoutDraft(String(n))}
                         data-testid="stall-timeout-input"
@@ -604,40 +595,29 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
                     </InputGroup>
                   )}
                 </Field>
-                <table className="nx-table nx-table-compact" aria-label="repository details">
-                  <thead>
-                    <tr>
-                      <th>Setting</th>
-                      <th>Value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {repoFacts(s).map(([k, v]) => (
-                      <tr key={k}>
-                        <td>{k}</td>
-                        <td>
-                          <span className={k === "Config file" ? "nx-path" : undefined}>{v}</span>
-                        </td>
-                      </tr>
-                    ))}
-                    {stats.data && (
-                      <>
-                        <tr>
-                          <td>Logical size</td>
-                          <td>
-                            <SizeText bytes={stats.data.logicalBytes} />
-                          </td>
-                        </tr>
-                        <tr>
-                          <td>Content blobs</td>
-                          <td>
-                            <CountText n={stats.data.contentCount} />
-                          </td>
-                        </tr>
-                      </>
-                    )}
-                  </tbody>
-                </table>
+                <DataTable
+                  label="repository details"
+                  data={[
+                    ...repoFacts(s).map(([k, v]) => ({ k, v })),
+                    ...(stats.data
+                      ? [
+                          { k: "Logical size", v: <SizeText bytes={stats.data.logicalBytes} /> },
+                          { k: "Content blobs", v: <CountText n={stats.data.contentCount} /> },
+                        ]
+                      : []),
+                  ]}
+                  columns={[
+                    { id: "setting", header: "Setting", cell: (r) => r.k },
+                    {
+                      id: "value",
+                      header: "Value",
+                      cell: (r) => <span className={r.k === "Config file" ? "nx-path" : undefined}>{r.v}</span>,
+                    },
+                  ]}
+                  getRowId={(r) => r.k}
+                  paged={false}
+                  compact
+                />
               </div>
               <div>
                 <HealthDetail health={health} repoID={repo.id} />
@@ -736,19 +716,11 @@ export function Repository() {
                 <thead>
                   <tr>
                     <th>Target</th>
-                    <th style={{ width: "1%" }}>Status</th>
-                    <th className="end" style={{ width: "1%" }}>
-                      Disk Size
-                    </th>
-                    <th className="end" style={{ width: "1%" }}>
-                      Snapshot Size
-                    </th>
-                    <th className="end" style={{ width: "1%" }}>
-                      Pending Deletes
-                    </th>
-                    <th className="end" style={{ width: "1%" }}>
-                      Actions
-                    </th>
+                    <th className="shrink">Status</th>
+                    <th className="end shrink">Disk Size</th>
+                    <th className="end shrink">Snapshot Size</th>
+                    <th className="end shrink">Pending Deletes</th>
+                    <th className="end shrink">Actions</th>
                   </tr>
                 </thead>
                 <tbody>

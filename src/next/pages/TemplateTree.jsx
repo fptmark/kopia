@@ -8,7 +8,7 @@ import { SetsBadges } from "../policy/SetsBadges";
 import { rulesBucket, setSections } from "../policy/summary";
 import { loadAllSources, sourceString } from "../snapshots";
 import { loadTemplate, templateURL } from "../templates";
-import { Loaded, StatusBadge } from "../ui";
+import { DataTable, Loaded, StatusBadge } from "../ui";
 
 /**
  * The template hierarchy: the global template, then one group per source folder (its source template),
@@ -37,87 +37,105 @@ export function TemplateTree() {
 
   return (
     <Loaded state={state}>
-      {({ sources, repos, rules, globalPolicy, sourcePolicies, generated }) => (
-        <div className="nx-table-scroll">
-          <table className="nx-table w-100" data-testid="template-tree">
-            <thead>
-              <tr>
-                <th>Templates</th>
-                <th style={{ width: "10rem" }}>Level</th>
-                <th>Sets</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>
+      {({ sources, repos, rules, globalPolicy, sourcePolicies, generated }) => {
+        // one flat list: the global template, each source, and under an opened source its targets
+        const rows = [{ key: "global", kind: "global" }];
+        for (const { source, repos: assigned = [] } of sources) {
+          const id = sourceString(source);
+          rows.push({ key: id, kind: "source", source, id });
+          if (open[id]) {
+            for (const r of assigned) {
+              rows.push({ key: id + " " + r.repoId, kind: "pair", source, repoId: r.repoId });
+            }
+          }
+        }
+
+        const columns = [
+          {
+            id: "template",
+            header: "Templates",
+            cell: (row) => {
+              if (row.kind === "global") {
+                return (
                   <Link to={templateURL("global")} data-testid="template-global">
                     All sources
                   </Link>
-                </td>
-                <td>
-                  <StatusBadge kind="neutral">Global</StatusBadge>
-                </td>
-                <td>
-                  <SetsBadges
-                    sections={setSections(globalPolicy, rules, rulesBucket({ level: "global" }))}
-                    editorURL={(id) => templateURL("global", "", id)}
-                  />
-                </td>
-              </tr>
-              {sources.map(({ source, repos: assigned = [] }) => {
-                const id = sourceString(source);
-                return (
-                  <React.Fragment key={id}>
-                    <tr>
-                      <td>
-                        <button
-                          type="button"
-                          className="nx-tree-toggle"
-                          aria-expanded={!!open[id]}
-                          aria-label={(open[id] ? "Collapse " : "Expand ") + source.path}
-                          onClick={() => setOpen((o) => ({ ...o, [id]: !o[id] }))}
-                        >
-                          {open[id] ? "−" : "+"}
-                        </button>
-                        <Link to={templateURL("source", source.path)} className="nx-path">
-                          {source.path}
-                        </Link>
-                      </td>
-                      <td>
-                        <StatusBadge kind="info">Source</StatusBadge>
-                      </td>
-                      <td>
-                        <SetsBadges
-                          sections={setSections(
-                            sourcePolicies[source.path],
-                            rules,
-                            rulesBucket({ level: "source", source: source.path }),
-                          )}
-                          editorURL={(sid) => templateURL("source", source.path, sid)}
-                        />
-                      </td>
-                    </tr>
-                    {open[id] &&
-                      assigned.map((r) => (
-                        <tr key={r.repoId} data-testid="template-pair">
-                          <td className="nx-tree-child">
-                            <Link to={policyEditorURL(source, undefined, r.repoId)}>{repoNameIn(repos, r.repoId)}</Link>
-                          </td>
-                          <td className="nx-muted">
-                            {generated.has(r.repoId + " " + source.path)
-                              ? "from templates"
-                              : "not set up from templates"}
-                          </td>
-                          <td />
-                        </tr>
-                      ))}
-                  </React.Fragment>
                 );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+              }
+              if (row.kind === "source") {
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className="nx-tree-toggle"
+                      aria-expanded={!!open[row.id]}
+                      aria-label={(open[row.id] ? "Collapse " : "Expand ") + row.source.path}
+                      onClick={() => setOpen((o) => ({ ...o, [row.id]: !o[row.id] }))}
+                    >
+                      {open[row.id] ? "−" : "+"}
+                    </button>
+                    <Link to={templateURL("source", row.source.path)} className="nx-path">
+                      {row.source.path}
+                    </Link>
+                  </>
+                );
+              }
+              return (
+                <span className="nx-tree-child">
+                  <Link to={policyEditorURL(row.source, undefined, row.repoId)}>{repoNameIn(repos, row.repoId)}</Link>
+                </span>
+              );
+            },
+          },
+          {
+            id: "level",
+            header: "Level",
+            width: "10rem",
+            cell: (row) =>
+              row.kind === "global" ? (
+                <StatusBadge kind="neutral">Global</StatusBadge>
+              ) : row.kind === "source" ? (
+                <StatusBadge kind="info">Source</StatusBadge>
+              ) : (
+                <span className="nx-muted">
+                  {generated.has(row.repoId + " " + row.source.path) ? "from templates" : "not set up from templates"}
+                </span>
+              ),
+          },
+          {
+            id: "sets",
+            header: "Sets",
+            cell: (row) =>
+              row.kind === "global" ? (
+                <SetsBadges
+                  sections={setSections(globalPolicy, rules, rulesBucket({ level: "global" }))}
+                  editorURL={(id) => templateURL("global", "", id)}
+                />
+              ) : row.kind === "source" ? (
+                <SetsBadges
+                  sections={setSections(
+                    sourcePolicies[row.source.path],
+                    rules,
+                    rulesBucket({ level: "source", source: row.source.path }),
+                  )}
+                  editorURL={(id) => templateURL("source", row.source.path, id)}
+                />
+              ) : null,
+          },
+        ];
+
+        return (
+          <DataTable
+            label="template tree"
+            data={rows}
+            columns={columns}
+            getRowId={(r) => r.key}
+            rowProps={(r) => (r.kind === "pair" ? { "data-testid": "template-pair" } : {})}
+            paged={false}
+            emptyText="No templates."
+          />
+        );
+      }}
     </Loaded>
   );
 }

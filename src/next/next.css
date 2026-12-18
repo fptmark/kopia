@@ -292,6 +292,12 @@
   width: fit-content;
   max-width: 100%;
 }
+.nx-struck {
+  text-decoration: line-through;
+}
+.nx-warn-text {
+  color: var(--bs-warning-text-emphasis, #a66a00);
+}
 /* offsets a nested per-repo table from the left edge of its expand row's own shaded background, so it
    reads as content nested a level deeper, not merely as the same content floating in a wider box. A
    flat, generous value reads clearly at any viewport width -- aligning it to a parent column's measured
@@ -334,6 +340,10 @@
 .nx-table td.end,
 .nx-table th.end {
   text-align: right;
+}
+.nx-table td.center,
+.nx-table th.center {
+  text-align: center;
 }
 .nx-table td.check,
 .nx-table th.check {
@@ -1001,4 +1011,38 @@ a.nx-chip:hover {
 }
 .nx-provider-btn-icon {
   font-size: 1.4rem;
+}
+
+/* small shared pieces that used to be inline styles */
+.nx-subtext {
+  color: var(--nx-muted);
+  font-size: 0.8rem;
+}
+.nx-row-tight {
+  align-items: center;
+  gap: 0.35rem;
+}
+.nx-row-end {
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+}
+.nx-maxw-20 {
+  max-width: 20rem;
+}
+.nx-maxw-36 {
+  max-width: 36rem;
+}
+.nx-w-6 {
+  width: 6rem;
+}
+.nx-table th.shrink {
+  width: 1%;
+}
+.nx-w-auto {
+  width: auto;
+}
+.nx-eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.72rem;
 }
