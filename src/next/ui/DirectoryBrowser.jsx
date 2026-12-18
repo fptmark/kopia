@@ -6,9 +6,9 @@ import Button from "react-bootstrap/Button";
 import ListGroup from "react-bootstrap/ListGroup";
 import Modal from "react-bootstrap/Modal";
 import Spinner from "react-bootstrap/Spinner";
-import { errorMessage } from "../api";
 import { listDirectory } from "../paths";
-import { Notice } from "./Feedback";
+import { useAction, useNotice } from "../hooks";
+import { NoticeBar } from "./Feedback";
 
 /**
  * A folder picker that browses the server's own filesystem via /api/v1/paths/list, for use where
@@ -16,17 +16,13 @@ import { Notice } from "./Feedback";
  * e.g. the plain web build of the server's UI.
  */
 export function DirectoryBrowseDialog({ show, initialPath, onSelect, onClose }) {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const notice = useNotice();
+  const { busy: loading, run } = useAction(notice);
   const [listing, setListing] = useState(null);
 
   const load = (path) => {
-    setLoading(true);
-    setError(null);
-    listDirectory(path)
-      .then(setListing)
-      .catch((e) => setError(errorMessage(e)))
-      .finally(() => setLoading(false));
+    notice.clear();
+    run(() => listDirectory(path), { fail: "", then: setListing });
   };
 
   useEffect(() => {
@@ -45,11 +41,7 @@ export function DirectoryBrowseDialog({ show, initialPath, onSelect, onClose }) 
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        {error && (
-          <Notice kind="error">
-            {error}
-          </Notice>
-        )}
+        <NoticeBar notice={notice} />
         <div className="nx-dir-path">
           <Button
             size="sm"
@@ -67,9 +59,7 @@ export function DirectoryBrowseDialog({ show, initialPath, onSelect, onClose }) 
         ) : (
           listing && (
             <ListGroup style={{ maxHeight: "16rem", overflowY: "auto" }}>
-              {listing.entries.length === 0 && (
-                <ListGroup.Item disabled>No subdirectories here</ListGroup.Item>
-              )}
+              {listing.entries.length === 0 && <ListGroup.Item disabled>No subdirectories here</ListGroup.Item>}
               {listing.entries.map((e) => (
                 <ListGroup.Item key={e.path} action onClick={() => load(e.path)}>
                   <FontAwesomeIcon icon={faFolder} className="nx-lead-icon" />

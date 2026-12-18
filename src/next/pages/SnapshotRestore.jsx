@@ -2,10 +2,10 @@ import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import { Link, useLocation, useParams } from "react-router";
-import { errorMessage } from "../api";
 import { plural } from "../format";
 import { browseTrail, RESTORE_DEFAULTS, restoreRequest, startRestore } from "../browse";
 import { Field, FormSection, FromLink, Notice, Page, Panel, SwitchField } from "../ui";
+import { useAction, useNotice } from "../hooks";
 
 const SWITCHES = [
   ["incremental", "Skip previously restored files and symlinks"],
@@ -27,30 +27,29 @@ export function SnapshotRestore() {
   const trail = browseTrail(location.state, oid);
   const [form, setForm] = useState(RESTORE_DEFAULTS);
   const [started, setStarted] = useState([]);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
 
   const submit = (e) => {
     e.preventDefault();
     if (!form.destination.trim()) {
-      setError("Enter where to restore to.");
+      notice.error("Enter where to restore to.");
       return;
     }
     const dst = form.destination.trim();
     if (items.length && /\.(zip|tar)$/.test(dst)) {
-      setError("Zip and tar hold the whole folder. Untick the entries, or restore into a folder.");
+      notice.error("Zip and tar hold the whole folder. Untick the entries, or restore into a folder.");
       return;
     }
-    setBusy(true);
-    setError("");
+    notice.clear();
     const requests = items.length
       ? items.map((it) => restoreRequest(it.obj, { ...form, destination: dst.replace(/\/+$/, "") + "/" + it.name }))
       : [restoreRequest(oid, form)];
-    Promise.all(requests.map(startRestore))
-      .then((rs) => setStarted(rs.map((x) => x.id)))
-      .catch((err) => setError("Not started: " + errorMessage(err)))
-      .finally(() => setBusy(false));
+    run(() => Promise.all(requests.map(startRestore)), {
+      fail: "Not started",
+      then: (rs) => setStarted(rs.map((x) => x.id)),
+    });
   };
 
   if (started.length) {
@@ -82,7 +81,7 @@ export function SnapshotRestore() {
           <Field
             label={items.length ? "Destination folder" : "Destination"}
             help={items.length ? undefined : "A folder. End with .zip or .tar for one file."}
-            error={error}
+            error={notice.message?.text}
           >
             {(id) => (
               <Form.Control

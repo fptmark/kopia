@@ -1,14 +1,14 @@
 import React, { useCallback, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
 import { useLocation } from "react-router";
-import { api, errorMessage } from "../api";
-import { useLoad } from "../hooks";
+import { api } from "../api";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { cleanPolicy, setPath } from "../policy/helpers";
 import { PolicyFields } from "../policy/PolicyFields";
 import { loadRepos, repoNameIn } from "../repos";
 import { repoPath } from "../repository";
 import { loadTemplate, propagateTemplate, saveTemplate } from "../templates";
-import { ConfirmDialog, Loaded, Notice, Page, PathText } from "../ui";
+import { ConfirmDialog, Loaded, Notice, NoticeBar, Page, PathText } from "../ui";
 
 const TITLES = { global: "Global template", source: "Source template", target: "Target template" };
 
@@ -49,9 +49,9 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
   const [version, setVersion] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [targets, setTargets] = useState(data.targets);
-  const [busy, setBusy] = useState(false);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
   const [results, setResults] = useState(null);
-  const [error, setError] = useState("");
 
   const draft = useMemo(() => {
     try {
@@ -78,25 +78,21 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
 
   // ask again which pairs there are: one may have been added or removed since the page opened
   const ask = () => {
-    setError("");
+    notice.clear();
     setResults(null);
-    loadTemplate(level, pathKey).then(
-      (d) => {
+    run(() => loadTemplate(level, pathKey), {
+      fail: "",
+      then: (d) => {
         setTargets(d.targets);
         setConfirming(true);
       },
-      (e) => setError(errorMessage(e)),
-    );
+    });
   };
 
   const propagate = () => {
-    setBusy(true);
-    propagateTemplate(level, pathKey)
-      .then(setResults, (e) => setError("Not propagated: " + errorMessage(e)))
-      .finally(() => {
-        setBusy(false);
-        setConfirming(false);
-      });
+    run(() => propagateTemplate(level, pathKey), { fail: "Not propagated", then: setResults }).then(() =>
+      setConfirming(false),
+    );
   };
 
   return (
@@ -120,11 +116,7 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
         </Button>
       }
     >
-      {error && (
-        <Notice kind="error" onClose={() => setError("")}>
-          {error}
-        </Notice>
-      )}
+      <NoticeBar notice={notice} />
       {results && <Results results={results} repos={repos} onClose={() => setResults(null)} />}
       <PolicyFields
         key={version}

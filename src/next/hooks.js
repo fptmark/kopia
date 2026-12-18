@@ -93,7 +93,7 @@ export function useNotice() {
  *   const act = useAction(notice);
  *   act.run(() => removeRepo(id), { ok: "Removed.", fail: "Not removed", then: reload });
  * ok is the success text (or a function of the result; nothing is shown when it returns empty), fail the
- * prefix of the failure text ("Not removed: reason"), then runs after success. run resolves to true on
+ * prefix of the failure text ("Not removed: reason"; "" shows the bare reason), then runs after success. run resolves to true on
  * success and false on failure, so callers can chain; busy is true while it runs.
  */
 export function useAction(notice) {
@@ -114,7 +114,7 @@ export function useAction(notice) {
           return true;
         },
         (e) => {
-          noticeRef.current?.error(fail + ": " + errorMessage(e));
+          noticeRef.current?.error(fail ? fail + ": " + errorMessage(e) : errorMessage(e));
           return false;
         },
       )

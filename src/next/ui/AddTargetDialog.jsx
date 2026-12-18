@@ -19,12 +19,16 @@ import Modal from "react-bootstrap/Modal";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { supportedProviders } from "../../components/SetupRepository";
-import { errorMessage } from "../api";
-import { useLoad } from "../hooks";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { checkRepoExists, createTarget, repoAlgorithms } from "../repos";
-import { Notice } from "./Feedback";
+import { Notice, NoticeBar } from "./Feedback";
 import { Field } from "./Form";
-import { PROVIDER_DEFAULTS, ProviderConfigFields, normalizeProviderSettings, validateProviderFields } from "./ProviderConfigFields";
+import {
+  PROVIDER_DEFAULTS,
+  ProviderConfigFields,
+  normalizeProviderSettings,
+  validateProviderFields,
+} from "./ProviderConfigFields";
 import { TIP_DELAY } from "./Verification";
 
 // Neither this fork nor upstream Kopia ships real per-provider logos (upstream's own "providerIcon"
@@ -49,11 +53,13 @@ const PROVIDER_TOOLTIPS = {
     "A folder on this machine's disk, or a network share already mounted at the OS level (e.g. a NAS). " +
     "Kopia just needs the path -- no separate login happens here.",
   sftp: "Connects over SSH to a remote server -- the usual way to reach a NAS or server that isn't already mounted locally. Needs its own login.",
-  rclone: "Delegates to an already-configured rclone remote, giving access to anything rclone supports (Dropbox, OneDrive, and dozens more).",
+  rclone:
+    "Delegates to an already-configured rclone remote, giving access to anything rclone supports (Dropbox, OneDrive, and dozens more).",
   webdav: "Connects over the WebDAV protocol -- common on NAS devices and some cloud storage. Needs its own login.",
   _server:
     "Connects to another Kopia server acting as a gateway, instead of talking to storage directly -- useful for giving this client access without handing it real storage credentials.",
-  _token: "Paste a connection token (from `kopia repository status --show-connection-token`) instead of re-entering storage details and a password by hand.",
+  _token:
+    "Paste a connection token (from `kopia repository status --show-connection-token`) instead of re-entering storage details and a password by hand.",
 };
 
 /**
@@ -71,9 +77,9 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
   const [configErrors, setConfigErrors] = useState({});
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [verifying, setVerifying] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const notice = useNotice();
+  const { busy, run: submitRun } = useAction(notice);
+  const { busy: verifying, run: verifyRun } = useAction(notice);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [hash, setHash] = useState("");
   const [encryption, setEncryption] = useState("");
@@ -93,9 +99,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
       setConfigErrors({});
       setPassword("");
       setConfirmPassword("");
-      setVerifying(false);
-      setBusy(false);
-      setError(null);
+      notice.clear();
       setShowAdvanced(false);
       setHash("");
       setEncryption("");
@@ -118,10 +122,10 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
 
   const chooseProvider = (p) => {
     if (!displayName.trim()) {
-      setError("Enter a display name first.");
+      notice.error("Enter a display name first.");
       return;
     }
-    setError(null);
+    notice.clear();
     setProvider(p);
     setProviderSettings(PROVIDER_DEFAULTS[p] || {});
     setConfigErrors({});
@@ -140,32 +144,28 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
       return;
     }
     setConfigErrors({});
-    setError(null);
+    notice.clear();
 
     if (provider === "_token" || provider === "_server") {
       setStep("connect");
       return;
     }
 
-    setVerifying(true);
-    checkRepoExists({ type: provider, config: settings })
-      .then((exists) => setStep(exists ? "connect" : "create"))
-      .catch((e) => setError(errorMessage(e)))
-      .finally(() => setVerifying(false));
+    verifyRun(() => checkRepoExists({ type: provider, config: settings }), {
+      fail: "",
+      then: (exists) => setStep(exists ? "connect" : "create"),
+    });
   };
 
   const submit = (req) => {
-    setBusy(true);
-    setError(null);
-    createTarget({ displayName, clientOptions: { description: displayName }, ...req })
-      .then(() => {
+    notice.clear();
+    submitRun(() => createTarget({ displayName, clientOptions: { description: displayName }, ...req }), {
+      fail: "",
+      then: () => {
         onAdded();
         onClose();
-      })
-      .catch((e) => {
-        setError(errorMessage(e));
-        setBusy(false);
-      });
+      },
+    });
   };
 
   const submitConnect = () => {
@@ -180,7 +180,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
 
   const submitCreate = () => {
     if (password !== confirmPassword) {
-      setError("Passwords don't match.");
+      notice.error("Passwords don't match.");
       return;
     }
 
@@ -200,7 +200,12 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
     });
   };
 
-  const title = { type: "Add a target", config: "Storage configuration", create: "Create new repository", connect: "Connect to repository" }[step];
+  const title = {
+    type: "Add a target",
+    config: "Storage configuration",
+    create: "Create new repository",
+    connect: "Connect to repository",
+  }[step];
 
   return (
     <Modal show={show} onHide={onClose} size="lg" backdrop="static" keyboard={false}>
@@ -210,11 +215,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        {error && (
-          <Notice kind="error" onClose={() => setError(null)}>
-            {error}
-          </Notice>
-        )}
+        <NoticeBar notice={notice} />
 
         {step === "type" && (
           <>
@@ -264,13 +265,21 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
         )}
 
         {step === "config" && (
-          <ProviderConfigFields provider={provider} values={providerSettings} onChange={setProviderSettings} errors={configErrors} />
+          <ProviderConfigFields
+            provider={provider}
+            values={providerSettings}
+            onChange={setProviderSettings}
+            errors={configErrors}
+          />
         )}
 
         {step === "create" && (
           <>
             <p>This storage doesn&apos;t have a repository yet. Choose a password to create one.</p>
-            <Field label="Repository password" help="Used to encrypt the repository's contents. Optional -- leave blank to skip password protection.">
+            <Field
+              label="Repository password"
+              help="Used to encrypt the repository's contents. Optional -- leave blank to skip password protection."
+            >
               {(id) => (
                 <Form.Control
                   id={id}
@@ -392,27 +401,20 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
             <Button variant="secondary" onClick={() => setStep("config")}>
               Back
             </Button>
-            <Button
-              variant="primary"
-              onClick={submitCreate}
-              disabled={busy}
-              data-testid="add-target-submit"
-            >
+            <Button variant="primary" onClick={submitCreate} disabled={busy} data-testid="add-target-submit">
               {busy ? "Creating…" : "Create Target"}
             </Button>
           </>
         )}
         {step === "connect" && (
           <>
-            <Button variant="secondary" onClick={() => setStep(provider === "_token" || provider === "_server" ? "type" : "config")}>
+            <Button
+              variant="secondary"
+              onClick={() => setStep(provider === "_token" || provider === "_server" ? "type" : "config")}
+            >
               Back
             </Button>
-            <Button
-              variant="primary"
-              onClick={submitConnect}
-              disabled={busy}
-              data-testid="add-target-submit"
-            >
+            <Button variant="primary" onClick={submitConnect} disabled={busy} data-testid="add-target-submit">
               {busy ? "Adding…" : "Add Target"}
             </Button>
           </>

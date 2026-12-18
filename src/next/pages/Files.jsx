@@ -3,7 +3,6 @@ import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import ProgressBar from "react-bootstrap/ProgressBar";
 import Spinner from "react-bootstrap/Spinner";
-import { errorMessage } from "../api";
 import { formatDate, formatDateTime, formatCount } from "../format";
 import {
   availableRanges,
@@ -16,7 +15,7 @@ import {
   searchRange,
   startSearch,
 } from "../search";
-import { useLoad } from "../hooks";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { loadRulesStatus } from "../rules";
 import { sourcePathFromString } from "../snapshots";
 import {
@@ -27,6 +26,7 @@ import {
   FromLink,
   HandlingBadge,
   Notice,
+  NoticeBar,
   Page,
   Panel,
   PathText,
@@ -145,8 +145,8 @@ export function Files() {
     }
   });
   const [status, setStatus] = useState(null);
-  const [error, setError] = useState("");
-  const [starting, setStarting] = useState(false);
+  const notice = useNotice();
+  const { busy: starting, run } = useAction(notice);
 
   const availState = useLoad(loadSearchRange, []);
   const avail = availState.data ?? null;
@@ -193,16 +193,15 @@ export function Files() {
     if (!pattern.trim()) {
       return;
     }
-    setStarting(true);
-    setError("");
-    startSearch({ pattern, includeDirs, ...searchRange(rangeValue, from, to) })
-      .then((r) => {
+    notice.clear();
+    run(() => startSearch({ pattern, includeDirs, ...searchRange(rangeValue, from, to) }), {
+      fail: "Unable to start the search",
+      then: (r) => {
         remember(SEARCH_ID_KEY, r.id);
         setStatus(null);
         setSearchId(r.id);
-      })
-      .catch((err) => setError("Unable to start the search: " + errorMessage(err)))
-      .finally(() => setStarting(false));
+      },
+    });
   };
 
   const clear = () => {
@@ -416,7 +415,7 @@ export function Files() {
         </div>
       </div>
 
-      {error && <Notice kind="error">{error}</Notice>}
+      <NoticeBar notice={notice} />
 
       {status && p && (
         <div data-testid="search-progress">
