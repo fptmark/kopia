@@ -5,7 +5,7 @@ import { DataTable, Page } from "../ui";
 // Features added on top of upstream Kopia in this build.
 const CUSTOM_FEATURES = [
   "Snapshot history: logical size, what each snapshot added to the repository, compare two snapshots",
-  "Backup Rules: ordered Exclude/Include/Ignore-errors rules at Global, Source and per-Target levels",
+  "Backup Rules: ordered Exclude/Include/Ignore-errors rules at Global, Source and per-Target levels, under Policies",
   "Failed files dialog: ignore an error or exclude the file from the backup",
   "Files: find files and folders across snapshots, grouped by version",
   "Permanent task history, with the failed files of each snapshot",

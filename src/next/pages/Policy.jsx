@@ -28,11 +28,7 @@ function pathTrail(base, target, owner, isSourceRoot, repoID) {
   if (isSourceRoot || !owner) {
     return [...base, { label: target.path }];
   }
-  const rest = target.path
-    .slice(owner.path.length)
-    .replace(/^\/+/, "")
-    .split("/")
-    .filter(Boolean);
+  const rest = target.path.slice(owner.path.length).replace(/^\/+/, "").split("/").filter(Boolean);
   const crumbs = [{ label: owner.path, to: policyEditorURL(owner, undefined, repoID) }];
   rest.forEach((seg, i) => {
     const last = i === rest.length - 1;
@@ -62,9 +58,13 @@ export function Policy() {
   const isNewPick = location.search === "";
   const state = usePolicy(target, { enabled: !isNewPick, repoID });
   const sourcesState = useLoad(() => api.get(repoPath(repoID, "/api/v1/sources")).then((r) => r.data), [repoID]);
-  const algorithmsState = useLoad(() => api.get(repoPath(repoID, "/api/v1/repo/algorithms")).then((r) => r.data), [repoID], {
-    enabled: isNewPick,
-  });
+  const algorithmsState = useLoad(
+    () => api.get(repoPath(repoID, "/api/v1/repo/algorithms")).then((r) => r.data),
+    [repoID],
+    {
+      enabled: isNewPick,
+    },
+  );
 
   const [draftPolicy, setDraftPolicy] = useState({});
   const draftChange = useCallback((path, value) => setDraftPolicy((p) => setPath(p, path, value)), []);
@@ -98,8 +98,12 @@ export function Policy() {
   // one concrete target to show, so fall back to the source's sole assigned repo when there's exactly one --
   // an explicit ?repo= (from the Sources page's own per-repo row) always wins when present.
   const allSourcesState = useLoad(loadAllSources, [], { enabled: isSourceRoot && !repoID });
-  const soleRepoID = allSourcesState.data?.sources?.find((s) => s.source.path === target.path)?.repos;
-  const rulesRepoID = repoID || (soleRepoID?.length === 1 ? soleRepoID[0].repoId : undefined);
+  const assigned = allSourcesState.data?.sources?.find((s) => s.source.path === target.path)?.repos;
+  // with no ?repo= the page shows the default target's policy, so that target's rules belong beside it
+  const rulesRepoID =
+    repoID ||
+    assigned?.find((r) => r.repoId === "default")?.repoId ||
+    (assigned?.length === 1 ? assigned[0].repoId : undefined);
 
   const base = [{ label: "Policies", to: "/policies" }];
   const trail = isNewPick
@@ -231,8 +235,8 @@ export function Policy() {
           </Modal.Title>
         </Modal.Header>
         <Modal.Body>
-          This policy has no snapshot schedule configured -- nothing will back up automatically until one is
-          set (a manual schedule is fine too, if that's the intent).
+          This policy has no snapshot schedule configured -- nothing will back up automatically until one is set (a
+          manual schedule is fine too, if that's the intent).
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={() => navigate(-1)}>

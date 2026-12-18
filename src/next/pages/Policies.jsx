@@ -8,6 +8,7 @@ import { api } from "../api";
 import { useLoad } from "../hooks";
 import { SECTIONS } from "../policy/fields";
 import { TemplateTree } from "./TemplateTree";
+import { DriftNotice } from "../policy/Rules";
 import { hasValue } from "../policy/helpers";
 import { ownerName } from "../snapshots";
 import { CliCommand, DataTable, Loaded, Page, SearchBox, StatusBadge, Toolbar } from "../ui";
@@ -78,6 +79,7 @@ export function Policies() {
         </Button>
       }
     >
+      <DriftNotice />
       <TemplateTree />
       <h2 className="fs-5">Stored policies</h2>
       <Loaded state={state}>

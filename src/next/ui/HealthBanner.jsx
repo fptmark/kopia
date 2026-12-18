@@ -162,7 +162,7 @@ function actionFor(check, { onRun }) {
         ? { label: "Review files", to: historyUrl(check.sources[0], check.repoID) }
         : { label: "View sources", to: "/snapshots" };
     case "Exclusion rules match the policies":
-      return { label: "Open Backup Rules", to: "/exclusions" };
+      return { label: "Open Policies", to: "/policies" };
     default:
       return { label: "Run full check", run: onRun };
   }

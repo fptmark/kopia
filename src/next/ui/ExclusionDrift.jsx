@@ -68,9 +68,9 @@ function DriftTarget({ drift }) {
         patterns={drift.missing}
         byPattern={byPattern}
         forMissing
-        label="Missing from the policy (in Ignores, not applied):"
+        label="Missing from the policy (in the rules, not applied):"
       />
-      <PatternList patterns={drift.extra} byPattern={byPattern} label="Extra in the policy (not in Ignores):" />
+      <PatternList patterns={drift.extra} byPattern={byPattern} label="Extra in the policy (not in the rules):" />
     </li>
   );
 }

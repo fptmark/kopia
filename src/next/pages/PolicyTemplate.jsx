@@ -44,7 +44,7 @@ function Results({ results, repos, onClose }) {
   );
 }
 
-function Editor({ level, pathKey, data, repos, algorithms, onSaved }) {
+function Editor({ level, pathKey, data, repos, algorithms, section }) {
   const [policy, setPolicy] = useState(data.policy);
   const [original, setOriginal] = useState(() => JSON.stringify(cleanPolicy(data.policy)));
   // the schedule controls read their mode once, so discarding has to remount them
@@ -70,7 +70,6 @@ function Editor({ level, pathKey, data, repos, algorithms, onSaved }) {
     setResults(null);
     return saveTemplate(level, pathKey, sent).then(() => {
       setOriginal(JSON.stringify(sent));
-      onSaved?.();
     });
   };
 
@@ -131,6 +130,7 @@ function Editor({ level, pathKey, data, repos, algorithms, onSaved }) {
       {results && <Results results={results} repos={repos} onClose={() => setResults(null)} />}
       <PolicyFields
         key={version}
+        initialSection={section}
         target={{ host: "", userName: "", path: level === "source" ? pathKey : "" }}
         policyState={{ policy, change, resolved: null, algorithms }}
         template={{
@@ -201,6 +201,7 @@ export function PolicyTemplate() {
           data={data}
           repos={repos}
           algorithms={algorithms}
+          section={q.get("section") || undefined}
         />
       )}
     </Loaded>

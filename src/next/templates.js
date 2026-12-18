@@ -18,6 +18,11 @@ export function propagateTemplate(level, key = "") {
   return api.post("/api/v1/policy-templates/propagate", { level, key }).then((r) => r.data.results ?? []);
 }
 
-export function templateURL(level, key = "") {
-  return "/policies/template?level=" + level + (key ? "&key=" + encodeURIComponent(key) : "");
+export function templateURL(level, key = "", section = "") {
+  return (
+    "/policies/template?level=" +
+    level +
+    (key ? "&key=" + encodeURIComponent(key) : "") +
+    (section ? "&section=" + section : "")
+  );
 }

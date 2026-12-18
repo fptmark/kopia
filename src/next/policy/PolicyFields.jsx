@@ -3,13 +3,13 @@ import Form from "react-bootstrap/Form";
 import { DurationInput } from "../../components/DurationInput";
 import { formatDuration } from "../../utils/duration";
 import { formatDateTime } from "../format";
-import { TargetRulesPanel, TemplateRulesPanel } from "../pages/BackupRules";
+import { RulesPanel, TemplateRulesPanel } from "./Rules";
 import { NumberField, PathText, StatusBadge, TabNav } from "../ui";
 import { SECTIONS, SECTION_GROUPS } from "./fields";
 import { definedBy, getPath, hasValue, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
 
 // Synthetic group id for the Rules tab (see PolicyFields' rulesTarget prop) -- not a real SECTIONS entry,
-// since its content is TargetRulesPanel's rule list, not a table of policy-field rows.
+// since its content is RulesPanel's rule list, not a table of policy-field rows.
 const RULES_GROUP_ID = "rules";
 
 /** Whether a template can carry this setting: Generate and Propagate copy no others. */
@@ -464,10 +464,9 @@ function sectionHasValue(policy, section) {
  * All the settings of a policy, one section at a time. policyState is what usePolicy returns. hideSourceOnly
  * drops the tabs that only ever take effect for a source itself (Retention, Schedule, Upload) -- pass it for a
  * target that is a subfolder of a source, or not part of one at all. rulesTarget ({source, repoId,
- * upstreamLabel}), when given, adds a Rules tab backed by TargetRulesPanel -- the same Backup Rules editing
- * surface as the standalone Backup Rules page, reused here rather than reimplemented. Omit it for a policy
+ * upstreamLabel}), when given, adds a Rules tab with the source's Backup Rules on that target. Omit it for a policy
  * that isn't a specific, known (source, repo) pair (the global policy, a brand-new draft, a subfolder
- * override, or a source with an unresolved/ambiguous target) -- Backup Rules' Target bucket doesn't apply there.
+ * override, or a source with an unresolved/ambiguous target) -- a source-on-a-target's rules don't apply there.
  */
 export function PolicyFields({
   target,
@@ -528,7 +527,7 @@ export function PolicyFields({
         template ? (
           <TemplateRulesPanel level={template.level} source={template.source} repoId={template.repoId} />
         ) : (
-          <TargetRulesPanel
+          <RulesPanel
             source={rulesTarget.source}
             repoId={rulesTarget.repoId}
             upstreamLabel={rulesTarget.upstreamLabel}

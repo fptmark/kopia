@@ -56,8 +56,8 @@ describe("NextApp", () => {
   });
 
   it("shows the page of the address", async () => {
-    await renderAt("/exclusions");
-    await waitFor(() => expect(screen.getByTestId("page-BackupRules")).toBeInTheDocument());
+    await renderAt("/files");
+    await waitFor(() => expect(screen.getByTestId("page-Files")).toBeInTheDocument());
   });
 
   it("sends the front page to the snapshots", async () => {
@@ -73,6 +73,8 @@ describe("NextApp", () => {
       ["/snapshots/dir/k1/restore", "SnapshotRestore"],
       ["/snapshots/new", "SnapshotCreate"],
       ["/files", "Files"],
+      // the old Backup Rules address goes to where the rules are now
+      ["/exclusions", "Policies"],
       ["/policies", "Policies"],
       ["/policies/edit?path=%2Fa", "Policy"],
       ["/tasks", "Tasks"],
@@ -92,7 +94,7 @@ describe("NextApp", () => {
   it("has a tab for each page", async () => {
     await renderAt("/snapshots");
     await waitFor(() => expect(screen.getByTestId("page-Snapshots")).toBeInTheDocument());
-    for (const t of ["Sources", "Files", "Backup Rules", "Policies", "Tasks", "Targets", "Preferences", "About"]) {
+    for (const t of ["Sources", "Files", "Policies", "Tasks", "Targets", "Preferences", "About"]) {
       expect(screen.getByRole("link", { name: new RegExp("^" + t) })).toBeInTheDocument();
     }
     expect(screen.getByTestId("tab-snapshots")).toHaveClass("active");

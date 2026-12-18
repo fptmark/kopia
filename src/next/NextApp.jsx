@@ -9,7 +9,6 @@ import { TaskStatus } from "./tasks";
 import { HealthBanner } from "./ui";
 import { UIPreferenceProvider, UIPreferencesContext } from "../contexts/UIPreferencesContext";
 import { Spec } from "./pages/Spec";
-import { BackupRules } from "./pages/BackupRules";
 import { Snapshots } from "./pages/Snapshots";
 import { SnapshotHistory } from "./pages/SnapshotHistory";
 import { SnapshotDiff } from "./pages/SnapshotDiff";
@@ -32,7 +31,6 @@ setupApi();
 const TABS = [
   { to: "/snapshots", label: "Sources", needsRepo: true },
   { to: "/files", label: "Files", needsRepo: true },
-  { to: "/exclusions", label: "Backup Rules", needsRepo: true },
   { to: "/policies", label: "Policies", needsRepo: true },
   { to: "/tasks", label: "Tasks", needsRepo: true },
   { to: "/repo", label: "Targets" },
@@ -64,14 +62,13 @@ function Shell() {
   // against its own status elsewhere (the Targets column's chips, each per-target row), so there's
   // nothing accurate and non-redundant left to show in a single global slot.
   const refreshRepo = useCallback(() => {
-    Promise.all([
-      api.get("/api/v1/repo/status").catch(() => ({ data: {} })),
-      loadRepos().catch(() => []),
-    ]).then(([status, repos]) => {
-      const anyConnected = !!status.data.connected || repos.some((r) => r.connected);
-      setAnyRepoConnected(anyConnected);
-      setRepo({ connected: anyConnected });
-    });
+    Promise.all([api.get("/api/v1/repo/status").catch(() => ({ data: {} })), loadRepos().catch(() => [])]).then(
+      ([status, repos]) => {
+        const anyConnected = !!status.data.connected || repos.some((r) => r.connected);
+        setAnyRepoConnected(anyConnected);
+        setRepo({ connected: anyConnected });
+      },
+    );
   }, []);
 
   const refreshTasks = useCallback(() => {
@@ -146,7 +143,8 @@ const router = createBrowserRouter([
       { path: "snapshots", element: <Snapshots /> },
       { path: "snapshots/single-source", element: <SnapshotHistory /> },
       { path: "snapshots/diff", element: <SnapshotDiff /> },
-      { path: "exclusions", element: <BackupRules /> },
+      // Backup Rules now live in each policy's and template's Rules tab
+      { path: "exclusions", element: <Navigate to="/policies" replace /> },
       { path: "files", element: <Files /> },
       { path: "preferences", element: <Preferences /> },
       { path: "about", element: <About /> },

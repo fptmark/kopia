@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { FromLink } from "./FromLink";
 import { api, errorMessage } from "../api";
 import { addExclusions, coveredPaths, escapeLiteral } from "../exclusions";
+import { templateURL } from "../templates";
 import { addIgnoredError, EXPIRY_CHOICES, KIND_LABELS } from "../../utils/ignoredErrors";
 import { groupFailures } from "../failures";
 import { shortTaskError, taskErrorHint } from "../../utils/taskutil";
@@ -110,8 +111,8 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
         </Form.Select>
       </Form.Group>
       <div className="nx-help">
-        Ignored errors stay in the snapshot record, but no longer count as failures or cause alerts. Manage them on
-        the Backup Rules page.
+        Ignored errors stay in the snapshot record, but no longer count as failures or cause alerts. Manage them in the
+        source&apos;s template, under Policies.
       </div>
       {error && <Notice kind="error">{error}</Notice>}
     </ConfirmDialog>
@@ -306,7 +307,7 @@ export function FailedFilesDialog({ summ, onClose }) {
             <div className="nx-muted small" data-testid="ignored-count">
               {ignoredErrors.length} {ignoredErrors.length === 1 ? "error is" : "errors are"} ignored (they do not count
               as failures or cause alerts).{" "}
-              <Link to="/exclusions" onClick={onClose}>
+              <Link to={templateURL(summ.source ? "source" : "global", summ.source ?? "", "rules")} onClick={onClose}>
                 Manage ignored errors
               </Link>
             </div>

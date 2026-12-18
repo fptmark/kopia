@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
 import { RouterProvider, createMemoryRouter } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
-import { BackupRules } from "../../../src/next/pages/BackupRules";
+import { DriftNotice, RulesPanel, TemplateRulesPanel } from "../../../src/next/policy/Rules";
 
 vi.mock("axios");
 
@@ -14,28 +14,15 @@ const rule = (id, pattern, extra = {}) => ({ id, source: "", pattern, type: "exc
 const exclusions = (over = {}) => ({ imported: true, rules: [], removed: [], sources: [], drift: [], ...over });
 
 function serve(data) {
-  axios.get.mockImplementation((url) => {
-    if (url === "/api/v1/sources-all") {
-      return Promise.resolve({
-        data: {
-          sources: [
-            {
-              source: { userName: "me", host: "mac", path: "/Users/me" },
-              repos: [{ repoId: "default", displayName: "NAS" }],
-            },
-          ],
-        },
-      });
-    }
-    if (url === "/api/v1/exclusions/respect-upstream") {
-      return Promise.resolve({ data: { respectsUpstream: true } });
-    }
-    return Promise.resolve({ data: exclusions(data) });
-  });
+  axios.get.mockImplementation((url) =>
+    Promise.resolve({
+      data: url === "/api/v1/exclusions/respect-upstream" ? { respectsUpstream: true } : exclusions(data),
+    }),
+  );
 }
 
-const renderPage = () => {
-  const router = createMemoryRouter([{ path: "*", element: <BackupRules /> }]);
+const renderPage = (element = <TemplateRulesPanel level="global" source="" repoId="" />) => {
+  const router = createMemoryRouter([{ path: "*", element }]);
   return render(
     <UIPreferencesContext.Provider value={{ pageSize: 25, bytesStringBase2: false }}>
       <RouterProvider router={router} />
@@ -48,7 +35,7 @@ const shown = (pattern) => waitFor(() => expect(rowOf(pattern)).toBeInTheDocumen
 
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-describe("Backup Rules page", () => {
+describe("rules in a policy", () => {
   beforeEach(() => {
     axios.get.mockReset();
     axios.post.mockReset().mockResolvedValue({ data: {} });
@@ -74,16 +61,24 @@ describe("Backup Rules page", () => {
     expect(screen.queryByText("/only-here")).not.toBeInTheDocument();
   });
 
-  it("lists a source's own rules on the Source tab", async () => {
+  it("lists only a source's own rules in its template, with the switch for Global's", async () => {
     serve({
       rules: [rule("g1", "node_modules/"), rule("i1", "/Library/x", { type: "ignore", source: "/Users/me" })],
     });
-    renderPage();
-    await shown("node_modules/");
-
-    fireEvent.click(screen.getByTestId("tab-source"));
+    renderPage(<TemplateRulesPanel level="source" source="/Users/me" repoId="" />);
     await shown("/Library/x");
     expect(screen.queryByText("node_modules/")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Respect Global's rules")).toBeChecked();
+    expect(screen.queryByTestId("effective-rules")).not.toBeInTheDocument();
+  });
+
+  it("shows what is in effect for a source on a target", async () => {
+    serve({ rules: [rule("g1", "node_modules/"), rule("t1", "*.iso", { source: "/Users/me", repoId: "s3" })] });
+    renderPage(<RulesPanel source="/Users/me" repoId="s3" />);
+    await waitFor(() => expect(screen.getByTestId("effective-rules")).toBeInTheDocument());
+    const effective = within(screen.getByTestId("effective-rules"));
+    expect(effective.getByText("node_modules/")).toBeInTheDocument();
+    expect(effective.getByText("*.iso")).toBeInTheDocument();
   });
 
   it("adds an Exclude rule", async () => {
@@ -165,12 +160,17 @@ describe("Backup Rules page", () => {
     await waitFor(() => expect(axios.put).toHaveBeenCalledWith("/api/v1/exclusions/g2/move", { direction: "up" }));
   });
 
-  it("restores a removed rule", async () => {
-    serve({ removed: [rule("r1", "old.iso", { removedAt: "2026-10-22T10:00:00Z" })] });
+  it("restores a removed rule, listing only those removed from this bucket", async () => {
+    serve({
+      removed: [
+        rule("r1", "old.iso", { removedAt: "2026-10-22T10:00:00Z" }),
+        rule("r2", "other.iso", { source: "/Users/me", removedAt: "2026-10-22T10:00:00Z" }),
+      ],
+    });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId("tab-removed")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Removed rules (1)")).toBeInTheDocument());
+    expect(screen.queryByText("other.iso")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("tab-removed"));
     fireEvent.click(screen.getByText("Restore"));
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/exclusions/r1/restore", {}));
   });
@@ -180,7 +180,7 @@ describe("Backup Rules page", () => {
     axios.post.mockImplementation((url) =>
       Promise.resolve({ data: url === "/api/v1/exclusions/reconcile" ? { changes: [{}] } : { results: [] } }),
     );
-    renderPage();
+    renderPage(<DriftNotice />);
     await waitFor(() => expect(screen.getByText("Kopia does not follow these rules yet.")).toBeInTheDocument());
 
     fireEvent.click(screen.getByText("Fix"));
