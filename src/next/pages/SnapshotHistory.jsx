@@ -3,10 +3,9 @@ import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import { Link, useLocation, useNavigate } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
-import { errorMessage } from "../api";
 import { snapshotBrowse } from "../browse";
 import { formatDate, formatSizeChange } from "../format";
-import { useLoad } from "../hooks";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { loadRepos, repoNameIn } from "../repos";
 import {
   deleteSnapshots,
@@ -25,7 +24,7 @@ import {
   DateTimeText,
   Field,
   Loaded,
-  Notice,
+  NoticeBar,
   Page,
   Panel,
   SizeText,
@@ -72,12 +71,12 @@ export function SnapshotHistory() {
   const targetName = repoID ? repoNameIn(repos.data, repoID) : undefined;
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState({});
-  const [message, setMessage] = useState(null);
+  const notice = useNotice();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [alsoSource, setAlsoSource] = useState(false);
   const [edit, setEdit] = useState(null); // {type: "note" | "pin", snap, pin?}
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useAction(notice);
   const [failures, setFailures] = useState(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyFailed, setVerifyFailed] = useState(null);
@@ -97,71 +96,61 @@ export function SnapshotHistory() {
   const stored = (stats.data?.snapshots ?? []).reduce((n, s) => n + s.newBytes, 0);
   const chosen = snapshots.filter((s) => selected[s.id]);
 
-  const report = (kind, t) => setMessage({ kind, text: t });
   const afterChange = () => {
     setSelected({});
     state.reload();
   };
 
-  const remove = () => {
-    setBusy(true);
-    deleteSnapshots(
-      source,
-      chosen.map((s) => s.id),
-      alsoSource,
-      repoID,
-    )
-      .then(() => {
-        if (alsoSource) {
-          navigate("/snapshots");
-          return;
-        }
-        report(
-          "success",
+  const remove = () =>
+    run(
+      () =>
+        deleteSnapshots(
+          source,
+          chosen.map((s) => s.id),
+          alsoSource,
+          repoID,
+        ),
+      {
+        ok: () =>
+          !alsoSource &&
           `Deleted ${chosen.length} ${chosen.length === 1 ? "snapshot" : "snapshots"}. The space is freed when maintenance next runs.`,
-        );
-        afterChange();
-      })
-      .catch((e) => report("error", "Not deleted: " + errorMessage(e)))
-      .finally(() => {
-        setBusy(false);
-        setConfirmDelete(false);
-      });
-  };
+        fail: "Not deleted",
+        then: () => (alsoSource ? navigate("/snapshots") : afterChange()),
+      },
+    ).then(() => setConfirmDelete(false));
 
-  const saveEdit = (req) => {
-    setBusy(true);
-    editSnapshots(req, repoID)
-      .then(() => {
+  const saveEdit = (req) =>
+    run(() => editSnapshots(req, repoID), {
+      fail: "Not saved",
+      then: () => {
         setEdit(null);
         state.reload();
-      })
-      .catch((e) => report("error", "Not saved: " + errorMessage(e)))
-      .finally(() => setBusy(false));
-  };
+      },
+    });
 
-  const startVerify = (mode, percent) => {
-    setBusy(true);
-    verifySnapshots(
-      chosen.map((s) => s.id),
-      mode,
-      percent,
-      repoID,
-    )
-      .then((r) => {
-        const n = r.started.length;
-        report(
-          "success",
-          n
+  const startVerify = (mode, percent) =>
+    run(
+      () =>
+        verifySnapshots(
+          chosen.map((s) => s.id),
+          mode,
+          percent,
+          repoID,
+        ),
+      {
+        ok: (r) => {
+          const n = r.started.length;
+          return n
             ? `Verifying ${n} ${n === 1 ? "snapshot" : "snapshots"}, one at a time. Progress shows in the Verified column and on the Tasks page.`
-            : "Those verifications are already queued or running.",
-        );
-        setVerifying(false);
-        verif.reload();
-      })
-      .catch((e) => report("error", "Not started: " + errorMessage(e)))
-      .finally(() => setBusy(false));
-  };
+            : "Those verifications are already queued or running.";
+        },
+        fail: "Not started",
+        then: () => {
+          setVerifying(false);
+          verif.reload();
+        },
+      },
+    );
 
   const compare = () => {
     const [a, b] = [...chosen].sort((x, y) => new Date(x.startTime) - new Date(y.startTime));
@@ -299,11 +288,7 @@ export function SnapshotHistory() {
 
   return (
     <Page trail={[{ label: "Sources", to: "/snapshots" }, { label: source.path }]}>
-      {message && (
-        <Notice kind={message.kind} onClose={() => setMessage(null)}>
-          {message.text}
-        </Notice>
-      )}
+      <NoticeBar notice={notice} />
       <Loaded state={state}>
         {(d) => (
           <>

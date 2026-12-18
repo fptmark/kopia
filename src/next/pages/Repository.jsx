@@ -6,11 +6,11 @@ import Spinner from "react-bootstrap/Spinner";
 import { Link, useLocation } from "react-router";
 import { SetupRepository } from "../../components/SetupRepository";
 import { AppContext } from "../../contexts/AppContext";
-import { api, errorMessage } from "../api";
+import { api } from "../api";
 import { NextContext } from "../context";
 import { copyText, formatAgo, formatCount, formatDateTime } from "../format";
 import { failingChecks, loadHealth, runHealthCheck } from "../health";
-import { useLoad } from "../hooks";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { cancelTask, loadTaskLogs } from "../tasks";
 import {
   loadContentStats,
@@ -33,6 +33,7 @@ import {
   Loading,
   LogView,
   Notice,
+  NoticeBar,
   NumberField,
   Page,
   Panel,
@@ -125,13 +126,13 @@ function PencilGlyph() {
 function TargetName({ repo, onUpdated }) {
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(repo.displayName);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
 
   const start = (e) => {
     e.stopPropagation();
     setDraft(repo.displayName);
-    setError(null);
+    notice.clear();
     setRenaming(true);
   };
 
@@ -142,15 +143,14 @@ function TargetName({ repo, onUpdated }) {
 
   const save = (e) => {
     e.stopPropagation();
-    setBusy(true);
-    setError(null);
-    updateRepo(repo.id, draft)
-      .then(() => {
+    notice.clear();
+    run(() => updateRepo(repo.id, draft), {
+      fail: "",
+      then: () => {
         setRenaming(false);
         onUpdated();
-      })
-      .catch((e) => setError(errorMessage(e)))
-      .finally(() => setBusy(false));
+      },
+    });
   };
 
   if (!renaming) {
@@ -189,7 +189,7 @@ function TargetName({ repo, onUpdated }) {
           Cancel
         </Button>
       </InputGroup>
-      {error && <div className="nx-muted small text-danger">{error}</div>}
+      {notice.message && <div className="nx-muted small text-danger">{notice.message.text}</div>}
     </div>
   );
 }
@@ -240,19 +240,15 @@ function healthBadgeKind(status) {
  * be -- which, portaled to <body> for a Bootstrap Dropdown, had no reliable way to stay aligned under the
  * badge that opened it. */
 function HealthDetail({ health, repoID }) {
-  const [message, setMessage] = useState("");
+  const notice = useNotice();
+  const { run: runAction } = useAction(notice);
 
   const status = health.data ?? {};
   const s = status.state;
   const failing = failingChecks(status);
 
   const run = () =>
-    runHealthCheck(repoID)
-      .then(() => {
-        setMessage("Check started.");
-        health.refresh();
-      })
-      .catch((e) => setMessage("Failed: " + errorMessage(e)));
+    runAction(() => runHealthCheck(repoID), { ok: "Check started.", fail: "Failed", then: health.refresh });
 
   return (
     <div data-testid="repo-health-detail">
@@ -278,7 +274,7 @@ function HealthDetail({ health, repoID }) {
         </Button>
         {status.lastDeepRun && <span className="nx-muted small">full check {formatDateTime(status.lastDeepRun)}</span>}
       </div>
-      {message && <div className="nx-muted small">{message}</div>}
+      {notice.message && <div className="nx-muted small">{notice.message.text}</div>}
     </div>
   );
 }
@@ -331,25 +327,23 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
   const { kind: healthKind, label: healthLabel } = healthBadgeKind(health.data ?? {});
   const [description, setDescription] = useState(null);
   const [stallTimeoutDraft, setStallTimeoutDraft] = useState(null);
-  const [stallTimeoutBusy, setStallTimeoutBusy] = useState(false);
-  const [message, setMessage] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const notice = useNotice();
+  const { busy, run: runDescription } = useAction(notice);
+  const { busy: stallTimeoutBusy, run: runStallTimeout } = useAction(notice);
 
   const status = state.data;
   const shown = description ?? status?.description ?? "";
 
-  const saveDescription = () => {
-    setBusy(true);
-    setRepoDescription(shown, repo.id)
-      .then(() => {
-        setMessage({ kind: "success", text: "Description saved." });
+  const saveDescription = () =>
+    runDescription(() => setRepoDescription(shown, repo.id), {
+      ok: "Description saved.",
+      fail: "Not saved",
+      then: () => {
         setDescription(null);
         state.reload();
         shell.refreshRepo();
-      })
-      .catch((e) => setMessage({ kind: "error", text: "Not saved: " + errorMessage(e) }))
-      .finally(() => setBusy(false));
-  };
+      },
+    });
 
   // The field always shows a real, effective number -- repo.effectiveStallTimeoutSeconds, the storage-type
   // default when there's no explicit override -- never a blank/zero field, the same "show the real current
@@ -357,20 +351,15 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
   const shownStallTimeout = stallTimeoutDraft ?? String(repo.effectiveStallTimeoutSeconds);
   const hasOverride = repo.stallTimeoutSeconds > 0;
 
-  const saveStallTimeout = (seconds) => {
-    setStallTimeoutBusy(true);
-    updateRepoStallTimeout(repo.id, repo.displayName, seconds)
-      .then(() => {
-        setMessage({
-          kind: "success",
-          text: seconds === 0 ? "Back to the default for this storage type." : "Stall timeout saved.",
-        });
+  const saveStallTimeout = (seconds) =>
+    runStallTimeout(() => updateRepoStallTimeout(repo.id, repo.displayName, seconds), {
+      ok: seconds === 0 ? "Back to the default for this storage type." : "Stall timeout saved.",
+      fail: "Not saved",
+      then: () => {
         setStallTimeoutDraft(null);
         onUpdated();
-      })
-      .catch((e) => setMessage({ kind: "error", text: "Not saved: " + errorMessage(e) }))
-      .finally(() => setStallTimeoutBusy(false));
-  };
+      },
+    });
 
   const rescanStorage = () =>
     refreshStorageUsage(repo.id).then(() => {
@@ -460,12 +449,10 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
 
   return (
     <>
-      {message && (
+      {notice.message && (
         <tr>
           <td colSpan={6}>
-            <Notice kind={message.kind} onClose={() => setMessage(null)}>
-              {message.text}
-            </Notice>
+            <NoticeBar notice={notice} />
           </td>
         </tr>
       )}
@@ -704,23 +691,21 @@ export function Repository() {
     // default repository already expanded to its health detail, via ?health=1
     new URLSearchParams(location.search).get("health") === "1" ? "default" : null,
   );
-  const [message, setMessage] = useState(null);
+  const notice = useNotice();
+  const { busy: removeBusy, run: runRemove } = useAction(notice);
   const [adding, setAdding] = useState(false);
   const [removeTarget, setRemoveTarget] = useState(null);
-  const [removeBusy, setRemoveBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
-  const confirmRemove = () => {
-    setRemoveBusy(true);
-    removeRepo(removeTarget.id)
-      .then(() => {
+  const confirmRemove = () =>
+    runRemove(() => removeRepo(removeTarget.id), {
+      fail: "Not removed",
+      then: () => {
         setRemoveTarget(null);
         repos.reload();
         shell.refreshRepo();
-      })
-      .catch((e) => setMessage({ kind: "error", text: "Not removed: " + errorMessage(e) }))
-      .finally(() => setRemoveBusy(false));
-  };
+      },
+    });
 
   // the old setup wizard calls this when it has connected -- only reachable with an empty registry, since
   // every other target is added through the Add Target dialog above instead
@@ -742,11 +727,7 @@ export function Repository() {
         </Button>
       }
     >
-      {message && (
-        <Notice kind={message.kind} onClose={() => setMessage(null)}>
-          {message.text}
-        </Notice>
-      )}
+      <NoticeBar notice={notice} />
       <Loaded state={repos}>
         {(list) =>
           list.length === 0 ? (
