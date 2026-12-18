@@ -1,10 +1,9 @@
 import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import { Link, useLocation, useParams } from "react-router";
 import { plural } from "../format";
 import { browseTrail, RESTORE_DEFAULTS, restoreRequest, startRestore } from "../browse";
-import { Field, FormSection, FromLink, Notice, Page, Panel, SwitchField, TextInput } from "../ui";
+import { Field, FormBox, FormSection, FromLink, Notice, Page, Panel, SwitchField, TextInput } from "../ui";
 import { useAction, useNotice } from "../hooks";
 
 const SWITCHES = [
@@ -76,7 +75,7 @@ export function SnapshotRestore() {
       trail={trail}
       subtitle={items.length ? plural(items.length, "item") + " selected" : undefined}
     >
-      <Form onSubmit={submit}>
+      <FormBox onSubmit={submit}>
         <Panel>
           <Field
             label={items.length ? "Destination folder" : "Destination"}
@@ -142,7 +141,7 @@ export function SnapshotRestore() {
         <Button variant="primary" type="submit" disabled={busy} data-testid="submit-button">
           Begin restore
         </Button>
-      </Form>
+      </FormBox>
     </Page>
   );
 }

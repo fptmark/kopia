@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import ProgressBar from "react-bootstrap/ProgressBar";
 import { formatDate, formatDateTime, formatCount } from "../format";
 import {
@@ -24,6 +23,7 @@ import {
   DataTable,
   EmptyState,
   Field,
+  FormBox,
   FromLink,
   HandlingBadge,
   Notice,
@@ -298,7 +298,7 @@ export function Files() {
       <div className="nx-columns">
         <div>
           <Panel title="Search">
-            <Form onSubmit={start} data-testid="search-form">
+            <FormBox onSubmit={start} data-testid="search-form">
               <Field label="File or folder name">
                 {(id) => (
                   <TextInput
@@ -393,7 +393,7 @@ export function Files() {
                   <li>&quot;In snapshots&quot; is the first and last snapshot date that contains that version.</li>
                 </ul>
               </details>
-            </Form>
+            </FormBox>
           </Panel>
         </div>
         <div>

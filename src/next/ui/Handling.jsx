@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import Form from "react-bootstrap/Form";
 import { useAction, useNotice } from "../hooks";
 import { addExclusions, escapeLiteral, removeExclusion } from "../exclusions";
 import { addIgnoredError, removeIgnoredError } from "../../utils/ignoredErrors";
@@ -7,7 +6,7 @@ import { IgnoreFields } from "./IgnoreFields";
 import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice, NoticeBar } from "./Feedback";
-import { Check, TextInput } from "./Form";
+import { Check, Field, FieldRow, TextInput } from "./Form";
 
 /** path relative to source, no leading or trailing slash. */
 function relativePath(source, path) {
@@ -152,7 +151,7 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
       <div>
         <PathText dir={isDir}>{path}</PathText>
       </div>
-      <Form.Group className="nx-row" role="radiogroup" aria-label="Handling">
+      <FieldRow role="radiogroup" aria-label="Handling">
         <Check
           type="radio"
           name="handling-choice"
@@ -177,12 +176,11 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
           checked={choice === "ign"}
           onChange={() => setChoice("ign")}
         />
-      </Form.Group>
+      </FieldRow>
       {(choice === "excl" || choice === "ign") && (
-        <Form.Group>
-          <Form.Label>Pattern</Form.Label>
+        <Field label="Pattern">
           <TextInput size="sm" aria-label="Pattern" value={pattern} onChange={(v) => setPattern(v)} />
-        </Form.Group>
+        </Field>
       )}
       {choice === "ign" && <IgnoreFields kind={kind} onKind={setKind} days={days} onDays={setDays} />}
       {blocked && (

@@ -1,7 +1,6 @@
 import React from "react";
-import Form from "react-bootstrap/Form";
 import { EXPIRY_CHOICES, KIND_LABELS } from "../../utils/ignoredErrors";
-import { Select } from "./Form";
+import { FieldRow, InlineLabel, Select } from "./Form";
 
 /** Which kind of error an Ignore-errors rule covers (any kind, or one of the known ones). */
 export function ErrorKindSelect({ kind, onChange }) {
@@ -34,15 +33,15 @@ export function IgnoreForSelect({ days, onChange }) {
 /** "Error kind [..] Ignore for [..]": the options of an Ignore-errors rule, labelled, in one row. */
 export function IgnoreFields({ kind, onKind, days, onDays }) {
   return (
-    <Form.Group className="nx-row">
+    <FieldRow>
       {onKind && (
         <>
-          <Form.Label>Error kind</Form.Label>
+          <InlineLabel>Error kind</InlineLabel>
           <ErrorKindSelect kind={kind} onChange={onKind} />
         </>
       )}
-      <Form.Label>Ignore for</Form.Label>
+      <InlineLabel>Ignore for</InlineLabel>
       <IgnoreForSelect days={days} onChange={onDays} />
-    </Form.Group>
+    </FieldRow>
   );
 }

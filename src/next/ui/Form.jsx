@@ -33,6 +33,35 @@ export function Field({ label, help, error, required, children, className = "" }
   );
 }
 
+/** A <form>: submitting runs onSubmit without reloading the page. */
+export function FormBox({ onSubmit, children, ...rest }) {
+  return (
+    <Form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit?.(e);
+      }}
+      {...rest}
+    >
+      {children}
+    </Form>
+  );
+}
+
+/** Controls side by side on one line, each optionally led by an <InlineLabel>. */
+export function FieldRow({ children, ...rest }) {
+  return (
+    <Form.Group className="nx-row" {...rest}>
+      {children}
+    </Form.Group>
+  );
+}
+
+/** The label of a control that sits in a FieldRow. */
+export function InlineLabel({ children, ...rest }) {
+  return <Form.Label {...rest}>{children}</Form.Label>;
+}
+
 /** A text box (any <input> type, or as="textarea"). onChange gets the new value, not the event. */
 export function TextInput({ onChange, ...rest }) {
   return <Form.Control onChange={(e) => onChange?.(e.target.value)} {...rest} />;

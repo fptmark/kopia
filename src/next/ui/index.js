@@ -7,7 +7,18 @@ export { StatusBadge, Chip, ChipHint, Muted, SizeText, CountText, DateTimeText, 
 export { Dialog } from "./Dialog";
 export { ConfirmDialog } from "./ConfirmDialog";
 export { TypedKeepDeleteDialog } from "./TypedKeepDeleteDialog";
-export { Field, SwitchField, FormSection, NumberField, TextInput, Select, Check } from "./Form";
+export {
+  Field,
+  FieldRow,
+  FormBox,
+  InlineLabel,
+  SwitchField,
+  FormSection,
+  NumberField,
+  TextInput,
+  Select,
+  Check,
+} from "./Form";
 export { TabNav } from "./TabNav";
 export { SearchBox } from "./SearchBox";
 export { DataTable } from "./DataTable";

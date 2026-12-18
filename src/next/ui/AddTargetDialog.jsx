@@ -14,7 +14,6 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import React, { useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Collapse from "react-bootstrap/Collapse";
-import Form from "react-bootstrap/Form";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { supportedProviders } from "../../components/SetupRepository";
@@ -268,8 +267,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
               />
             )}
           </Field>
-          <div className="nx-field">
-            <Form.Label className="form-label">Storage type</Form.Label>
+          <Field label="Storage type">
             <div className="nx-provider-grid">
               {supportedProviders.map((p) => {
                 const button = (
@@ -293,7 +291,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
                 );
               })}
             </div>
-          </div>
+          </Field>
         </>
       )}
 

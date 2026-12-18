@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import { Link } from "react-router";
 import { FromLink } from "./FromLink";
 import { api } from "../api";
@@ -14,7 +13,7 @@ import { shortTaskError, taskErrorHint } from "../../utils/taskutil";
 import { Muted, PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice, NoticeBar } from "./Feedback";
-import { Check } from "./Form";
+import { Check, Field } from "./Form";
 import { Dialog } from "./Dialog";
 
 /** The anchored, house-syntax pattern for one exact path under a source (folder adds a trailing slash),
@@ -80,7 +79,7 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
       <div>
         <PathText>{target.path || source}</PathText>
       </div>
-      <Form.Group>
+      <Field>
         {choices.map((c) => (
           <Check
             key={c.id}
@@ -92,7 +91,7 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
             onChange={() => setChoice(c.id)}
           />
         ))}
-      </Form.Group>
+      </Field>
       <IgnoreFields days={days} onDays={setDays} />
       <div className="nx-help">
         Ignored errors stay in the snapshot record, but no longer count as failures or cause alerts. Manage them in the

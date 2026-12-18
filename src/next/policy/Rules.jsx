@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import { useAction, useLoad, useNotice } from "../hooks";
 import {
   describePattern,
@@ -24,6 +23,9 @@ import {
   DateTimeText,
   ErrorKindSelect,
   ExclusionDriftList,
+  Field,
+  FieldRow,
+  FormBox,
   IgnoreFields,
   IgnoreForSelect,
   Loaded,
@@ -193,7 +195,7 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
   };
 
   return (
-    <Form onSubmit={add} className="nx-row">
+    <FormBox onSubmit={add} className="nx-row">
       <Select size="sm" className="nx-w-auto" aria-label="Type" value={type} onChange={(v) => setType(v)}>
         <option value="exclude">Exclude</option>
         <option value="include">Include</option>
@@ -221,7 +223,7 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
           <PatternKind pattern={patterns[0]} />
         </span>
       )}
-    </Form>
+    </FormBox>
   );
 }
 
@@ -265,7 +267,7 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
       onConfirm={save}
     >
       {!isIgnore && (
-        <Form.Group className="nx-row">
+        <FieldRow>
           <Check
             inline
             type="radio"
@@ -284,12 +286,11 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
             checked={type === "include"}
             onChange={() => setType("include")}
           />
-        </Form.Group>
+        </FieldRow>
       )}
-      <Form.Group>
-        <Form.Label>Pattern</Form.Label>
+      <Field label="Pattern">
         <TextInput size="sm" aria-label="Pattern" value={pattern} onChange={(v) => setPattern(v)} />
-      </Form.Group>
+      </Field>
       {trimmed && (
         <div className="nx-help">
           <PatternKind pattern={trimmed} />
