@@ -1,6 +1,5 @@
 import React, { use, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import { Link, useLocation, useNavigate } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { snapshotBrowse } from "../browse";
@@ -18,6 +17,7 @@ import {
 } from "../snapshots";
 import { taskDuration } from "../tasks";
 import {
+  Check,
   ConfirmDialog,
   CountText,
   DataTable,
@@ -31,6 +31,7 @@ import {
   Stat,
   Stats,
   StatusBadge,
+  TextInput,
   Toolbar,
 } from "../ui";
 import { FailedBadge, FailedFilesDialog, VerifiedCell, VerifyDialog, VerifyFailuresDialog } from "../ui";
@@ -352,13 +353,13 @@ export function SnapshotHistory() {
               </Toolbar.Group>
               {(d.unfilteredCount !== d.uniqueCount || showAll) && (
                 <Toolbar.Group center>
-                  <Form.Check
+                  <Check
                     type="checkbox"
                     id="show-identical"
                     label={`Show duplicate snapshots (${d.unfilteredCount - d.uniqueCount})`}
                     checked={showAll}
                     disabled={d.unfilteredCount === d.uniqueCount && !showAll}
-                    onChange={(e) => setShowAll(e.target.checked)}
+                    onChange={(v) => setShowAll(v)}
                   />
                 </Toolbar.Group>
               )}
@@ -415,12 +416,12 @@ export function SnapshotHistory() {
           </p>
         )}
         {chosen.length > 0 && chosen.length === snapshots.length && (
-          <Form.Check
+          <Check
             type="checkbox"
             id="also-source"
             label="Also remove this folder and its policy."
             checked={alsoSource}
-            onChange={(e) => setAlsoSource(e.target.checked)}
+            onChange={(v) => setAlsoSource(v)}
           />
         )}
       </ConfirmDialog>
@@ -435,9 +436,7 @@ export function SnapshotHistory() {
         onConfirm={() => saveEdit({ snapshots: [edit.snap.id], description: text })}
       >
         <Field label="Note">
-          {(id) => (
-            <Form.Control id={id} as="textarea" rows={3} value={text} onChange={(e) => setText(e.target.value)} />
-          )}
+          {(id) => <TextInput id={id} as="textarea" rows={3} value={text} onChange={(v) => setText(v)} />}
         </Field>
       </ConfirmDialog>
 
@@ -453,7 +452,7 @@ export function SnapshotHistory() {
         }
       >
         <Field label="Name of the pin" help="Never expires.">
-          {(id) => <Form.Control id={id} value={text} onChange={(e) => setText(e.target.value)} />}
+          {(id) => <TextInput id={id} value={text} onChange={(v) => setText(v)} />}
         </Field>
         {edit?.pin && (
           <Button

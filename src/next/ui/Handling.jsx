@@ -6,6 +6,7 @@ import { addIgnoredError, EXPIRY_CHOICES, KIND_LABELS, removeIgnoredError } from
 import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice, NoticeBar } from "./Feedback";
+import { Check, Select, TextInput } from "./Form";
 
 /** path relative to source, no leading or trailing slash. */
 function relativePath(source, path) {
@@ -151,7 +152,7 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
         <PathText dir={isDir}>{path}</PathText>
       </div>
       <Form.Group className="nx-row" role="radiogroup" aria-label="Handling">
-        <Form.Check
+        <Check
           type="radio"
           name="handling-choice"
           id="handling-none"
@@ -159,7 +160,7 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
           checked={choice === "none"}
           onChange={() => setChoice("none")}
         />
-        <Form.Check
+        <Check
           type="radio"
           name="handling-choice"
           id="handling-excl"
@@ -167,7 +168,7 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
           checked={choice === "excl"}
           onChange={() => setChoice("excl")}
         />
-        <Form.Check
+        <Check
           type="radio"
           name="handling-choice"
           id="handling-ign"
@@ -179,40 +180,34 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
       {(choice === "excl" || choice === "ign") && (
         <Form.Group>
           <Form.Label>Pattern</Form.Label>
-          <Form.Control size="sm" aria-label="Pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} />
+          <TextInput size="sm" aria-label="Pattern" value={pattern} onChange={(v) => setPattern(v)} />
         </Form.Group>
       )}
       {choice === "ign" && (
         <Form.Group className="nx-row">
           <Form.Label>Error kind</Form.Label>
-          <Form.Select
-            size="sm"
-            style={{ width: "auto" }}
-            aria-label="Error kind"
-            value={kind}
-            onChange={(e) => setKind(e.target.value)}
-          >
+          <Select size="sm" style={{ width: "auto" }} aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
             <option value="">any kind</option>
             {Object.keys(KIND_LABELS).map((k) => (
               <option key={k} value={k}>
                 {KIND_LABELS[k]}
               </option>
             ))}
-          </Form.Select>
+          </Select>
           <Form.Label>Ignore for</Form.Label>
-          <Form.Select
+          <Select
             size="sm"
             style={{ width: "auto" }}
             aria-label="Ignore for"
             value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
+            onChange={(v) => setDays(Number(v))}
           >
             {EXPIRY_CHOICES.map((c) => (
               <option key={c.days} value={c.days}>
                 {c.label}
               </option>
             ))}
-          </Form.Select>
+          </Select>
         </Form.Group>
       )}
       {blocked && (

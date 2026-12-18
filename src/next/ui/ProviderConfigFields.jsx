@@ -2,11 +2,10 @@ import { faFolderOpen } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import { errorMessage } from "../api";
 import { createS3Bucket } from "../repos";
 import { DirectoryBrowseButton } from "./DirectoryBrowser";
-import { Field, NumberField, SwitchField } from "./Form";
+import { Field, NumberField, SwitchField, TextInput } from "./Form";
 
 function hasExactlyOneOf(values, names) {
   return names.filter((n) => values[n]).length === 1;
@@ -224,11 +223,11 @@ export function ProviderConfigFields({ provider, values, onChange, errors }) {
               if (f.type === "directory") {
                 return (
                   <div className="nx-row">
-                    <Form.Control
+                    <TextInput
                       id={id}
                       value={values[f.name] || ""}
                       isInvalid={!!errors?.[f.name]}
-                      onChange={(e) => set(f.name, e.target.value)}
+                      onChange={(v) => set(f.name, v)}
                       data-testid={testId}
                     />
                     {window.kopiaUI ? (
@@ -258,14 +257,14 @@ export function ProviderConfigFields({ provider, values, onChange, errors }) {
               }
 
               return (
-                <Form.Control
+                <TextInput
                   id={id}
                   as={f.type === "textarea" ? "textarea" : undefined}
                   rows={f.type === "textarea" ? 5 : undefined}
                   type={f.type === "password" ? "password" : "text"}
                   value={values[f.name] ?? ""}
                   isInvalid={!!errors?.[f.name]}
-                  onChange={(e) => set(f.name, e.target.value)}
+                  onChange={(v) => set(f.name, v)}
                   data-testid={testId}
                 />
               );

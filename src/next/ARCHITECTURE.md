@@ -19,16 +19,16 @@ wiring only; behaviour that more than one page could want lives below it.
 
 ## Known duplicated behaviour still to consolidate (counts of hand-built sites, 2026-12-18)
 
-| Behaviour | Sites | Target |
-|---|---|---|
-| Run an async action: busy flag, "Not x: reason" error, success notice, reload | 24 `.finally(` | one `useAction` hook + `ActionNotice` |
-| Inline notice with its own `message` state | 55 `<Notice`, 11 message states | the same hook |
-| Form controls built from react-bootstrap directly | 46 `Form.Select`, 65 `Form.Control/Check` | `ui/Form` Field/SelectField/TextField/CheckField |
-| Dialog open/closed `useState` flags | 112 | `useDialog()` or a `<DialogHost>` per page |
-| Hand-written tables | 8 `<table` (Repository, Snapshots, TemplateTree, Rules) | `DataTable` (add a compact/plain mode) |
-| Raw react-bootstrap `Modal` | 9 files | `ConfirmDialog` / one `Dialog` base |
-| Polling (`refreshMs`) | 25 | a named refresh policy in `hooks.js` |
-| Inline `style={{...}}` that a shared component should own | Repository 16, Rules 12 | css class or prop on the shared component |
-| Level/scope labels and badges (Global, Source, Target) | TemplateTree, PolicyTemplate, Rules, Policies | one `LevelBadge` / `levelLabel` |
+| Behaviour                                                                     | Sites                                                   | Target                                           |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------ |
+| Run an async action: busy flag, "Not x: reason" error, success notice, reload | 24 `.finally(`                                          | one `useAction` hook + `ActionNotice`            |
+| Inline notice with its own `message` state                                    | 55 `<Notice`, 11 message states                         | the same hook                                    |
+| Form controls built from react-bootstrap directly                             | 46 `Form.Select`, 65 `Form.Control/Check`               | `ui/Form` Field/SelectField/TextField/CheckField |
+| Dialog open/closed `useState` flags                                           | 112                                                     | `useDialog()` or a `<DialogHost>` per page       |
+| Hand-written tables                                                           | 8 `<table` (Repository, Snapshots, TemplateTree, Rules) | `DataTable` (add a compact/plain mode)           |
+| Raw react-bootstrap `Modal`                                                   | 9 files                                                 | `ConfirmDialog` / one `Dialog` base              |
+| Polling (`refreshMs`)                                                         | 25                                                      | a named refresh policy in `hooks.js`             |
+| Inline `style={{...}}` that a shared component should own                     | Repository 16, Rules 12                                 | css class or prop on the shared component        |
+| Level/scope labels and badges (Global, Source, Target)                        | TemplateTree, PolicyTemplate, Rules, Policies           | one `LevelBadge` / `levelLabel`                  |
 
 Done: repo names (`repoLabel`, `repoNameIn`), what a policy level sets (`policy/summary.js`, `SetsBadges`).

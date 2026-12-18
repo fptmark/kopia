@@ -2,11 +2,11 @@ import React, { use, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatCount } from "../format";
 import { getCoreRowModel, getPaginationRowModel, getSortedRowModel, useReactTable } from "@tanstack/react-table";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import { createPortal } from "react-dom";
 import { PagerSlotContext } from "./PagerSlot";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { EmptyState } from "./Feedback";
+import { Select } from "./Form";
 
 const PAGE_SIZES = [10, 25, 50, 100];
 
@@ -285,12 +285,12 @@ export function DataTable({
           </span>
           <label className="nx-row">
             Rows per page
-            <Form.Select
+            <Select
               size="sm"
               aria-label="Rows per page"
               value={pageSize}
-              onChange={(e) => {
-                setPageSize(Number(e.target.value));
+              onChange={(v) => {
+                setPageSize(Number(v));
                 setPageIndex(0);
               }}
             >
@@ -299,7 +299,7 @@ export function DataTable({
                   {s}
                 </option>
               ))}
-            </Form.Select>
+            </Select>
           </label>
           {pageCount > 1 && <Pager index={index} pageCount={pageCount} setPageIndex={setPageIndex} />}
         </div>

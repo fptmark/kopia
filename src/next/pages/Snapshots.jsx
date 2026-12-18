@@ -1,6 +1,5 @@
 import React, { use, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
 import Spinner from "react-bootstrap/Spinner";
 import { Link, useNavigate } from "react-router";
@@ -28,6 +27,7 @@ import {
   uploadProgress,
 } from "../snapshots";
 import {
+  Check,
   DateTimeText,
   FailedBadge,
   FailedFilesDialog,
@@ -36,8 +36,10 @@ import {
   Loaded,
   NoticeBar,
   Page,
+  Select,
   SizeText,
   StatusBadge,
+  TextInput,
   Toolbar,
   TypedKeepDeleteDialog,
   VerifyDialog,
@@ -345,7 +347,7 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
         ) : (
           <div className="nx-stack">
             {targets.map((r) => (
-              <Form.Check
+              <Check
                 key={r.repoId}
                 id={"delete-target-" + r.repoId}
                 label={
@@ -363,11 +365,11 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
         )}
         <Field label={`Type "${confirmName}" to confirm`}>
           {(id) => (
-            <Form.Control
+            <TextInput
               id={id}
               autoFocus
               value={confirmText}
-              onChange={(e) => setConfirmText(e.target.value)}
+              onChange={(v) => setConfirmText(v)}
               placeholder={confirmName}
               data-testid="confirm-delete-source-name"
             />
@@ -581,7 +583,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
             <h3 className="fs-6">Targets</h3>
             <div className="nx-stack">
               {repos.map((r) => (
-                <Form.Check
+                <Check
                   key={r.id}
                   id={"assign-repo-" + r.id}
                   label={
@@ -623,7 +625,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
 
                         return (
                           <td key={colId} className="text-center">
-                            <Form.Check
+                            <Check
                               type="radio"
                               name={"policy-col-" + colId}
                               checked={effectiveChoice(colId) === rowId}
@@ -801,15 +803,10 @@ export function Snapshots() {
               <Toolbar>
                 {d.multiUser && (
                   <Toolbar.Group label="Show">
-                    <Form.Select
-                      size="sm"
-                      aria-label="Owner"
-                      value={owner}
-                      onChange={(e) => chooseOwner(e.target.value)}
-                    >
+                    <Select size="sm" aria-label="Owner" value={owner} onChange={(v) => chooseOwner(v)}>
                       <option value={LOCAL}>{local}</option>
                       <option value={ALL}>Everyone</option>
-                    </Form.Select>
+                    </Select>
                   </Toolbar.Group>
                 )}
                 <Toolbar.Group label="Schedule">

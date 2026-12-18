@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { includesText } from "../format";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import {
+  Check,
   ConfirmDialog,
   CountText,
   DataTable,
@@ -22,6 +22,7 @@ import {
   StatusBadge,
   SwitchField,
   TabNav,
+  TextInput,
   Toolbar,
 } from "../ui";
 
@@ -81,8 +82,8 @@ export function Spec() {
 
       <Toolbar>
         <Toolbar.Group label="Show" grow>
-          <Form.Check inline type="checkbox" id="a" label="added" defaultChecked />
-          <Form.Check inline type="checkbox" id="r" label="removed" defaultChecked />
+          <Check inline type="checkbox" id="a" label="added" defaultChecked />
+          <Check inline type="checkbox" id="r" label="removed" defaultChecked />
           <SearchBox value={filter} onChange={setFilter} placeholder="Filter by path" />
         </Toolbar.Group>
         <Toolbar.Group end>
@@ -136,10 +137,10 @@ export function Spec() {
         />
         <FormSection title="Backup">
           <Field label="Name" help="Shown in the title.">
-            {(id) => <Form.Control id={id} defaultValue="Repository" />}
+            {(id) => <TextInput id={id} defaultValue="Repository" />}
           </Field>
           <Field label="Retention" error="Must be a number.">
-            {(id) => <Form.Control id={id} defaultValue="abc" isInvalid />}
+            {(id) => <TextInput id={id} defaultValue="abc" isInvalid />}
           </Field>
           <SwitchField label="Keep the Mac awake" help="While a snapshot runs." checked={on} onChange={setOn} />
         </FormSection>

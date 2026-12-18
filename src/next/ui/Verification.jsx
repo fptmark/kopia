@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import Form from "react-bootstrap/Form";
 import ProgressBar from "react-bootstrap/ProgressBar";
 import Modal from "react-bootstrap/Modal";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
@@ -11,7 +10,7 @@ import { describeCovered, loadVerificationFailures } from "../verification";
 import { CountText, DateTimeText, PathText, SizeText, StatusBadge } from "./Cells";
 import { Loaded } from "./Feedback";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { NumberField } from "./Form";
+import { Check, NumberField } from "./Form";
 
 // the browser's own tooltip waits over a second; this one shows after half a second
 export const TIP_DELAY = { show: 500, hide: 0 };
@@ -179,7 +178,7 @@ export function VerifyModePicker({ mode, percent, onChange, name = "verify-mode"
   return (
     <>
       <div>
-        <Form.Check
+        <Check
           type="radio"
           id={name + "-new"}
           name={name}
@@ -189,7 +188,7 @@ export function VerifyModePicker({ mode, percent, onChange, name = "verify-mode"
         />
       </div>
       <div>
-        <Form.Check
+        <Check
           type="radio"
           id={name + "-sample"}
           name={name}

@@ -1,8 +1,7 @@
 import React from "react";
-import Form from "react-bootstrap/Form";
 import { PAGE_SIZES } from "../../contexts/UIPreferencesContext";
 import { DATE_FORMATS } from "../format";
-import { Field, FormSection, NumberField, Panel } from "../ui";
+import { Field, FormSection, NumberField, Panel, Select } from "../ui";
 
 /**
  * How the pages look, how the Mac behaves while backing up, and how much checking each snapshot gets.
@@ -32,61 +31,61 @@ export function Settings({ draft, change }) {
           <div className="col-md-6 col-lg-3">
             <Field label="Theme">
               {(id) => (
-                <Form.Select id={id} value={theme} onChange={(e) => change({ theme: e.target.value })}>
+                <Select id={id} value={theme} onChange={(v) => change({ theme: v })}>
                   <option value="light">Light</option>
                   <option value="dark">Dark</option>
-                </Form.Select>
+                </Select>
               )}
             </Field>
           </div>
           <div className="col-md-6 col-lg-3">
             <Field label="Text size">
               {(id) => (
-                <Form.Select id={id} value={fontSize} onChange={(e) => change({ fontSize: e.target.value })}>
+                <Select id={id} value={fontSize} onChange={(v) => change({ fontSize: v })}>
                   <option value="fs-6">Small</option>
                   <option value="fs-5">Medium</option>
                   <option value="fs-4">Large</option>
-                </Form.Select>
+                </Select>
               )}
             </Field>
           </div>
           <div className="col-md-6 col-lg-3">
             <Field label="Sizes are written in">
               {(id) => (
-                <Form.Select
+                <Select
                   id={id}
                   value={String(bytesStringBase2)}
-                  onChange={(e) => change({ bytesStringBase2: e.target.value === "true" })}
+                  onChange={(v) => change({ bytesStringBase2: v === "true" })}
                 >
                   <option value="false">Base 10 (KB, MB, GB, TB)</option>
                   <option value="true">Base 2 (KiB, MiB, GiB, TiB)</option>
-                </Form.Select>
+                </Select>
               )}
             </Field>
           </div>
           <div className="col-md-6 col-lg-3">
             <Field label="Rows per table page">
               {(id) => (
-                <Form.Select id={id} value={pageSize} onChange={(e) => change({ pageSize: Number(e.target.value) })}>
+                <Select id={id} value={pageSize} onChange={(v) => change({ pageSize: Number(v) })}>
                   {PAGE_SIZES.map((n) => (
                     <option key={n} value={n}>
                       {n}
                     </option>
                   ))}
-                </Form.Select>
+                </Select>
               )}
             </Field>
           </div>
           <div className="col-md-6 col-lg-3">
             <Field label="Dates in tables" help="Tables only.">
               {(id) => (
-                <Form.Select id={id} value={dateFormat} onChange={(e) => change({ dateFormat: e.target.value })}>
+                <Select id={id} value={dateFormat} onChange={(v) => change({ dateFormat: v })}>
                   {DATE_FORMATS.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.label}
                     </option>
                   ))}
-                </Form.Select>
+                </Select>
               )}
             </Field>
           </div>
@@ -100,10 +99,10 @@ export function Settings({ draft, change }) {
               help="Prevents sleep while a snapshot or check runs. Closing the lid on battery still sleeps."
             >
               {(id) => (
-                <Form.Select id={id} value={keepAwake} onChange={(e) => change({ keepAwake: e.target.value })}>
+                <Select id={id} value={keepAwake} onChange={(v) => change({ keepAwake: v })}>
                   <option value="idle">Prevent idle sleep (any power source)</option>
                   <option value="ac">Also prevent lid-close sleep on AC power</option>
-                </Form.Select>
+                </Select>
               )}
             </Field>
           </div>

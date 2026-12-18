@@ -4,7 +4,7 @@ import Form from "react-bootstrap/Form";
 import { Link, useLocation, useParams } from "react-router";
 import { plural } from "../format";
 import { browseTrail, RESTORE_DEFAULTS, restoreRequest, startRestore } from "../browse";
-import { Field, FormSection, FromLink, Notice, Page, Panel, SwitchField } from "../ui";
+import { Field, FormSection, FromLink, Notice, Page, Panel, SwitchField, TextInput } from "../ui";
 import { useAction, useNotice } from "../hooks";
 
 const SWITCHES = [
@@ -84,12 +84,12 @@ export function SnapshotRestore() {
             error={notice.message?.text}
           >
             {(id) => (
-              <Form.Control
+              <TextInput
                 id={id}
                 autoFocus
                 placeholder="enter destination path"
                 value={form.destination}
-                onChange={(e) => set("destination")(e.target.value)}
+                onChange={(v) => set("destination")(v)}
               />
             )}
           </Field>
@@ -113,12 +113,12 @@ export function SnapshotRestore() {
               <div className="col-md-6">
                 <Field label="Shallow restore at depth">
                   {(id) => (
-                    <Form.Control
+                    <TextInput
                       id={id}
                       type="number"
                       min="0"
                       value={form.restoreDirEntryAtDepth}
-                      onChange={(e) => set("restoreDirEntryAtDepth")(e.target.value)}
+                      onChange={(v) => set("restoreDirEntryAtDepth")(v)}
                     />
                   )}
                 </Field>
@@ -126,12 +126,12 @@ export function SnapshotRestore() {
               <div className="col-md-6">
                 <Field label="Minimal file size for shallow restore">
                   {(id) => (
-                    <Form.Control
+                    <TextInput
                       id={id}
                       type="number"
                       min="0"
                       value={form.minSizeForPlaceholder}
-                      onChange={(e) => set("minSizeForPlaceholder")(e.target.value)}
+                      onChange={(v) => set("minSizeForPlaceholder")(v)}
                     />
                   )}
                 </Field>

@@ -32,8 +32,6 @@ export function loadHealthAcrossRepos() {
   return loadRepos().then((repos) => {
     const connected = repos.filter((r) => r.connected);
 
-    return Promise.all(
-      connected.map((r) => loadHealth(r.id).then((status) => ({ repo: r, status }))),
-    );
+    return Promise.all(connected.map((r) => loadHealth(r.id).then((status) => ({ repo: r, status }))));
   });
 }

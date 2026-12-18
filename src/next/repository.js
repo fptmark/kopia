@@ -29,7 +29,8 @@ export const refreshStorageUsage = (repoID) =>
  * a byproduct of its delete-unreferenced-blobs step, not something computed by this request. There's
  * nothing to trigger here: it only ever updates when a full maintenance cycle runs.
  */
-export const loadPendingDelete = (repoID) => api.get(repoPath(repoID, "/api/v1/repo/pending-delete")).then((r) => r.data);
+export const loadPendingDelete = (repoID) =>
+  api.get(repoPath(repoID, "/api/v1/repo/pending-delete")).then((r) => r.data);
 
 /** The rows of facts shown for a connected repository; a server repository has no storage details. */
 export function repoFacts(status) {

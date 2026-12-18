@@ -1,6 +1,5 @@
 import React, { use, useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import InputGroup from "react-bootstrap/InputGroup";
 import Spinner from "react-bootstrap/Spinner";
 import { Link, useLocation } from "react-router";
@@ -40,6 +39,7 @@ import {
   Panel,
   SizeText,
   StatusBadge,
+  TextInput,
   TypedKeepDeleteDialog,
 } from "../ui";
 
@@ -176,11 +176,11 @@ function TargetName({ repo, onUpdated }) {
   return (
     <div onClick={(e) => e.stopPropagation()}>
       <InputGroup size="sm" style={{ maxWidth: "20rem" }}>
-        <Form.Control
+        <TextInput
           autoFocus
           value={draft}
           isInvalid={!draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(v) => setDraft(v)}
           data-testid="rename-target-input"
         />
         <Button variant="primary" disabled={busy || !draft} onClick={save} data-testid="rename-target-save">
@@ -543,12 +543,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
                 <Field label="Description" error={!shown ? "A description is required." : undefined}>
                   {(id) => (
                     <InputGroup style={{ maxWidth: "36rem" }}>
-                      <Form.Control
-                        id={id}
-                        value={shown}
-                        isInvalid={!shown}
-                        onChange={(e) => setDescription(e.target.value)}
-                      />
+                      <TextInput id={id} value={shown} isInvalid={!shown} onChange={(v) => setDescription(v)} />
                       <Button
                         variant="primary"
                         data-testid="update-description"

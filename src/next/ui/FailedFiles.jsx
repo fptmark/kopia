@@ -14,6 +14,7 @@ import { shortTaskError, taskErrorHint } from "../../utils/taskutil";
 import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice, NoticeBar } from "./Feedback";
+import { Check, Select } from "./Form";
 
 /** The anchored, house-syntax pattern for one exact path under a source (folder adds a trailing slash),
  * or "*" (everywhere) when there's no path at all -- the whole-source case. Escapes the path's own text so
@@ -80,7 +81,7 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
       </div>
       <Form.Group>
         {choices.map((c) => (
-          <Form.Check
+          <Check
             key={c.id}
             type="radio"
             name="ignore-scope"
@@ -93,19 +94,19 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
       </Form.Group>
       <Form.Group className="nx-row">
         <Form.Label>Ignore for</Form.Label>
-        <Form.Select
+        <Select
           size="sm"
           style={{ width: "auto" }}
           aria-label="Ignore for"
           value={days}
-          onChange={(e) => setDays(Number(e.target.value))}
+          onChange={(v) => setDays(Number(v))}
         >
           {EXPIRY_CHOICES.map((c) => (
             <option key={c.days} value={c.days}>
               {c.label}
             </option>
           ))}
-        </Form.Select>
+        </Select>
       </Form.Group>
       <div className="nx-help">
         Ignored errors stay in the snapshot record, but no longer count as failures or cause alerts. Manage them in the

@@ -19,6 +19,7 @@ import { useAction, useLoad, useNotice } from "../hooks";
 import { loadRulesStatus } from "../rules";
 import { sourcePathFromString } from "../snapshots";
 import {
+  Check,
   CountText,
   DataTable,
   EmptyState,
@@ -30,7 +31,9 @@ import {
   Page,
   Panel,
   PathText,
+  Select,
   SizeText,
+  TextInput,
 } from "../ui";
 
 /** status for every result, batched one call per source since the status endpoint takes one at a time;
@@ -308,66 +311,61 @@ export function Files() {
             <Form onSubmit={start} data-testid="search-form">
               <Field label="File or folder name">
                 {(id) => (
-                  <Form.Control
+                  <TextInput
                     id={id}
                     data-testid="search-pattern"
                     placeholder="x.txt   *.xls   report*   Documents/*.docx"
                     value={pattern}
-                    onChange={(e) => setPattern(e.target.value)}
+                    onChange={(v) => setPattern(v)}
                   />
                 )}
               </Field>
               <div className="nx-row">
                 <Field label="Snapshots from">
                   {(id) => (
-                    <Form.Select
-                      id={id}
-                      data-testid="search-range"
-                      value={rangeValue}
-                      onChange={(e) => setRange(e.target.value)}
-                    >
+                    <Select id={id} data-testid="search-range" value={rangeValue} onChange={(v) => setRange(v)}>
                       {ranges.map((r) => (
                         <option key={r.value} value={r.value}>
                           {r.label}
                         </option>
                       ))}
-                    </Form.Select>
+                    </Select>
                   )}
                 </Field>
                 {rangeValue === "custom" && (
                   <>
                     <Field label="From">
                       {(id) => (
-                        <Form.Control
+                        <TextInput
                           id={id}
                           type="date"
                           data-testid="search-from"
                           {...dateLimits}
                           value={from}
-                          onChange={(e) => setFrom(e.target.value)}
+                          onChange={(v) => setFrom(v)}
                         />
                       )}
                     </Field>
                     <Field label="To">
                       {(id) => (
-                        <Form.Control
+                        <TextInput
                           id={id}
                           type="date"
                           data-testid="search-to"
                           {...dateLimits}
                           value={to}
-                          onChange={(e) => setTo(e.target.value)}
+                          onChange={(v) => setTo(v)}
                         />
                       )}
                     </Field>
                   </>
                 )}
-                <Form.Check
+                <Check
                   type="checkbox"
                   id="search-dirs"
                   label="Also match folder names"
                   checked={includeDirs}
-                  onChange={(e) => setIncludeDirs(e.target.checked)}
+                  onChange={(v) => setIncludeDirs(v)}
                 />
                 <span className="nx-end">
                   {running ? (

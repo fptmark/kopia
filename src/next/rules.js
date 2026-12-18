@@ -33,7 +33,5 @@ export function loadRulesStatus(source, items) {
  * against itself.
  */
 export function checkOverlap({ source, pattern, mechanism, kind, excludeId }) {
-  return api
-    .post("/api/v1/rules/overlap", { source, pattern, mechanism, kind, excludeId })
-    .then((r) => r.data);
+  return api.post("/api/v1/rules/overlap", { source, pattern, mechanism, kind, excludeId }).then((r) => r.data);
 }

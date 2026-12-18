@@ -104,7 +104,10 @@ export function coveredPaths(source, paths) {
  */
 export function addRule({ level, source, pattern, type, note }, repoID) {
   return api
-    .post(repoPath(repoID, "/api/v1/exclusions"), { rules: [{ level, source, pattern, type, note }], addedBy: "manual" })
+    .post(repoPath(repoID, "/api/v1/exclusions"), {
+      rules: [{ level, source, pattern, type, note }],
+      addedBy: "manual",
+    })
     .then((r) => r.data);
 }
 
@@ -130,7 +133,9 @@ export function generateSTPolicy(source, repoID) {
  * RepoID) -- editing a Global/Source-scoped rule needs no alias.
  */
 export function editRule(id, { pattern, type }, repoID) {
-  return api.put(repoPath(repoID, `/api/v1/exclusions/${encodeURIComponent(id)}`), { pattern, type }).then((r) => r.data);
+  return api
+    .put(repoPath(repoID, `/api/v1/exclusions/${encodeURIComponent(id)}`), { pattern, type })
+    .then((r) => r.data);
 }
 
 /** Removes any rule (Exclude, Include or Ignore errors) by id -- one store, one endpoint, regardless of
@@ -156,7 +161,9 @@ export function restoreRemovedRule(id) {
 /** Whether a bucket (source "" is Global, which has no upstream and always reports true) appends its
  * upstream's resolved rows. repoId "" means the Source bucket; non-empty names a Target bucket. */
 export function loadRespectsUpstream(source, repoId) {
-  return api.get("/api/v1/exclusions/respect-upstream", { params: { source, repoId } }).then((r) => r.data.respectsUpstream);
+  return api
+    .get("/api/v1/exclusions/respect-upstream", { params: { source, repoId } })
+    .then((r) => r.data.respectsUpstream);
 }
 
 /** Changes whether a bucket appends its upstream's resolved rows, and re-applies. A Target bucket's change

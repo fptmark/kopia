@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
-import Form from "react-bootstrap/Form";
 import { includesText } from "../format";
 import { ownerName } from "../snapshots";
+import { TextInput } from "../ui";
 
 /**
  * A combo box over the sources you already have: type to filter, click a match to pick it. There is no free
@@ -28,7 +28,7 @@ export function SourceCombo({ sources, value, onPick, placeholder = "Search your
 
   return (
     <div className="nx-combo" ref={wrapRef} onBlurCapture={onBlurCapture}>
-      <Form.Control
+      <TextInput
         size="sm"
         className="nx-search"
         aria-label="Source"
@@ -38,8 +38,8 @@ export function SourceCombo({ sources, value, onPick, placeholder = "Search your
           setFilter("");
           setOpen(true);
         }}
-        onChange={(e) => {
-          setFilter(e.target.value);
+        onChange={(v) => {
+          setFilter(v);
           setOpen(true);
         }}
         onKeyDown={(e) => e.key === "Escape" && setOpen(false)}

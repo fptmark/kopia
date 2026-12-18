@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { copyText } from "../format";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import { Link, useLocation, useParams } from "react-router";
 import {
   browseTrail,
@@ -29,6 +28,7 @@ import {
   NoticeBar,
   Page,
   SizeText,
+  TextInput,
   Toolbar,
 } from "../ui";
 
@@ -220,7 +220,7 @@ export function SnapshotDirectory() {
         </Toolbar.Group>
         {mounted && (
           <Toolbar.Group label="Mounted at" grow>
-            <Form.Control size="sm" readOnly aria-label="Mounted path" className="mounted-path" value={mounted} />
+            <TextInput size="sm" readOnly aria-label="Mounted path" className="mounted-path" value={mounted} />
             <Button size="sm" variant="secondary" onClick={copy} data-testid="copy-path-button">
               Copy
             </Button>

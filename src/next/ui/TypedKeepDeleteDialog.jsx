@@ -1,9 +1,8 @@
 import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
 import { useAction, useNotice } from "../hooks";
-import { Field } from "./Form";
+import { Field, TextInput } from "./Form";
 import { NoticeBar } from "./Feedback";
 
 /** Shared shape for "remove something, and choose whether to also delete its data" -- used both for one
@@ -47,11 +46,11 @@ export function TypedKeepDeleteDialog({
         <p>{children}</p>
         <Field label={`Type "${confirmName}" to confirm`}>
           {(id) => (
-            <Form.Control
+            <TextInput
               id={id}
               autoFocus
               value={confirmText}
-              onChange={(e) => setConfirmText(e.target.value)}
+              onChange={(v) => setConfirmText(v)}
               placeholder={confirmName}
               data-testid={nameTestId}
             />

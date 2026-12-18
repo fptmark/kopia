@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import { copyText } from "../format";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import InputGroup from "react-bootstrap/InputGroup";
 import { api } from "../api";
+import { TextInput } from "./Form";
 
 /** The command line that does what the page does, shown on request: "Command line" opens it. */
 export function CliCommand({ command }) {
@@ -29,7 +29,7 @@ export function CliCommand({ command }) {
       </Button>
       {open && (
         <InputGroup size="sm">
-          <Form.Control readOnly aria-label="Command" value={text} className="nx-path" />
+          <TextInput readOnly aria-label="Command" value={text} className="nx-path" />
           <Button variant="secondary" onClick={() => copyText(text)}>
             Copy
           </Button>

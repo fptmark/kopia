@@ -18,15 +18,18 @@ import {
 } from "../exclusions";
 import { addIgnoredError, editIgnoredError, KIND_LABELS, EXPIRY_CHOICES } from "../../utils/ignoredErrors";
 import {
+  Check,
   ConfirmDialog,
+  DateTimeText,
   ExclusionDriftList,
   Loaded,
   Notice,
   NoticeBar,
+  PathText,
+  Select,
   StatusBadge,
   SwitchField,
-  DateTimeText,
-  PathText,
+  TextInput,
 } from "../ui";
 
 /** How a pattern's scope/depth/folders-only reading explains itself, in words. */
@@ -195,54 +198,42 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
 
   return (
     <Form onSubmit={add} className="nx-row">
-      <Form.Select
-        size="sm"
-        style={{ width: "auto" }}
-        aria-label="Type"
-        value={type}
-        onChange={(e) => setType(e.target.value)}
-      >
+      <Select size="sm" style={{ width: "auto" }} aria-label="Type" value={type} onChange={(v) => setType(v)}>
         <option value="exclude">Exclude</option>
         <option value="include">Include</option>
         {allowIgnore && <option value="ignore">Ignore errors</option>}
-      </Form.Select>
-      <Form.Control
+      </Select>
+      <TextInput
         size="sm"
         className="nx-search"
         placeholder="node_modules/, Projects/**/build/, *.tmp  (comma-separate to add more than one)"
         aria-label="Pattern"
         value={pattern}
-        onChange={(e) => setPattern(e.target.value)}
+        onChange={(v) => setPattern(v)}
       />
       {type === "ignore" && (
         <>
-          <Form.Select
-            size="sm"
-            style={{ width: "auto" }}
-            aria-label="Error kind"
-            value={kind}
-            onChange={(e) => setKind(e.target.value)}
-          >
+          <Select size="sm" style={{ width: "auto" }} aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
             <option value="">any kind</option>
             {Object.keys(KIND_LABELS).map((k) => (
               <option key={k} value={k}>
                 {KIND_LABELS[k]}
               </option>
             ))}
-          </Form.Select>
-          <Form.Select
+          </Select>
+          <Select
             size="sm"
             style={{ width: "auto" }}
             aria-label="Ignore for"
             value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
+            onChange={(v) => setDays(Number(v))}
           >
             {EXPIRY_CHOICES.map((c) => (
               <option key={c.days} value={c.days}>
                 {c.label}
               </option>
             ))}
-          </Form.Select>
+          </Select>
         </>
       )}
       <Button size="sm" variant="primary" type="submit" disabled={patterns.length === 0 || busy}>
@@ -298,7 +289,7 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
     >
       {!isIgnore && (
         <Form.Group className="nx-row">
-          <Form.Check
+          <Check
             inline
             type="radio"
             name="edit-type"
@@ -307,7 +298,7 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
             checked={type === "exclude"}
             onChange={() => setType("exclude")}
           />
-          <Form.Check
+          <Check
             inline
             type="radio"
             name="edit-type"
@@ -320,7 +311,7 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
       )}
       <Form.Group>
         <Form.Label>Pattern</Form.Label>
-        <Form.Control size="sm" aria-label="Pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} />
+        <TextInput size="sm" aria-label="Pattern" value={pattern} onChange={(v) => setPattern(v)} />
       </Form.Group>
       {trimmed && (
         <div className="nx-help">
@@ -330,34 +321,28 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
       {isIgnore && (
         <Form.Group className="nx-row">
           <Form.Label>Error kind</Form.Label>
-          <Form.Select
-            size="sm"
-            style={{ width: "auto" }}
-            aria-label="Error kind"
-            value={kind}
-            onChange={(e) => setKind(e.target.value)}
-          >
+          <Select size="sm" style={{ width: "auto" }} aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
             <option value="">any kind</option>
             {Object.keys(KIND_LABELS).map((k) => (
               <option key={k} value={k}>
                 {KIND_LABELS[k]}
               </option>
             ))}
-          </Form.Select>
+          </Select>
           <Form.Label>Ignore for</Form.Label>
-          <Form.Select
+          <Select
             size="sm"
             style={{ width: "auto" }}
             aria-label="Ignore for"
             value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
+            onChange={(v) => setDays(Number(v))}
           >
             {EXPIRY_CHOICES.map((c) => (
               <option key={c.days} value={c.days}>
                 {c.label}
               </option>
             ))}
-          </Form.Select>
+          </Select>
         </Form.Group>
       )}
       <NoticeBar notice={notice} />

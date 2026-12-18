@@ -1,5 +1,4 @@
 import React, { use, useMemo, useState } from "react";
-import Form from "react-bootstrap/Form";
 import Button from "react-bootstrap/Button";
 import { useLocation } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
@@ -8,6 +7,7 @@ import { baseName, formatLongDateTime, formatSizeChange, plural, formatCount, in
 import { useAction, useLoad, useNotice } from "../hooks";
 import { historyUrl, loadDiff } from "../snapshots";
 import {
+  Check,
   ConfirmDialog,
   CountText,
   DataTable,
@@ -227,7 +227,7 @@ export function SnapshotDiff() {
               <Toolbar>
                 <Toolbar.Group label="Show" grow>
                   {KINDS.map((k) => (
-                    <Form.Check
+                    <Check
                       key={k}
                       inline
                       type="checkbox"
@@ -312,7 +312,7 @@ export function SnapshotDiff() {
                 {Object.keys(folderNames).length > 0 && (
                   <div data-testid="by-name-options">
                     {Object.entries(folderNames).map(([name, count]) => (
-                      <Form.Check
+                      <Check
                         key={name}
                         type="checkbox"
                         id={"by-name-" + name}

@@ -33,6 +33,41 @@ export function Field({ label, help, error, required, children, className = "" }
   );
 }
 
+/** A text box (any <input> type, or as="textarea"). onChange gets the new value, not the event. */
+export function TextInput({ onChange, ...rest }) {
+  return <Form.Control onChange={(e) => onChange?.(e.target.value)} {...rest} />;
+}
+
+/**
+ * A drop-down. onChange gets the new value, not the event. Give the choices as options -- strings, [value,
+ * label] pairs or {value, label, disabled} -- or as <option>/<optgroup> children when they need more.
+ */
+export function Select({ options, onChange, children, ...rest }) {
+  return (
+    <Form.Select onChange={(e) => onChange?.(e.target.value)} {...rest}>
+      {options
+        ? options.map((o) => {
+            const { value, label, disabled } = Array.isArray(o)
+              ? { value: o[0], label: o[1] }
+              : typeof o === "object"
+                ? o
+                : { value: o, label: o };
+            return (
+              <option key={value} value={value} disabled={disabled}>
+                {label}
+              </option>
+            );
+          })
+        : children}
+    </Form.Select>
+  );
+}
+
+/** A checkbox or radio button. onChange gets the new checked state (a radio's handler can ignore it). */
+export function Check({ onChange, ...rest }) {
+  return <Form.Check onChange={(e) => onChange?.(e.target.checked)} {...rest} />;
+}
+
 /** A yes/no setting shown as a switch, with its explanation under it. */
 export function SwitchField({ label, help, checked, onChange, disabled = false, ...rest }) {
   const id = useId();

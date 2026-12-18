@@ -1,12 +1,11 @@
 import React, { useState } from "react";
-import Form from "react-bootstrap/Form";
 import { DurationInput } from "../../components/DurationInput";
 import { formatDuration } from "../../utils/duration";
 import { formatDateTime } from "../format";
 import { RulesPanel, TemplateRulesPanel } from "./Rules";
 import { loadExclusions } from "../exclusions";
 import { useLoad } from "../hooks";
-import { NumberField, PathText, StatusBadge, TabNav } from "../ui";
+import { Check, NumberField, PathText, Select, StatusBadge, TabNav, TextInput } from "../ui";
 import { SECTIONS, SECTION_GROUPS } from "./fields";
 import { hasRules, rulesBucket, sectionHasValue } from "./summary";
 import { definedBy, getPath, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
@@ -50,19 +49,19 @@ function Control({ field, value, onChange, algorithms }) {
   switch (field.type) {
     case "number":
       return (
-        <Form.Control
+        <TextInput
           size="sm"
           type="number"
           min="0"
           aria-label={label}
           placeholder="inherit"
           value={value ?? ""}
-          onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
+          onChange={(v) => onChange(v === "" ? undefined : Number(v))}
         />
       );
     case "verifyPercent":
       return (
-        <Form.Control
+        <TextInput
           size="sm"
           type="number"
           min={1}
@@ -70,30 +69,30 @@ function Control({ field, value, onChange, algorithms }) {
           aria-label={label}
           placeholder="inherit"
           value={value ?? ""}
-          onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
+          onChange={(v) => onChange(v === "" ? undefined : Number(v))}
         />
       );
     case "bool":
       return (
-        <Form.Select
+        <Select
           size="sm"
           aria-label={label}
           value={value === undefined ? "" : String(value)}
-          onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value === "true")}
+          onChange={(v) => onChange(v === "" ? undefined : v === "true")}
         >
           <option value="">inherit</option>
           <option value="true">yes</option>
           <option value="false">no</option>
-        </Form.Select>
+        </Select>
       );
     case "flag":
       return (
-        <Form.Check
+        <Check
           type="switch"
           aria-label={label}
           id={"flag-" + field.path}
           checked={!!value}
-          onChange={(e) => onChange(e.target.checked || undefined)}
+          onChange={(v) => onChange(v || undefined)}
         />
       );
     case "select": {
@@ -108,41 +107,39 @@ function Control({ field, value, onChange, algorithms }) {
             ]
           : field.options;
       return (
-        <Form.Select
+        <Select
           size="sm"
           aria-label={label}
           value={value === undefined ? "" : String(value)}
-          onChange={(e) =>
-            onChange(e.target.value === "" ? undefined : field.numeric ? Number(e.target.value) : e.target.value)
-          }
+          onChange={(v) => onChange(v === "" ? undefined : field.numeric ? Number(v) : v)}
         >
           {options.map((o) => (
             <option key={o.value} value={String(o.value)}>
               {o.label}
             </option>
           ))}
-        </Form.Select>
+        </Select>
       );
     }
     case "lines":
       return (
-        <Form.Control
+        <TextInput
           size="sm"
           as="textarea"
           rows={3}
           aria-label={label}
           value={linesToText(value)}
-          onChange={(e) => onChange(textToLines(e.target.value))}
+          onChange={(v) => onChange(textToLines(v))}
         />
       );
     case "text":
       return (
-        <Form.Control
+        <TextInput
           size="sm"
           aria-label={label}
           placeholder="inherit"
           value={value ?? ""}
-          onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
+          onChange={(v) => onChange(v === "" ? undefined : v)}
         />
       );
     default:
@@ -215,7 +212,7 @@ function ScheduleControl({ field, policy, onChange }) {
 
   return (
     <div className="nx-stack">
-      <Form.Check
+      <Check
         type="radio"
         id={name + "-inherit"}
         name={name}
@@ -224,7 +221,7 @@ function ScheduleControl({ field, policy, onChange }) {
         onChange={() => choose("inherit")}
       />
       {field.manualPath && (
-        <Form.Check
+        <Check
           type="radio"
           id={name + "-off"}
           name={name}
@@ -234,7 +231,7 @@ function ScheduleControl({ field, policy, onChange }) {
         />
       )}
       <div>
-        <Form.Check
+        <Check
           type="radio"
           id={name + "-times"}
           name={name}
@@ -243,18 +240,18 @@ function ScheduleControl({ field, policy, onChange }) {
           onChange={() => choose("times")}
         />
         {mode === "times" && (
-          <Form.Control
+          <TextInput
             size="sm"
             as="textarea"
             rows={3}
             aria-label="Times of day"
             value={timesToText(times)}
-            onChange={(e) => onChange(field.altPath, textToTimes(e.target.value))}
+            onChange={(v) => onChange(field.altPath, textToTimes(v))}
           />
         )}
       </div>
       <div>
-        <Form.Check
+        <Check
           type="radio"
           id={name + "-interval"}
           name={name}
@@ -314,7 +311,7 @@ function AfterVerifyControl({ field, policy, onChange }) {
 
   return (
     <div className="nx-stack">
-      <Form.Check
+      <Check
         type="radio"
         id={name + "-inherit"}
         name={name}
@@ -322,7 +319,7 @@ function AfterVerifyControl({ field, policy, onChange }) {
         checked={mode === "inherit"}
         onChange={() => choose("inherit")}
       />
-      <Form.Check
+      <Check
         type="radio"
         id={name + "-off"}
         name={name}
@@ -330,7 +327,7 @@ function AfterVerifyControl({ field, policy, onChange }) {
         checked={mode === "off"}
         onChange={() => choose("off")}
       />
-      <Form.Check
+      <Check
         type="radio"
         id={name + "-new"}
         name={name}
@@ -339,7 +336,7 @@ function AfterVerifyControl({ field, policy, onChange }) {
         onChange={() => choose("new")}
       />
       <div>
-        <Form.Check
+        <Check
           type="radio"
           id={name + "-sample"}
           name={name}

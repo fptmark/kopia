@@ -77,7 +77,8 @@ export const loadDestinations = () =>
     repeatSeconds: r.data?.repeatSeconds || DEFAULT_REPEAT_SECONDS,
     smtp: { ...DEFAULT_SMTP, ...r.data?.smtp },
   }));
-export const saveDestinations = (repeatSeconds, destinations, smtp) => api.put(URL, { repeatSeconds, destinations, smtp });
+export const saveDestinations = (repeatSeconds, destinations, smtp) =>
+  api.put(URL, { repeatSeconds, destinations, smtp });
 export const testDestination = (id) => api.post(`${URL}/${encodeURIComponent(id)}/test`, {});
 export const testSMTP = () => api.post("/api/v1/notifications/smtp-test", {});
 export const loadNotificationLog = () =>

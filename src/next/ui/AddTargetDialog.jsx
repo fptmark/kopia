@@ -22,7 +22,7 @@ import { supportedProviders } from "../../components/SetupRepository";
 import { useAction, useLoad, useNotice } from "../hooks";
 import { checkRepoExists, createTarget, repoAlgorithms } from "../repos";
 import { Notice, NoticeBar } from "./Feedback";
-import { Field } from "./Form";
+import { Field, Select, TextInput } from "./Form";
 import {
   PROVIDER_DEFAULTS,
   ProviderConfigFields,
@@ -221,11 +221,11 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
           <>
             <Field label="Display name" required help="A real, meaningful name, shown everywhere this target appears.">
               {(id) => (
-                <Form.Control
+                <TextInput
                   id={id}
                   autoFocus
                   value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
+                  onChange={(v) => setDisplayName(v)}
                   data-testid="add-target-display-name"
                 />
               )}
@@ -281,23 +281,23 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
               help="Used to encrypt the repository's contents. Optional -- leave blank to skip password protection."
             >
               {(id) => (
-                <Form.Control
+                <TextInput
                   id={id}
                   autoFocus
                   type="password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(v) => setPassword(v)}
                   data-testid="add-target-password"
                 />
               )}
             </Field>
             <Field label="Confirm password">
               {(id) => (
-                <Form.Control
+                <TextInput
                   id={id}
                   type="password"
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onChange={(v) => setConfirmPassword(v)}
                   data-testid="add-target-confirm-password"
                 />
               )}
@@ -317,43 +317,43 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
                   <>
                     <Field label="Hash algorithm">
                       {(id) => (
-                        <Form.Select id={id} value={hash} onChange={(e) => setHash(e.target.value)}>
+                        <Select id={id} value={hash} onChange={(v) => setHash(v)}>
                           {algorithms.data.hash.map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.id}
                             </option>
                           ))}
-                        </Form.Select>
+                        </Select>
                       )}
                     </Field>
                     <Field label="Encryption algorithm">
                       {(id) => (
-                        <Form.Select id={id} value={encryption} onChange={(e) => setEncryption(e.target.value)}>
+                        <Select id={id} value={encryption} onChange={(v) => setEncryption(v)}>
                           {algorithms.data.encryption.map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.id}
                             </option>
                           ))}
-                        </Form.Select>
+                        </Select>
                       )}
                     </Field>
                     <Field label="Splitter">
                       {(id) => (
-                        <Form.Select id={id} value={splitter} onChange={(e) => setSplitter(e.target.value)}>
+                        <Select id={id} value={splitter} onChange={(v) => setSplitter(v)}>
                           {algorithms.data.splitter.map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.id}
                             </option>
                           ))}
-                        </Form.Select>
+                        </Select>
                       )}
                     </Field>
                     <Field label="Repository format">
                       {(id) => (
-                        <Form.Select id={id} value={formatVersion} onChange={(e) => setFormatVersion(e.target.value)}>
+                        <Select id={id} value={formatVersion} onChange={(v) => setFormatVersion(v)}>
                           <option value="2">Latest format</option>
                           <option value="1">Legacy format compatible with v0.8</option>
-                        </Form.Select>
+                        </Select>
                       )}
                     </Field>
                   </>
@@ -371,12 +371,12 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
                 help="This storage already has a repository -- enter its password to connect. Leave blank if it has none."
               >
                 {(id) => (
-                  <Form.Control
+                  <TextInput
                     id={id}
                     autoFocus
                     type="password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(v) => setPassword(v)}
                     data-testid="add-target-password"
                   />
                 )}

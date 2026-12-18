@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { formatCount } from "../format";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
@@ -38,9 +37,11 @@ import {
   Page,
   ProgressBit,
   SearchBox,
+  Select,
   StatusBadge,
   TabNav,
   TaskErrorDialog,
+  TextInput,
   Toolbar,
 } from "../ui";
 
@@ -168,30 +169,30 @@ const TASK_KINDS = ["Snapshot", "Verify"];
 function CommonTaskFilters({ kind, onKind, kinds, source, onSource, sources, repoId, onRepoId, repos }) {
   return (
     <>
-      <Form.Select size="sm" aria-label="Kind" value={kind} onChange={(e) => onKind(e.target.value)}>
+      <Select size="sm" aria-label="Kind" value={kind} onChange={(v) => onKind(v)}>
         <option value="All">Any kind</option>
         {kinds.map((k) => (
           <option key={k} value={k}>
             {k}
           </option>
         ))}
-      </Form.Select>
-      <Form.Select size="sm" aria-label="Source" value={source} onChange={(e) => onSource(e.target.value)}>
+      </Select>
+      <Select size="sm" aria-label="Source" value={source} onChange={(v) => onSource(v)}>
         <option value="All">Any source</option>
         {sources.map((s) => (
           <option key={sourceString(s.source)} value={sourceString(s.source)}>
             {s.source.path}
           </option>
         ))}
-      </Form.Select>
-      <Form.Select size="sm" aria-label="Target" value={repoId} onChange={(e) => onRepoId(e.target.value)}>
+      </Select>
+      <Select size="sm" aria-label="Target" value={repoId} onChange={(v) => onRepoId(v)}>
         <option value="All">Any target</option>
         {repos.map((r) => (
           <option key={r.id} value={r.id}>
             {r.displayName}
           </option>
         ))}
-      </Form.Select>
+      </Select>
     </>
   );
 }
@@ -255,18 +256,18 @@ function FutureTasks({ sources, repos, repoName }) {
           />
         </Toolbar.Group>
         <Toolbar.Group label="Show">
-          <Form.Select
+          <Select
             size="sm"
             aria-label="How many upcoming tasks to show"
             value={limit}
-            onChange={(e) => setLimit(Number(e.target.value))}
+            onChange={(v) => setLimit(Number(v))}
           >
             {UPCOMING_LIMITS.map((n) => (
               <option key={n} value={n}>
                 {n}
               </option>
             ))}
-          </Form.Select>
+          </Select>
         </Toolbar.Group>
       </Toolbar>
       <Loaded state={state}>
@@ -439,14 +440,14 @@ function TaskHistory({ sources, repos, repoName }) {
       <NoticeBar notice={notice} />
       <Toolbar>
         <Toolbar.Group label="Filter" grow>
-          <Form.Select size="sm" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <Select size="sm" aria-label="Status" value={status} onChange={(v) => setStatus(v)}>
             <option value="All">Any status</option>
             {TASK_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
             ))}
-          </Form.Select>
+          </Select>
           <CommonTaskFilters
             kind={kind}
             onKind={setKind}
@@ -458,23 +459,23 @@ function TaskHistory({ sources, repos, repoName }) {
             onRepoId={setRepoId}
             repos={repos}
           />
-          <Form.Control
+          <TextInput
             size="sm"
             type="date"
             aria-label="From date"
             data-testid="tasks-from"
             value={from}
             max={to || undefined}
-            onChange={(e) => setFrom(e.target.value)}
+            onChange={(v) => setFrom(v)}
           />
-          <Form.Control
+          <TextInput
             size="sm"
             type="date"
             aria-label="To date"
             data-testid="tasks-to"
             value={to}
             min={from || undefined}
-            onChange={(e) => setTo(e.target.value)}
+            onChange={(v) => setTo(v)}
           />
           <SearchBox value={search} onChange={setSearch} placeholder="Search descriptions and errors" label="Search" />
         </Toolbar.Group>

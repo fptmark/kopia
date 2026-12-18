@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Button from "react-bootstrap/Button";
 import Dropdown from "react-bootstrap/Dropdown";
-import Form from "react-bootstrap/Form";
 import { DurationInput } from "../../components/DurationInput";
 import { WhenField } from "../../components/WhenField";
 import { errorMessage } from "../api";
@@ -25,7 +24,20 @@ import {
   testSMTP,
   TYPES,
 } from "../notifications";
-import { ConfirmDialog, DataTable, DateTimeText, Field, FormSection, Loaded, NumberField, Panel, StatusBadge } from "../ui";
+import {
+  Check,
+  ConfirmDialog,
+  DataTable,
+  DateTimeText,
+  Field,
+  FormSection,
+  Loaded,
+  NumberField,
+  Panel,
+  Select,
+  StatusBadge,
+  TextInput,
+} from "../ui";
 
 /** A drop-down of check boxes: which failures this destination is told about. */
 function FailuresPicker({ d, onChange }) {
@@ -46,7 +58,7 @@ function FailuresPicker({ d, onChange }) {
       {createPortal(
         <Dropdown.Menu className="nx-failures-menu" style={{ minWidth: "19rem" }}>
           {FAILURES.map((f) => (
-            <Form.Check
+            <Check
               key={f.id}
               type="checkbox"
               id={`${d.id}-failure-${f.id}`}
@@ -245,22 +257,22 @@ export function Notifications() {
                     cell: (d) => (
                       <>
                         {TYPES[d.type]?.field && (
-                          <Form.Control
+                          <TextInput
                             size="sm"
                             aria-label={`Send to for ${d.name}`}
                             placeholder={TYPES[d.type].field}
                             value={d.target || ""}
-                            onChange={(e) => replace({ ...d, target: e.target.value }, false)}
+                            onChange={(v) => replace({ ...d, target: v }, false)}
                             onBlur={() => persist(latestRef.current)}
                           />
                         )}
                         {d.type === "email" && (
-                          <Form.Control
+                          <TextInput
                             size="sm"
                             aria-label={`Send from for ${d.name}`}
                             placeholder="From: the server's address"
                             value={d.from || ""}
-                            onChange={(e) => replace({ ...d, from: e.target.value }, false)}
+                            onChange={(v) => replace({ ...d, from: v }, false)}
                             onBlur={() => persist(latestRef.current)}
                           />
                         )}
@@ -276,13 +288,13 @@ export function Notifications() {
                     id: "notifyOnSuccess",
                     header: "Immediate success",
                     cell: (d) => (
-                      <Form.Check
+                      <Check
                         type="checkbox"
                         id={`${d.id}-notify-success`}
                         label="Every snapshot"
                         aria-label={`Immediate success for ${d.name}`}
                         checked={!!d.notifyOnSuccess}
-                        onChange={(e) => replace({ ...d, notifyOnSuccess: e.target.checked })}
+                        onChange={(v) => replace({ ...d, notifyOnSuccess: v })}
                       />
                     ),
                   },
@@ -294,20 +306,18 @@ export function Notifications() {
                       </span>
                     ),
                     cell: (d) => (
-                      <Form.Select
+                      <Select
                         size="sm"
                         aria-label={`Periodic digest for ${d.name}`}
                         value={d.digest?.freq || "off"}
-                        onChange={(e) =>
-                          replace({ ...d, digest: { ...DEFAULT_DIGEST, ...d.digest, freq: e.target.value } })
-                        }
+                        onChange={(v) => replace({ ...d, digest: { ...DEFAULT_DIGEST, ...d.digest, freq: v } })}
                       >
                         {DIGEST.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name}
                           </option>
                         ))}
-                      </Form.Select>
+                      </Select>
                     ),
                   },
                   { id: "when", header: "When", cell: (d) => <WhenCell d={d} onChange={(x) => replace(x)} /> },
@@ -359,12 +369,12 @@ export function Notifications() {
                   <div className="col-md-6 col-lg-3">
                     <Field label="SMTP server">
                       {(id) => (
-                        <Form.Control
+                        <TextInput
                           id={id}
                           size="sm"
                           placeholder="smtp.example.com"
                           value={smtp.server || ""}
-                          onChange={(e) => changeSmtp({ server: e.target.value })}
+                          onChange={(v) => changeSmtp({ server: v })}
                           onBlur={() => persist(latestRef.current)}
                         />
                       )}
@@ -388,11 +398,11 @@ export function Notifications() {
                   <div className="col-md-6 col-lg-3">
                     <Field label="Username" help="Leave blank if the server needs no authentication.">
                       {(id) => (
-                        <Form.Control
+                        <TextInput
                           id={id}
                           size="sm"
                           value={smtp.username || ""}
-                          onChange={(e) => changeSmtp({ username: e.target.value })}
+                          onChange={(v) => changeSmtp({ username: v })}
                           onBlur={() => persist(latestRef.current)}
                         />
                       )}
@@ -401,12 +411,12 @@ export function Notifications() {
                   <div className="col-md-6 col-lg-2">
                     <Field label="Password">
                       {(id) => (
-                        <Form.Control
+                        <TextInput
                           id={id}
                           type="password"
                           size="sm"
                           value={smtp.password || ""}
-                          onChange={(e) => changeSmtp({ password: e.target.value })}
+                          onChange={(v) => changeSmtp({ password: v })}
                           onBlur={() => persist(latestRef.current)}
                         />
                       )}
@@ -415,12 +425,12 @@ export function Notifications() {
                   <div className="col-md-6 col-lg-2">
                     <Field label="From address">
                       {(id) => (
-                        <Form.Control
+                        <TextInput
                           id={id}
                           size="sm"
                           placeholder="backups@example.com"
                           value={smtp.from || ""}
-                          onChange={(e) => changeSmtp({ from: e.target.value })}
+                          onChange={(v) => changeSmtp({ from: v })}
                           onBlur={() => persist(latestRef.current)}
                         />
                       )}

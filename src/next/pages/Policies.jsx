@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import { includesText } from "../format";
 import Button from "react-bootstrap/Button";
-import Form from "react-bootstrap/Form";
 import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { api } from "../api";
@@ -12,7 +11,7 @@ import { SetsBadges } from "../policy/SetsBadges";
 import { rulesBucket, setSections } from "../policy/summary";
 import { loadExclusions } from "../exclusions";
 import { ownerName } from "../snapshots";
-import { CliCommand, DataTable, Loaded, Page, SearchBox, Toolbar } from "../ui";
+import { CliCommand, DataTable, Loaded, Page, SearchBox, Select, Toolbar } from "../ui";
 
 const VIEWS = [
   ["applicable", "Policies that apply here"],
@@ -90,13 +89,13 @@ export function Policies() {
             <>
               <Toolbar>
                 <Toolbar.Group label="Show" nowrap>
-                  <Form.Select size="sm" aria-label="Show" value={view} onChange={(e) => setView(e.target.value)}>
+                  <Select size="sm" aria-label="Show" value={view} onChange={(v) => setView(v)}>
                     {VIEWS.map(([v, l]) => (
                       <option key={v} value={v}>
                         {l}
                       </option>
                     ))}
-                  </Form.Select>
+                  </Select>
                   <SearchBox
                     value={filter}
                     onChange={setFilter}
