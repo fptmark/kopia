@@ -22,13 +22,17 @@ export const POLL = {
  *
  * load is a function returning a promise of the data (or a URL, which is fetched as JSON). It runs again when
  * deps change and, if refreshMs is set, on that interval without showing the loading state. A newer request
- * wins; an older answer that arrives late is dropped.
+ * wins; an older answer that arrives late is dropped. until(data) stops the interval once the data says the
+ * thing it follows is finished (a task that ended, a search that is no longer running).
  */
-export function useLoad(load, deps = [], { refreshMs = 0, enabled = true } = {}) {
+export function useLoad(load, deps = [], { refreshMs = 0, enabled = true, until } = {}) {
   const [state, setState] = useState({ data: undefined, error: null, loading: enabled });
   const latestRef = useRef(0);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const untilRef = useRef(until);
+  untilRef.current = until;
+  const finishedRef = useRef(false);
 
   const run = useCallback((quiet) => {
     const id = ++latestRef.current;
@@ -38,7 +42,12 @@ export function useLoad(load, deps = [], { refreshMs = 0, enabled = true } = {})
     const source = loadRef.current;
     const promise = typeof source === "string" ? api.get(source).then((r) => r.data) : source();
     promise.then(
-      (data) => id === latestRef.current && setState({ data, error: null, loading: false }),
+      (data) => {
+        if (id === latestRef.current) {
+          finishedRef.current = !!untilRef.current?.(data);
+          setState({ data, error: null, loading: false });
+        }
+      },
       (e) => id === latestRef.current && setState((s) => ({ data: s.data, error: errorMessage(e), loading: false })),
     );
   }, []);
@@ -47,11 +56,12 @@ export function useLoad(load, deps = [], { refreshMs = 0, enabled = true } = {})
     if (!enabled) {
       return undefined;
     }
+    finishedRef.current = false;
     run(false);
     if (!refreshMs) {
       return undefined;
     }
-    const t = window.setInterval(() => run(true), refreshMs);
+    const t = window.setInterval(() => !finishedRef.current && run(true), refreshMs);
     return () => window.clearInterval(t);
     // deps is the caller's list of what the request depends on
     // eslint-disable-next-line @eslint-react/exhaustive-deps

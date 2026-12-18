@@ -15,7 +15,7 @@ import {
   searchRange,
   startSearch,
 } from "../search";
-import { useAction, useLoad, useNotice } from "../hooks";
+import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { loadRulesStatus } from "../rules";
 import { sourcePathFromString } from "../snapshots";
 import {
@@ -147,7 +147,6 @@ export function Files() {
       return null;
     }
   });
-  const [status, setStatus] = useState(null);
   const notice = useNotice();
   const { busy: starting, run } = useAction(notice);
 
@@ -162,31 +161,23 @@ export function Files() {
   const forget = useCallback(() => {
     remember(SEARCH_ID_KEY, null);
     setSearchId(null);
-    setStatus(null);
   }, []);
 
-  // a search the server no longer knows (it was restarted) is dropped
-  const refresh = useCallback(() => {
-    if (searchId) {
-      loadSearch(searchId).then(setStatus, forget);
-    }
-  }, [searchId, forget]);
-
+  // follows the search while it runs; one the server no longer knows (it was restarted) is dropped
+  const search = useLoad(() => loadSearch(searchId).then((s) => ({ ...s, id: searchId })), [searchId], {
+    enabled: !!searchId,
+    refreshMs: POLL.now,
+    until: (s) => !s.running,
+  });
+  const status = searchId && search.data?.id === searchId ? search.data : null;
+  const refresh = search.refresh;
   useEffect(() => {
-    if (searchId) {
-      loadSearch(searchId).then(setStatus, forget);
+    if (searchId && search.error) {
+      forget();
     }
-  }, [searchId, forget]);
+  }, [searchId, search.error, forget]);
 
   const running = !!status?.running;
-
-  useEffect(() => {
-    if (!running) {
-      return undefined;
-    }
-    const t = window.setInterval(refresh, 1000);
-    return () => window.clearInterval(t);
-  }, [running, refresh]);
 
   const ranges = availableRanges(avail);
   const rangeValue = ranges.some((r) => r.value === range) ? range : "all";
@@ -201,7 +192,6 @@ export function Files() {
       fail: "Unable to start the search",
       then: (r) => {
         remember(SEARCH_ID_KEY, r.id);
-        setStatus(null);
         setSearchId(r.id);
       },
     });

@@ -5,7 +5,7 @@ import InputGroup from "react-bootstrap/InputGroup";
 import Spinner from "react-bootstrap/Spinner";
 import { useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
-import { useAction, useDebounced, useLoad, useNotice } from "../hooks";
+import { POLL, useAction, useDebounced, useLoad, useNotice } from "../hooks";
 import { PolicyFields } from "../policy/PolicyFields";
 import { usePolicy } from "../policy/usePolicy";
 import { repoPath } from "../repository";
@@ -16,30 +16,7 @@ import { Check, CliCommand, Field, NoticeBar, Page, Panel, SizeText, Stat, Stats
 
 /** The result of an estimate: what a snapshot of the folder would hold, with the counts of what is left out. */
 function Estimate({ taskId }) {
-  const [task, setTask] = useState(null);
-
-  useEffect(() => {
-    let live = true;
-    const tick = () =>
-      loadTask(taskId).then((t) => {
-        if (live) {
-          setTask(t);
-        }
-        return t;
-      });
-    const timer = window.setInterval(
-      () =>
-        tick()
-          .then((t) => t.endTime && window.clearInterval(timer))
-          .catch(() => {}),
-      500,
-    );
-    tick().catch(() => {});
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-    };
-  }, [taskId]);
+  const { data: task } = useLoad(() => loadTask(taskId), [taskId], { refreshMs: POLL.now, until: (t) => !!t.endTime });
 
   if (!task?.counters) {
     return <Spinner animation="border" size="sm" />;
