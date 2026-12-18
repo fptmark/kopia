@@ -1,8 +1,7 @@
 import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
-import { errorMessage } from "../api";
-import { useLoad } from "../hooks";
+import { useAction, useLoad, useNotice } from "../hooks";
 import {
   describePattern,
   loadExclusions,
@@ -23,6 +22,7 @@ import {
   ExclusionDriftList,
   Loaded,
   Notice,
+  NoticeBar,
   StatusBadge,
   SwitchField,
   DateTimeText,
@@ -147,13 +147,12 @@ function RuleList({ own, seq, busyId, onMove, onEdit, onRemove, emptyText }) {
 
 /** The Add-rule form shared by the Global/Source/Target tabs. allowIgnore is false for Target (Ignore
  * errors has no Target tier -- see the server's own Add, which rejects the combination). */
-function AddRuleForm({ level, source, repoId, allowIgnore, onAdded }) {
+function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) {
   const [type, setType] = useState("exclude");
   const [pattern, setPattern] = useState("");
   const [kind, setKind] = useState("");
   const [days, setDays] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, run } = useAction(notice);
 
   const trimmed = pattern.trim();
   // A line break or comma separates several patterns in one go (e.g. pasting "*.jpg, *.zip"); a comma can
@@ -169,27 +168,29 @@ function AddRuleForm({ level, source, repoId, allowIgnore, onAdded }) {
     if (patterns.length === 0) {
       return;
     }
-    setBusy(true);
-    setError("");
 
     // Sequential, not Promise.all: each add assigns the next Order in the bucket server-side, so
     // concurrent requests could race for the same slot.
-    patterns
-      .reduce(
-        (chain, p) =>
-          chain.then(() =>
-            type === "ignore"
-              ? addIgnoredError({ source, pattern: p, kind, expiresDays: days })
-              : addRule({ level, source, pattern: p, type }, repoId),
-          ),
-        Promise.resolve(),
-      )
-      .then(() => {
-        setPattern("");
-        onAdded(type, patterns.join(", "));
-      })
-      .catch((err) => setError(errorMessage(err)))
-      .finally(() => setBusy(false));
+    run(
+      () =>
+        patterns.reduce(
+          (chain, p) =>
+            chain.then(() =>
+              type === "ignore"
+                ? addIgnoredError({ source, pattern: p, kind, expiresDays: days })
+                : addRule({ level, source, pattern: p, type }, repoId),
+            ),
+          Promise.resolve(),
+        ),
+      {
+        ok: `Added ${patterns.join(", ")}.`,
+        fail: "Not added",
+        then: () => {
+          setPattern("");
+          onChanged();
+        },
+      },
+    );
   };
 
   return (
@@ -252,7 +253,6 @@ function AddRuleForm({ level, source, repoId, allowIgnore, onAdded }) {
           <PatternKind pattern={patterns[0]} />
         </span>
       )}
-      {error && <Notice kind="error">{error}</Notice>}
     </Form>
   );
 }
@@ -267,8 +267,9 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
   const [pattern, setPattern] = useState(rule.pattern);
   const [kind, setKind] = useState(rule.kind || "");
   const [days, setDays] = useState(rule.expires ? 30 : 0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  // its own notice: a failure shows in the dialog, which stays open
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
 
   const trimmed = pattern.trim();
 
@@ -276,19 +277,13 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
     if (!trimmed) {
       return;
     }
-    setBusy(true);
-    setError("");
-
-    const action = isIgnore
-      ? editIgnoredError(rule.id, { pattern: trimmed, kind, expiresDays: days })
-      : editRule(rule.id, { pattern: trimmed, type }, rule.repoId);
-
-    action
-      .then(() => onSaved())
-      .catch((e) => {
-        setBusy(false);
-        setError("Not saved: " + errorMessage(e));
-      });
+    run(
+      () =>
+        isIgnore
+          ? editIgnoredError(rule.id, { pattern: trimmed, kind, expiresDays: days })
+          : editRule(rule.id, { pattern: trimmed, type }, rule.repoId),
+      { fail: "Not saved", then: onSaved },
+    );
   };
 
   return (
@@ -365,7 +360,7 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
           </Form.Select>
         </Form.Group>
       )}
-      {error && <Notice kind="error">{error}</Notice>}
+      <NoticeBar notice={notice} />
     </ConfirmDialog>
   );
 }
@@ -373,13 +368,24 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
 /** One bucket's rules: a respect-upstream toggle (only a source or a source/target has an upstream), the
  * rule list, and the add-row form. Loads its own respect-upstream state since it only matters for this one
  * (source, repoId) context. */
-function RulesTab({ level, source, repoId, upstreamLabel, rules, onChanged, onEdit, onRemove, template = false }) {
+function RulesTab({
+  level,
+  source,
+  repoId,
+  upstreamLabel,
+  rules,
+  notice,
+  onChanged,
+  onEdit,
+  onRemove,
+  template = false,
+}) {
   // The bucket this tab edits, and -- for Target -- its own upstream (Source) too, since the sequence
   // Target resolves into depends on whether Source itself respects Global, one level further up.
   const hasUpstream = level === "source" || level === "target";
   const ownResp = useLoad(() => loadRespectsUpstream(source, repoId), [source, repoId], { enabled: hasUpstream });
   const sourceResp = useLoad(() => loadRespectsUpstream(source, ""), [source], { enabled: level === "target" });
-  const [savingRespect, setSavingRespect] = useState(false);
+  const { busy: savingRespect, run } = useAction(notice);
 
   const loaded = !hasUpstream || (ownResp.data !== undefined && (level !== "target" || sourceResp.data !== undefined));
   if (!loaded) {
@@ -396,23 +402,18 @@ function RulesTab({ level, source, repoId, upstreamLabel, rules, onChanged, onEd
         targetRespects: level === "target" ? ownResp.data : true,
       });
 
-  const move = (row, dir) => {
-    moveRule(row.id, dir < 0 ? "up" : "down")
-      .then(() => onChanged("success", null))
-      .catch((e) => onChanged("error", "Not moved: " + errorMessage(e)));
-  };
+  const move = (row, dir) =>
+    run(() => moveRule(row.id, dir < 0 ? "up" : "down"), { fail: "Not moved", then: onChanged });
   const remove = (row) => onRemove(row);
 
-  const toggleRespect = (checked) => {
-    setSavingRespect(true);
-    setRespectsUpstream(source, repoId, checked)
-      .then(() => {
+  const toggleRespect = (checked) =>
+    run(() => setRespectsUpstream(source, repoId, checked), {
+      fail: "Not saved",
+      then: () => {
         ownResp.reload();
-        onChanged("success", null);
-      })
-      .catch((e) => onChanged("error", "Not saved: " + errorMessage(e)))
-      .finally(() => setSavingRespect(false));
-  };
+        onChanged();
+      },
+    });
 
   return (
     <>
@@ -448,14 +449,16 @@ function RulesTab({ level, source, repoId, upstreamLabel, rules, onChanged, onEd
         source={source}
         repoId={repoId}
         allowIgnore={level === "global" || level === "source"}
-        onAdded={(type, pattern) => onChanged("success", `Added ${pattern}.`)}
+        notice={notice}
+        onChanged={onChanged}
       />
     </>
   );
 }
 
 /** A bucket's removed rules, folded away: each propagate puts its template's old rules here too. */
-function RemovedRules({ removed, onRestored, onError }) {
+function RemovedRules({ removed, notice, onChanged }) {
+  const { run } = useAction(notice);
   if (removed.length === 0) {
     return null;
   }
@@ -481,9 +484,11 @@ function RemovedRules({ removed, onRestored, onError }) {
                     size="sm"
                     variant="secondary"
                     onClick={() =>
-                      restoreRemovedRule(r.id)
-                        .then(() => onRestored(r.pattern))
-                        .catch((e) => onError("Not restored: " + errorMessage(e)))
+                      run(() => restoreRemovedRule(r.id), {
+                        ok: `Restored ${r.pattern}.`,
+                        fail: "Not restored",
+                        then: onChanged,
+                      })
                     }
                   >
                     Restore
@@ -568,39 +573,29 @@ export function RulesPanel({
   onChanged,
 }) {
   const exState = useLoad(loadExclusions, [source, repoId]);
-  const [message, setMessage] = useState(null);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
   const [removing, setRemoving] = useState(null);
   const [editing, setEditing] = useState(null);
-  const [busy, setBusy] = useState(false);
 
-  const done = (kind, text) => {
-    if (text) {
-      setMessage({ kind, text });
-    }
+  // whatever changed a rule: read the rules again, and tell the editor around us
+  const changed = () => {
     exState.reload();
     onChanged?.();
   };
 
-  const remove = () => {
-    setBusy(true);
-    removeRule(removing.id)
-      .then(() => done("success", `Removed ${removing.pattern}.`))
-      .catch((e) => done("error", "Not removed: " + errorMessage(e)))
-      .finally(() => {
-        setBusy(false);
-        setRemoving(null);
-      });
-  };
+  const remove = () =>
+    run(() => removeRule(removing.id), {
+      ok: `Removed ${removing.pattern}.`,
+      fail: "Not removed",
+      then: changed,
+    }).then(() => setRemoving(null));
 
   return (
     <Loaded state={exState}>
       {(ex) => (
         <>
-          {message && (
-            <Notice kind={message.kind} onClose={() => setMessage(null)}>
-              {message.text}
-            </Notice>
-          )}
+          <NoticeBar notice={notice} />
           <RulesTab
             level={level}
             template={template}
@@ -608,7 +603,8 @@ export function RulesPanel({
             repoId={repoId}
             upstreamLabel={upstreamLabel}
             rules={ex.rules}
-            onChanged={done}
+            notice={notice}
+            onChanged={changed}
             onEdit={setEditing}
             onRemove={setRemoving}
           />
@@ -621,8 +617,8 @@ export function RulesPanel({
           )}
           <RemovedRules
             removed={(ex.removed ?? []).filter((r) => r.source === source && (r.repoId || "") === repoId)}
-            onRestored={(pattern) => done("success", `Restored ${pattern}.`)}
-            onError={(text) => done("error", text)}
+            notice={notice}
+            onChanged={changed}
           />
           <ConfirmDialog
             show={!!removing}
@@ -647,7 +643,8 @@ export function RulesPanel({
               onClose={() => setEditing(null)}
               onSaved={() => {
                 setEditing(null);
-                done("success", `Saved ${editing.pattern}.`);
+                notice.success(`Saved ${editing.pattern}.`);
+                changed();
               }}
             />
           )}
@@ -686,23 +683,18 @@ export function TemplateRulesPanel({ level, source, repoId, onChanged }) {
 export function DriftNotice() {
   const state = useLoad(loadExclusions, []);
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(null);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
   const drift = state.data?.drift ?? [];
 
-  const fix = () => {
-    setBusy(true);
-    reconcileExclusions()
-      .then((r) =>
-        setMessage({ kind: "success", text: `Kopia's policies now follow the rules (${r.changes.length} changed).` }),
-      )
-      .catch((e) => setMessage({ kind: "error", text: "Not fixed: " + errorMessage(e) }))
-      .finally(() => {
-        setBusy(false);
-        setConfirming(false);
-        state.reload();
-      });
-  };
+  const fix = () =>
+    run(reconcileExclusions, {
+      ok: (r) => `Kopia's policies now follow the rules (${r.changes.length} changed).`,
+      fail: "Not fixed",
+    }).then(() => {
+      setConfirming(false);
+      state.reload();
+    });
 
   return (
     <>
@@ -717,11 +709,7 @@ export function DriftNotice() {
           <ExclusionDriftList drift={drift} />
         </Notice>
       )}
-      {message && (
-        <Notice kind={message.kind} onClose={() => setMessage(null)}>
-          {message.text}
-        </Notice>
-      )}
+      <NoticeBar notice={notice} />
       <ConfirmDialog
         show={confirming}
         title="Write the rules into Kopia's policies?"

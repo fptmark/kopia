@@ -1,82 +1,54 @@
-import React from "react";
-import { render, screen, waitFor, act } from "@testing-library/react";
-import "@testing-library/jest-dom";
+import { renderHook, act } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
-import { useLoad, useDebounced } from "../../src/next/hooks";
+import { useAction, useNotice } from "../../src/next/hooks";
 
-function Probe({ load, deps = [], options }) {
-  const s = useLoad(load, deps, options);
-  return (
-    <div>
-      <span data-testid="data">{s.data === undefined ? "none" : JSON.stringify(s.data)}</span>
-      <span data-testid="error">{s.error ?? ""}</span>
-      <span data-testid="loading">{String(s.loading)}</span>
-      <button onClick={s.reload}>reload</button>
-    </div>
-  );
+function setup() {
+  return renderHook(() => {
+    const notice = useNotice();
+    return { notice, action: useAction(notice) };
+  });
 }
 
-describe("useLoad", () => {
-  it("loads, then shows the data", async () => {
-    const load = vi.fn().mockResolvedValue({ a: 1 });
-    render(<Probe load={load} />);
-    expect(screen.getByTestId("loading")).toHaveTextContent("true");
-    await waitFor(() => expect(screen.getByTestId("data")).toHaveTextContent('{"a":1}'));
-    expect(screen.getByTestId("loading")).toHaveTextContent("false");
-  });
-
-  it("reports an error and keeps earlier data when a reload fails", async () => {
-    const load = vi.fn().mockResolvedValueOnce("first").mockRejectedValueOnce({ message: "no route to host" });
-    render(<Probe load={load} />);
-    await waitFor(() => expect(screen.getByTestId("data")).toHaveTextContent("first"));
-    await act(async () => screen.getByText("reload").click());
-    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent("no route to host"));
-    expect(screen.getByTestId("data")).toHaveTextContent("first");
-  });
-
-  it("loads again when its dependencies change, and drops an older answer that arrives late", async () => {
-    let resolveFirst;
-    const load = vi.fn((x) => (x === 1 ? new Promise((r) => (resolveFirst = r)) : Promise.resolve("second")));
-    const { rerender } = render(<Probe load={() => load(1)} deps={[1]} />);
-    rerender(<Probe load={() => load(2)} deps={[2]} />);
-    await waitFor(() => expect(screen.getByTestId("data")).toHaveTextContent("second"));
-    await act(async () => resolveFirst("first"));
-    expect(screen.getByTestId("data")).toHaveTextContent("second");
-  });
-
-  it("does nothing while disabled", () => {
-    const load = vi.fn().mockResolvedValue(1);
-    render(<Probe load={load} options={{ enabled: false }} />);
-    expect(load).not.toHaveBeenCalled();
-  });
-
-  it("refreshes on an interval without going back to loading", async () => {
-    vi.useFakeTimers();
-    const load = vi.fn().mockResolvedValue("x");
-    render(<Probe load={load} options={{ refreshMs: 1000 }} />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(3100);
+describe("useAction", () => {
+  it("reports success, runs what follows, and is busy meanwhile", async () => {
+    const { result } = setup();
+    const then = vi.fn();
+    let release;
+    let done;
+    act(() => {
+      done = result.current.action.run(() => new Promise((r) => (release = r)), { ok: (v) => `Got ${v}.`, then });
     });
-    expect(load.mock.calls.length).toBeGreaterThanOrEqual(4);
-    expect(screen.getByTestId("loading")).toHaveTextContent("false");
-    vi.useRealTimers();
-  });
-});
-
-function D({ v }) {
-  return <span data-testid="v">{useDebounced(v, 200)}</span>;
-}
-
-describe("useDebounced", () => {
-  it("follows the value after it settles", async () => {
-    vi.useFakeTimers();
-    const { rerender } = render(<D v="a" />);
-    rerender(<D v="ab" />);
-    expect(screen.getByTestId("v")).toHaveTextContent("a");
+    expect(result.current.action.busy).toBe(true);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(250);
+      release(7);
+      await done;
     });
-    expect(screen.getByTestId("v")).toHaveTextContent("ab");
-    vi.useRealTimers();
+    expect(result.current.action.busy).toBe(false);
+    expect(result.current.notice.message).toEqual({ kind: "success", text: "Got 7." });
+    expect(then).toHaveBeenCalledWith(7);
+  });
+
+  it("reports a failure as 'prefix: reason' and resolves false without running what follows", async () => {
+    const { result } = setup();
+    const then = vi.fn();
+    let ok;
+    await act(async () => {
+      ok = await result.current.action.run(() => Promise.reject(new Error("disk full")), { fail: "Not saved", then });
+    });
+    expect(ok).toBe(false);
+    expect(then).not.toHaveBeenCalled();
+    expect(result.current.notice.message.kind).toBe("error");
+    expect(result.current.notice.message.text).toMatch(/^Not saved: /);
+  });
+
+  it("shows nothing for a success with no text, and a notice can be cleared", async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.action.run(() => Promise.resolve(), {});
+    });
+    expect(result.current.notice.message).toBeNull();
+    act(() => result.current.notice.error("x"));
+    act(() => result.current.notice.clear());
+    expect(result.current.notice.message).toBeNull();
   });
 });

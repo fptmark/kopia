@@ -22,6 +22,15 @@ export function Notice({ kind = "info", title, children, onClose, ...rest }) {
   );
 }
 
+/** The notice a useNotice() holds, dismissible; nothing while there is none. */
+export function NoticeBar({ notice, ...rest }) {
+  return notice.message ? (
+    <Notice kind={notice.message.kind} onClose={notice.clear} {...rest}>
+      {notice.message.text}
+    </Notice>
+  ) : null;
+}
+
 export function Loading({ label = "Loading" }) {
   return (
     <div className="nx-loading" role="status" aria-label={label}>

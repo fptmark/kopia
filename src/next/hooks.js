@@ -73,3 +73,52 @@ export function queryState(location, navigate) {
   };
   return [q, set];
 }
+
+/**
+ * The one message a page or panel shows about what the user just did: { message, success, error, clear }.
+ * message is {kind, text} or null. Show it with <NoticeBar notice={notice} />.
+ */
+export function useNotice() {
+  const [message, setMessage] = useState(null);
+  return {
+    message,
+    success: useCallback((text) => setMessage({ kind: "success", text }), []),
+    error: useCallback((text) => setMessage({ kind: "error", text }), []),
+    clear: useCallback(() => setMessage(null), []),
+  };
+}
+
+/**
+ * Runs an async user action with its busy flag, and reports the outcome to a notice:
+ *   const act = useAction(notice);
+ *   act.run(() => removeRepo(id), { ok: "Removed.", fail: "Not removed", then: reload });
+ * ok is the success text (or a function of the result; nothing is shown when it returns empty), fail the
+ * prefix of the failure text ("Not removed: reason"), then runs after success. run resolves to true on
+ * success and false on failure, so callers can chain; busy is true while it runs.
+ */
+export function useAction(notice) {
+  const [busy, setBusy] = useState(false);
+  const noticeRef = useRef(notice);
+  noticeRef.current = notice;
+  const run = useCallback((action, { ok, fail = "Failed", then } = {}) => {
+    setBusy(true);
+    return Promise.resolve()
+      .then(action)
+      .then(
+        (result) => {
+          const text = typeof ok === "function" ? ok(result) : ok;
+          if (text) {
+            noticeRef.current?.success(text);
+          }
+          then?.(result);
+          return true;
+        },
+        (e) => {
+          noticeRef.current?.error(fail + ": " + errorMessage(e));
+          return false;
+        },
+      )
+      .finally(() => setBusy(false));
+  }, []);
+  return { busy, run };
+}
