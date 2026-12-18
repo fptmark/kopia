@@ -3,7 +3,7 @@ import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import InputGroup from "react-bootstrap/InputGroup";
 import Spinner from "react-bootstrap/Spinner";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 import { SetupRepository } from "../../components/SetupRepository";
 import { AppContext } from "../../contexts/AppContext";
 import { api, errorMessage } from "../api";
@@ -22,6 +22,7 @@ import {
   setRepoDescription,
 } from "../repository";
 import { loadRepos, removeRepo, updateRepo, updateRepoStallTimeout } from "../repos";
+import { templateURL } from "../templates";
 import {
   AddTargetDialog,
   ConfirmDialog,
@@ -511,6 +512,16 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
               {storageUsage.data?.running ? <Spinner animation="border" size="sm" /> : <ScanGlyph />}
             </Button>
             <CliCopyButton command="repository status" />
+            <Button
+              as={Link}
+              size="sm"
+              variant="secondary"
+              to={templateURL("target", repo.id)}
+              title="Settings and rules for every source on this target"
+              data-testid="target-template"
+            >
+              Template
+            </Button>
             <Button size="sm" variant="danger" data-testid="delete-target" disabled={removing} onClick={onDelete}>
               Delete
             </Button>

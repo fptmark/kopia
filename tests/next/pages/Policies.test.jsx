@@ -54,13 +54,15 @@ describe("Policies page", () => {
     renderRoutes([{ path: "/policies", element: <Policies /> }], { initialEntries: ["/policies"] });
     await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
 
-    expect(screen.getByText("Global")).toBeInTheDocument();
+    // the template tree above the list has a "Global" of its own
+    const list = screen.getByText("/Users/me").closest("table");
+    expect(within(list).getByText("Global")).toBeInTheDocument();
     expect(screen.queryByText("/data")).not.toBeInTheDocument();
     const row = screen.getByText("/Users/me").closest("tr");
     expect(within(row).getByText("Files")).toBeInTheDocument();
 
     // logging has keys in its JSON but nothing set underneath, so it's not shown as a defined section
-    const globalRow = screen.getByText("Global").closest("tr");
+    const globalRow = within(list).getByText("Global").closest("tr");
     expect(within(globalRow).getByText("Files")).toBeInTheDocument();
     expect(within(globalRow).queryByText("Logging")).not.toBeInTheDocument();
   });

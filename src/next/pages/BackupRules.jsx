@@ -74,7 +74,7 @@ function repoNames(allSources) {
 
 function scopeLabel(rule, repoNamesById) {
   if (!rule.source) {
-    return "Global";
+    return rule.repoId ? "Target template — " + (repoNamesById[rule.repoId] || rule.repoId) : "Global";
   }
   if (!rule.repoId) {
     return "Source — " + rule.source;
@@ -343,24 +343,31 @@ export function EditRuleDialog({ rule, onClose, onSaved }) {
 /** The Global/Source/Target tab body: a respect-upstream toggle (Global has no upstream, so none), the
  * rule list, and the add-row form. Loads its own respect-upstream state since it only matters for this one
  * (source, repoId) context. */
-export function RulesTab({ level, source, repoId, upstreamLabel, rules, onChanged, onEdit, onRemove }) {
+export function RulesTab({ level, source, repoId, upstreamLabel, rules, onChanged, onEdit, onRemove, template = false }) {
   // The bucket this tab edits, and -- for Target -- its own upstream (Source) too, since the sequence
   // Target resolves into depends on whether Source itself respects Global, one level further up.
-  const ownResp = useLoad(() => loadRespectsUpstream(source, repoId), [source, repoId], { enabled: level !== "global" });
+  const ownResp = useLoad(() => loadRespectsUpstream(source, repoId), [source, repoId], { enabled: !template && level !== "global" });
   const sourceResp = useLoad(() => loadRespectsUpstream(source, ""), [source], { enabled: level === "target" });
   const [savingRespect, setSavingRespect] = useState(false);
 
-  const loaded = level === "global" || (ownResp.data !== undefined && (level !== "target" || sourceResp.data !== undefined));
+  const loaded = template || level === "global" || (ownResp.data !== undefined && (level !== "target" || sourceResp.data !== undefined));
   if (!loaded) {
     return null;
   }
 
-  const seq = resolveEffectiveSequence(rules, source, repoId, {
-    sourceRespects: level === "target" ? sourceResp.data : ownResp.data,
-    targetRespects: level === "target" ? ownResp.data : true,
-  });
+  // a template stands alone and copies only Exclude and Include rules, so only its own can shadow each other
+  const bucket = rules
+    .filter((r) => r.source === source && (r.repoId || "") === repoId)
+    .filter((r) => !template || r.type !== "ignore")
+    .sort((a, b) => a.order - b.order);
+  const seq = template
+    ? bucket
+    : resolveEffectiveSequence(rules, source, repoId, {
+        sourceRespects: level === "target" ? sourceResp.data : ownResp.data,
+        targetRespects: level === "target" ? ownResp.data : true,
+      });
   // not taken from seq: that leaves out Ignore-errors rules, which still have to be listed here
-  const own = rules.filter((r) => r.source === source && (r.repoId || "") === repoId).sort((a, b) => a.order - b.order);
+  const own = bucket;
 
   const move = (row, dir) => {
     moveRule(row.id, dir < 0 ? "up" : "down")
@@ -382,7 +389,7 @@ export function RulesTab({ level, source, repoId, upstreamLabel, rules, onChange
 
   return (
     <>
-      {level !== "global" && ownResp.data !== undefined && (
+      {!template && level !== "global" && ownResp.data !== undefined && (
         <SwitchField
           label={"Respect " + upstreamLabel + "'s rules"}
           checked={ownResp.data}
@@ -399,13 +406,21 @@ export function RulesTab({ level, source, repoId, upstreamLabel, rules, onChange
         onMove={move}
         onEdit={onEdit}
         onRemove={remove}
-        emptyText={level === "global" ? "No global rules." : level === "source" ? "This source has no rules of its own." : "No rules for this target yet."}
+        emptyText={
+          template
+            ? "No rules in this template."
+            : level === "global"
+              ? "No global rules."
+              : level === "source"
+                ? "This source has no rules of its own."
+                : "No rules for this target yet."
+        }
       />
       <AddRuleForm
         level={level}
         source={source}
         repoId={repoId}
-        allowIgnore={level !== "target"}
+        allowIgnore={!template && level !== "target"}
         onAdded={(type, pattern) => onChanged("success", `Added ${pattern}.`)}
       />
     </>
@@ -418,7 +433,7 @@ export function RulesTab({ level, source, repoId, upstreamLabel, rules, onChange
  * time. Used by the Policy page's Rules tab (see PolicyFields' rulesTarget prop), so a target's rules can be
  * edited right where the rest of its policy is, without losing the one shared implementation.
  */
-export function TargetRulesPanel({ source, repoId, upstreamLabel = "Source" }) {
+export function TargetRulesPanel({ source, repoId, upstreamLabel = "Source", level = "target", template = false }) {
   const exState = useLoad(loadExclusions, [source, repoId]);
   const [message, setMessage] = useState(null);
   const [removing, setRemoving] = useState(null);
@@ -453,7 +468,8 @@ export function TargetRulesPanel({ source, repoId, upstreamLabel = "Source" }) {
             </Notice>
           )}
           <RulesTab
-            level="target"
+            level={level}
+            template={template}
             source={source}
             repoId={repoId}
             upstreamLabel={upstreamLabel}
@@ -473,8 +489,9 @@ export function TargetRulesPanel({ source, repoId, upstreamLabel = "Source" }) {
           >
             {removing && (
               <>
-                <PathText>{removing.pattern}</PathText> stops applying to {source}. You can restore it later from
-                the Removed rules tab in Backup Rules.
+                <PathText>{removing.pattern}</PathText>{" "}
+                {template ? "is removed from this template" : "stops applying to " + source}. You can restore it
+                later from the Removed rules tab in Backup Rules.
               </>
             )}
           </ConfirmDialog>
@@ -491,6 +508,22 @@ export function TargetRulesPanel({ source, repoId, upstreamLabel = "Source" }) {
         </>
       )}
     </Loaded>
+  );
+}
+
+const TEMPLATE_RULES_HELP = {
+  global: "Sources set up from templates get these when you propagate. Other sources follow them right away.",
+  source: "Targets set up from templates get these when you propagate. Others follow them right away.",
+  target: "These reach a source on this target only when it is generated or you propagate.",
+};
+
+/** A policy template's own rules. Level "target" here is the server's "repo": every source on one target. */
+export function TemplateRulesPanel({ level, source, repoId }) {
+  return (
+    <>
+      <div className="nx-help">Rules are saved as you make them. {TEMPLATE_RULES_HELP[level]}</div>
+      <TargetRulesPanel level={level === "target" ? "repo" : level} source={source} repoId={repoId} template />
+    </>
   );
 }
 

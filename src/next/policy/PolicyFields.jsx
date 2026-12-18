@@ -3,7 +3,7 @@ import Form from "react-bootstrap/Form";
 import { DurationInput } from "../../components/DurationInput";
 import { formatDuration } from "../../utils/duration";
 import { formatDateTime } from "../format";
-import { TargetRulesPanel } from "../pages/BackupRules";
+import { TargetRulesPanel, TemplateRulesPanel } from "../pages/BackupRules";
 import { NumberField, PathText, StatusBadge, TabNav } from "../ui";
 import { SECTIONS, SECTION_GROUPS } from "./fields";
 import { definedBy, getPath, hasValue, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
@@ -11,6 +11,15 @@ import { definedBy, getPath, hasValue, linesToText, textToLines, textToTimes, ti
 // Synthetic group id for the Rules tab (see PolicyFields' rulesTarget prop) -- not a real SECTIONS entry,
 // since its content is TargetRulesPanel's rule list, not a table of policy-field rows.
 const RULES_GROUP_ID = "rules";
+
+/** Whether a template can carry this setting: Generate and Propagate copy no others. */
+function inTemplate(field, level) {
+  if (field.path === "noParent" || /^actions\.(before|after)Folder\./.test(field.path)) {
+    return false;
+  }
+  // Kopia allows this limit on the global policy only
+  return field.path !== "upload.maxParallelSnapshots" || level === "global";
+}
 
 /** What a setting is in effect, as text. */
 function effectiveText(field, value) {
@@ -310,7 +319,14 @@ function AfterVerifyControl({ field, policy, onChange }) {
         checked={mode === "inherit"}
         onChange={() => choose("inherit")}
       />
-      <Form.Check type="radio" id={name + "-off"} name={name} label="Off" checked={mode === "off"} onChange={() => choose("off")} />
+      <Form.Check
+        type="radio"
+        id={name + "-off"}
+        name={name}
+        label="Off"
+        checked={mode === "off"}
+        onChange={() => choose("off")}
+      />
       <Form.Check
         type="radio"
         id={name + "-new"}
@@ -347,7 +363,7 @@ function AfterVerifyControl({ field, policy, onChange }) {
   );
 }
 
-function Row({ field, policy, onChange, resolved, target, algorithms }) {
+function Row({ field, policy, onChange, resolved, target, algorithms, hideEffective }) {
   const isVerifyPercent = field.type === "verifyPercent";
   const isSchedule = field.type === "schedule";
   const isAfterVerify = field.type === "afterVerify";
@@ -406,26 +422,28 @@ function Row({ field, policy, onChange, resolved, target, algorithms }) {
           <Control field={field} value={mine} onChange={handleChange} algorithms={algorithms} />
         )}
       </div>
-      <div data-testid={"effective-" + field.path}>
-        {field.type === "lines" ? (
-          eff?.length ? (
-            <div className="small" style={{ maxHeight: "8rem", overflowY: "auto" }}>
-              {eff.map((x) => (
-                <div key={x}>
-                  <PathText>{x}</PathText>
-                </div>
-              ))}
-            </div>
+      {!hideEffective && (
+        <div data-testid={"effective-" + field.path}>
+          {field.type === "lines" ? (
+            eff?.length ? (
+              <div className="small" style={{ maxHeight: "8rem", overflowY: "auto" }}>
+                {eff.map((x) => (
+                  <div key={x}>
+                    <PathText>{x}</PathText>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="nx-muted">none</span>
+            )
+          ) : text ? (
+            <span>{text}</span>
           ) : (
-            <span className="nx-muted">none</span>
-          )
-        ) : text ? (
-          <span>{text}</span>
-        ) : (
-          <span className="nx-muted">not set</span>
-        )}
-        {def && text && <div className="nx-help">from {definedBy(def, target)}</div>}
-      </div>
+            <span className="nx-muted">not set</span>
+          )}
+          {def && text && <div className="nx-help">from {definedBy(def, target)}</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -451,26 +469,53 @@ function sectionHasValue(policy, section) {
  * that isn't a specific, known (source, repo) pair (the global policy, a brand-new draft, a subfolder
  * override, or a source with an unresolved/ambiguous target) -- Backup Rules' Target bucket doesn't apply there.
  */
-export function PolicyFields({ target, policyState, initialSection = "retention", hideSourceOnly = false, rulesTarget }) {
-  const baseGroups = hideSourceOnly ? SECTION_GROUPS.filter((g) => !g.sourceOnly) : SECTION_GROUPS;
-  const groups = rulesTarget ? [...baseGroups, { id: RULES_GROUP_ID, label: "Rules", sections: [RULES_GROUP_ID] }] : baseGroups;
+export function PolicyFields({
+  target,
+  policyState,
+  initialSection = "retention",
+  hideSourceOnly = false,
+  rulesTarget,
+  template,
+}) {
+  let baseGroups = hideSourceOnly ? SECTION_GROUPS.filter((g) => !g.sourceOnly) : SECTION_GROUPS;
+  if (template) {
+    // a tab with nothing a template can carry is left out
+    baseGroups = baseGroups.filter((g) =>
+      g.sections.some((id) => SECTIONS.find((s) => s.id === id).fields.some((f) => inTemplate(f, template.level))),
+    );
+  }
+  const groups =
+    rulesTarget || template
+      ? [...baseGroups, { id: RULES_GROUP_ID, label: "Rules", sections: [RULES_GROUP_ID] }]
+      : baseGroups;
   const [section, setSection] = useState(() =>
     groups.some((g) => g.sections.includes(initialSection)) ? initialSection : groups[0].sections[0],
   );
   const { policy, change, resolved, algorithms } = policyState;
   const isRules = section === RULES_GROUP_ID;
   const current = isRules ? null : (SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]);
-  const group = isRules ? groups.find((g) => g.id === RULES_GROUP_ID) : (groups.find((g) => g.sections.includes(current.id)) ?? groups[0]);
-  const subSections = !isRules && group.sections.length > 1 ? group.sections.map((id) => SECTIONS.find((s) => s.id === id)) : null;
+  const group = isRules
+    ? groups.find((g) => g.id === RULES_GROUP_ID)
+    : (groups.find((g) => g.sections.includes(current.id)) ?? groups[0]);
+  const subSections =
+    !isRules && group.sections.length > 1 ? group.sections.map((id) => SECTIONS.find((s) => s.id === id)) : null;
   const groupHasValue = (g) =>
-    g.id !== RULES_GROUP_ID && g.sections.some((id) => sectionHasValue(policy, SECTIONS.find((s) => s.id === id)));
+    g.id !== RULES_GROUP_ID &&
+    g.sections.some((id) =>
+      sectionHasValue(
+        policy,
+        SECTIONS.find((s) => s.id === id),
+      ),
+    );
 
   return (
     <div className="nx-stack" data-testid="policy-fields">
       <TabNav
         tabs={groups.map((g) => ({ id: g.id, label: g.label, strong: groupHasValue(g) }))}
         active={group.id}
-        onChange={(gid) => setSection(gid === RULES_GROUP_ID ? RULES_GROUP_ID : groups.find((g) => g.id === gid).sections[0])}
+        onChange={(gid) =>
+          setSection(gid === RULES_GROUP_ID ? RULES_GROUP_ID : groups.find((g) => g.id === gid).sections[0])
+        }
       />
       {subSections && (
         <TabNav
@@ -480,25 +525,36 @@ export function PolicyFields({ target, policyState, initialSection = "retention"
         />
       )}
       {isRules ? (
-        <TargetRulesPanel source={rulesTarget.source} repoId={rulesTarget.repoId} upstreamLabel={rulesTarget.upstreamLabel} />
+        template ? (
+          <TemplateRulesPanel level={template.level} source={template.source} repoId={template.repoId} />
+        ) : (
+          <TargetRulesPanel
+            source={rulesTarget.source}
+            repoId={rulesTarget.repoId}
+            upstreamLabel={rulesTarget.upstreamLabel}
+          />
+        )
       ) : (
-        <div className="nx-policy">
+        <div className={"nx-policy" + (template ? " nx-policy-template" : "")}>
           <div className="nx-policy-row nx-policy-head">
             <div>Setting</div>
-            <div>This policy</div>
-            <div>In effect</div>
+            <div>{template ? "This template" : "This policy"}</div>
+            {!template && <div>In effect</div>}
           </div>
-          {current.fields.map((f) => (
-            <Row
-              key={f.path}
-              field={f}
-              policy={policy}
-              onChange={change}
-              resolved={resolved}
-              target={target}
-              algorithms={algorithms}
-            />
-          ))}
+          {current.fields
+            .filter((f) => !template || inTemplate(f, template.level))
+            .map((f) => (
+              <Row
+                key={f.path}
+                field={f}
+                policy={policy}
+                onChange={change}
+                resolved={resolved}
+                target={target}
+                algorithms={algorithms}
+                hideEffective={!!template}
+              />
+            ))}
           {resolved && current.id === "scheduling" && (
             <Upcoming
               title="Next snapshots"

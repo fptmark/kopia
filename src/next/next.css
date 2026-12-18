@@ -738,6 +738,20 @@ a.nx-chip:hover {
   border-bottom: 1px solid var(--nx-border);
   align-items: start;
 }
+.nx-policy-template .nx-policy-row {
+  grid-template-columns: minmax(12rem, 1fr) minmax(14rem, 1.4fr);
+}
+.nx-tree-toggle {
+  width: 1.5rem;
+  margin-right: 0.4rem;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--nx-radius);
+  background: var(--nx-surface);
+  color: inherit;
+}
+.nx-tree-child {
+  padding-left: 2.8rem !important;
+}
 .nx-policy-row:last-child {
   border-bottom: 0;
 }
@@ -749,7 +763,8 @@ a.nx-chip:hover {
   align-items: center;
 }
 @media (max-width: 900px) {
-  .nx-policy-row {
+  .nx-policy-row,
+  .nx-policy-template .nx-policy-row {
     grid-template-columns: 1fr;
   }
   .nx-policy-head {
