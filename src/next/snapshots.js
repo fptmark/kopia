@@ -150,3 +150,9 @@ export const historyUrl = (source, repoIDs) => {
 export function loadDiff(from, to, repoID) {
   return api.get(repoPath(repoID, "/api/v1/snapshots/diff"), { params: { from, to } }).then((r) => r.data);
 }
+
+/** The last folder name of a path, e.g. "Downloads" from "/Users/me/Downloads" (trailing slashes and
+ * backslashes tolerated); the whole path if it has none. */
+export function lastPathSegment(path) {
+  return path.replace(/\/+$/, "").split(/[/\\]/).pop() || path;
+}

@@ -7,7 +7,7 @@ import { errorMessage } from "../api";
 import { loadHealth } from "../health";
 import { POLL, useAction, useDebounced, useLoad, useNotice } from "../hooks";
 import { useRepoNames } from "../repos";
-import { historyUrl, loadAllSources, sourceString } from "../snapshots";
+import { historyUrl, lastPathSegment, loadAllSources, sourceString } from "../snapshots";
 import {
   cancelTask,
   failedWithMessage,
@@ -91,8 +91,6 @@ function StatusCell({ task, onDetails, onCancel }) {
     </span>
   );
 }
-
-const lastPathSegment = (path) => path.replace(/\/+$/, "").split(/[/\\]/).pop() || path;
 
 /**
  * Fills in a Verify task's host/userName (its description has only the path) by matching the current
