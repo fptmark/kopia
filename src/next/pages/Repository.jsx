@@ -34,6 +34,7 @@ import {
   LogView,
   Notice,
   NoticeBar,
+  NoticeText,
   NumberField,
   Page,
   Panel,
@@ -189,7 +190,7 @@ function TargetName({ repo, onUpdated }) {
           Cancel
         </Button>
       </InputGroup>
-      {notice.message && <div className="nx-muted small text-danger">{notice.message.text}</div>}
+      <NoticeText notice={notice} block />
     </div>
   );
 }
@@ -274,7 +275,7 @@ function HealthDetail({ health, repoID }) {
         </Button>
         {status.lastDeepRun && <span className="nx-muted small">full check {formatDateTime(status.lastDeepRun)}</span>}
       </div>
-      {notice.message && <div className="nx-muted small">{notice.message.text}</div>}
+      <NoticeText notice={notice} block />
     </div>
   );
 }

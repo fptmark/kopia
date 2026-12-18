@@ -31,6 +31,20 @@ export function NoticeBar({ notice, ...rest }) {
   ) : null;
 }
 
+/** The one-line version of NoticeBar for tight places (a table cell, a row of buttons): red for an error, muted
+ * otherwise. block puts it on its own small line. */
+export function NoticeText({ notice, block = false }) {
+  const m = notice.message;
+  if (!m) {
+    return null;
+  }
+  return (
+    <span className={(m.kind === "error" ? "text-danger" : "nx-muted") + (block ? " d-block small" : "")}>
+      {m.text}
+    </span>
+  );
+}
+
 export function Loading({ label = "Loading" }) {
   return (
     <div className="nx-loading" role="status" aria-label={label}>

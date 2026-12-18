@@ -77,9 +77,7 @@ export function NumberField({ value, onChange, min, max, ...rest }) {
     }
   };
 
-  return (
-    <Form.Control type="number" value={text} onChange={handleChange} min={min} max={max} {...rest} />
-  );
+  return <Form.Control type="number" value={text} onChange={handleChange} min={min} max={max} {...rest} />;
 }
 
 /** A titled group of fields, boxed with its title set into the top-left of the border (like a fieldset). */

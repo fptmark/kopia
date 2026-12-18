@@ -82,6 +82,7 @@ export function useNotice() {
   const [message, setMessage] = useState(null);
   return {
     message,
+    show: useCallback((kind, text) => setMessage({ kind, text }), []),
     success: useCallback((text) => setMessage({ kind: "success", text }), []),
     error: useCallback((text) => setMessage({ kind: "error", text }), []),
     clear: useCallback(() => setMessage(null), []),
@@ -92,7 +93,8 @@ export function useNotice() {
  * Runs an async user action with its busy flag, and reports the outcome to a notice:
  *   const act = useAction(notice);
  *   act.run(() => removeRepo(id), { ok: "Removed.", fail: "Not removed", then: reload });
- * ok is the success text (or a function of the result; nothing is shown when it returns empty), fail the
+ * ok is the success text, or a function of the result returning text or {kind, text} (nothing is shown when
+ * it returns empty), fail the
  * prefix of the failure text ("Not removed: reason"; "" shows the bare reason), then runs after success. run resolves to true on
  * success and false on failure, so callers can chain; busy is true while it runs.
  */
@@ -106,9 +108,14 @@ export function useAction(notice) {
       .then(action)
       .then(
         (result) => {
-          const text = typeof ok === "function" ? ok(result) : ok;
-          if (text) {
-            noticeRef.current?.success(text);
+          const out = typeof ok === "function" ? ok(result) : ok;
+          if (out) {
+            // a string is a success; {kind, text} shows that kind (e.g. a warning)
+            if (typeof out === "object") {
+              noticeRef.current?.show(out.kind, out.text);
+            } else {
+              noticeRef.current?.success(out);
+            }
           }
           then?.(result);
           return true;

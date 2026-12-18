@@ -47,7 +47,11 @@ const PROVIDER_FIELDS = {
     { name: "storageAccount", label: "Storage Account", required: true },
     { name: "storageKey", label: "Access Key", type: "password" },
     { name: "sasToken", label: "SAS Token", type: "password" },
-    { name: "storageDomain", label: "Azure Storage Domain", help: "Defaults to 'blob.core.windows.net' if left blank." },
+    {
+      name: "storageDomain",
+      label: "Azure Storage Domain",
+      help: "Defaults to 'blob.core.windows.net' if left blank.",
+    },
     { name: "prefix", label: "Object Name Prefix" },
   ],
   sftp: (v) => [
@@ -151,7 +155,8 @@ export function validateProviderFields(provider, values) {
     for (const [name, expected] of Object.entries(AWS_KEY_LENGTHS)) {
       const v = values[name];
       if (v && v.length !== expected) {
-        errors[name] = `AWS ${name === "accessKeyID" ? "Access Key IDs" : "Secret Access Keys"} are ${expected} characters (this one is ${v.length}).`;
+        errors[name] =
+          `AWS ${name === "accessKeyID" ? "Access Key IDs" : "Secret Access Keys"} are ${expected} characters (this one is ${v.length}).`;
       }
     }
   }
@@ -227,7 +232,10 @@ export function ProviderConfigFields({ provider, values, onChange, errors }) {
                       data-testid={testId}
                     />
                     {window.kopiaUI ? (
-                      <Button variant="outline-secondary" onClick={() => window.kopiaUI.selectDirectory((p) => set(f.name, p))}>
+                      <Button
+                        variant="outline-secondary"
+                        onClick={() => window.kopiaUI.selectDirectory((p) => set(f.name, p))}
+                      >
                         <FontAwesomeIcon icon={faFolderOpen} />
                       </Button>
                     ) : (

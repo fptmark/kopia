@@ -6,7 +6,7 @@ import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
 import { loadHealth } from "../health";
-import { useDebounced, useLoad } from "../hooks";
+import { useAction, useDebounced, useLoad, useNotice } from "../hooks";
 import { useRepoNames } from "../repos";
 import { historyUrl, loadAllSources, sourceString } from "../snapshots";
 import {
@@ -34,7 +34,7 @@ import {
   EmptyState,
   FailedFilesDialog,
   Loaded,
-  Notice,
+  NoticeBar,
   Page,
   ProgressBit,
   SearchBox,
@@ -308,9 +308,9 @@ function TaskHistory({ sources, repos, repoName }) {
   );
 
   const [older, setOlder] = useState({ key: "", tasks: [] });
-  const [loadingOlder, setLoadingOlder] = useState(false);
   const [dialog, setDialog] = useState(null);
-  const [message, setMessage] = useState(null);
+  const notice = useNotice();
+  const { busy: loadingOlder, run: runOlder } = useAction(notice);
 
   const state = useLoad(() => loadTasksAll(filters), [filters], { refreshMs: 3000 });
   const key = JSON.stringify(filters);
@@ -329,13 +329,11 @@ function TaskHistory({ sources, repos, repoName }) {
   const kinds = state.data?.kinds?.length ? state.data.kinds : [...new Set(first.map((t) => t.kind))];
   const filtering = status !== "All" || kind !== "All" || source !== "All" || repoId !== "All" || typed || from || to;
 
-  const showOlder = () => {
-    setLoadingOlder(true);
-    loadTasksAll(filters, shown[shown.length - 1].id)
-      .then((r) => setOlder({ key, tasks: [...olderTasks, ...r.tasks] }))
-      .catch((e) => setMessage(`Could not load older tasks: ${errorMessage(e)}`))
-      .finally(() => setLoadingOlder(false));
-  };
+  const showOlder = () =>
+    runOlder(() => loadTasksAll(filters, shown[shown.length - 1].id), {
+      fail: "Could not load older tasks",
+      then: (r) => setOlder({ key, tasks: [...olderTasks, ...r.tasks] }),
+    });
 
   const details = (t) => {
     if (failedWithMessage(t)) {
@@ -438,11 +436,7 @@ function TaskHistory({ sources, repos, repoName }) {
 
   return (
     <>
-      {message && (
-        <Notice kind="error" onClose={() => setMessage(null)}>
-          {message}
-        </Notice>
-      )}
+      <NoticeBar notice={notice} />
       <Toolbar>
         <Toolbar.Group label="Filter" grow>
           <Form.Select size="sm" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>

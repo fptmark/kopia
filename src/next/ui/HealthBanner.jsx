@@ -3,14 +3,13 @@ import Button from "react-bootstrap/Button";
 import Modal from "react-bootstrap/Modal";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
-import { errorMessage } from "../api";
 import { dismissChecks, loadHealthAcrossRepos, otherFailingChecks, runHealthCheck } from "../health";
-import { useLoad } from "../hooks";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { historyUrl, sourcePathFromString, startSnapshot } from "../snapshots";
 import { dismissVerifications, groupVerifications, loadVerifications, verifySnapshots } from "../verification";
 import { DateTimeText, StatusBadge } from "./Cells";
 import { ExclusionDriftList } from "./ExclusionDrift";
-import { Notice } from "./Feedback";
+import { Notice, NoticeText } from "./Feedback";
 import { FromLink } from "./FromLink";
 import { TIP_DELAY, VerifyFailuresDialog, VerifyProgress } from "./Verification";
 
@@ -68,7 +67,8 @@ function FailRow({ item, running, onVerify, onDetails, onClear, verifying }) {
  * don't reach this list yet (OtherChecks, below, covers every target). */
 function SnapshotFailures({ items, onCleared }) {
   const [expanded, setExpanded] = useState(false);
-  const [error, setError] = useState("");
+  const notice = useNotice();
+  const { run } = useAction(notice);
   const [details, setDetails] = useState(null);
   const [startingIds, setStartingIds] = useState(() => new Set());
 
@@ -83,25 +83,23 @@ function SnapshotFailures({ items, onCleared }) {
   const hidden = items.length - visible.length;
 
   const verify = (item) => {
-    setError("");
+    notice.clear();
     setStartingIds((s) => new Set(s).add(item.id));
-    verifySnapshots([item.snapshotId], item.mode, item.mode === "sample" ? item.percent : 100)
-      .then(() => running.reload())
-      .catch((e) => setError("Not started: " + errorMessage(e)))
-      .finally(() =>
-        setStartingIds((s) => {
-          const n = new Set(s);
-          n.delete(item.id);
-          return n;
-        }),
-      );
+    run(() => verifySnapshots([item.snapshotId], item.mode, item.mode === "sample" ? item.percent : 100), {
+      fail: "Not started",
+      then: running.reload,
+    }).then(() =>
+      setStartingIds((s) => {
+        const n = new Set(s);
+        n.delete(item.id);
+        return n;
+      }),
+    );
   };
 
   const clear = (ids) => {
-    setError("");
-    dismissVerifications(ids)
-      .then(() => onCleared())
-      .catch((e) => setError("Not cleared: " + errorMessage(e)));
+    notice.clear();
+    run(() => dismissVerifications(ids), { fail: "Not cleared", then: onCleared });
   };
 
   return (
@@ -134,7 +132,7 @@ function SnapshotFailures({ items, onCleared }) {
           </Button>
         </div>
       )}
-      {error && <span className="text-danger">{error}</span>}
+      <NoticeText notice={notice} />
       {details && <VerifyFailuresDialog verification={details} onClose={() => setDetails(null)} />}
     </>
   );
@@ -207,24 +205,17 @@ function CheckDetailsDialog({ check, onClose }) {
 }
 
 function CheckRow({ check, onCleared }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
   const [showDetails, setShowDetails] = useState(false);
 
   const dismiss = () => {
-    setError("");
-    dismissChecks([check.name], check.repoID)
-      .then(onCleared)
-      .catch((e) => setError("Not dismissed: " + errorMessage(e)));
+    notice.clear();
+    run(() => dismissChecks([check.name], check.repoID), { fail: "Not dismissed", then: onCleared });
   };
 
   const action = actionFor(check, {
-    onRun: () => {
-      setBusy(true);
-      runHealthCheck(check.repoID)
-        .catch((e) => setError("Not started: " + errorMessage(e)))
-        .finally(() => setBusy(false));
-    },
+    onRun: () => run(() => runHealthCheck(check.repoID), { fail: "Not started" }),
   });
 
   return (
@@ -235,7 +226,7 @@ function CheckRow({ check, onCleared }) {
           {check.repoName ? `${check.repoName}: ` : ""}
           {check.detail}
         </span>
-        {error && <span className="text-danger">{error}</span>}
+        <NoticeText notice={notice} />
       </div>
       <div className="nx-fail-actions">
         {action.to ? (
@@ -268,19 +259,21 @@ function CheckRow({ check, onCleared }) {
 /** The checks with no single snapshot to verify (staleness, failed files, exclusion drift, the two
  * repo-wide checks): one row each, its own action and dismiss, a header "Dismiss all". */
 function OtherChecks({ checks, onCleared }) {
-  const [error, setError] = useState("");
+  const notice = useNotice();
+  const { run } = useAction(notice);
 
   // Grouped by repo: each target has its own dismissed-check state server-side (see verifier.go), so
   // dismissing "every check shown here" is really one dismissChecks call per target involved.
   const dismissAll = () => {
-    setError("");
+    notice.clear();
     const byRepo = new Map();
     for (const c of checks) {
       byRepo.set(c.repoID, [...(byRepo.get(c.repoID) ?? []), c.name]);
     }
-    Promise.all([...byRepo].map(([repoID, names]) => dismissChecks(names, repoID)))
-      .then(onCleared)
-      .catch((e) => setError("Not dismissed: " + errorMessage(e)));
+    run(() => Promise.all([...byRepo].map(([repoID, names]) => dismissChecks(names, repoID))), {
+      fail: "Not dismissed",
+      then: onCleared,
+    });
   };
 
   return (
@@ -296,7 +289,7 @@ function OtherChecks({ checks, onCleared }) {
           <CheckRow key={c.repoID + "/" + c.name} check={c} onCleared={onCleared} />
         ))}
       </div>
-      {error && <span className="text-danger">{error}</span>}
+      <NoticeText notice={notice} />
     </>
   );
 }

@@ -3,7 +3,6 @@ import { copyText } from "../format";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import { Link, useLocation, useParams } from "react-router";
-import { errorMessage } from "../api";
 import {
   browseTrail,
   entryLink,
@@ -16,7 +15,7 @@ import {
   unmountDirectory,
   useSnapshotDiff,
 } from "../browse";
-import { useLoad } from "../hooks";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { loadRulesStatus } from "../rules";
 import {
   CountText,
@@ -27,7 +26,7 @@ import {
   FromLink,
   HandlingBadge,
   Loaded,
-  Notice,
+  NoticeBar,
   Page,
   SizeText,
   Toolbar,
@@ -102,22 +101,16 @@ export function SnapshotDirectory() {
   const mount = useLoad(() => loadMount(oid), [oid]);
   const snapshotId = location.state?.snapshot?.id;
   const task = useLoad(() => loadSnapshotTask(snapshotId).catch(() => ""), [snapshotId], { enabled: !!snapshotId });
-  const [message, setMessage] = useState(null);
+  const notice = useNotice();
   const [failures, setFailures] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, run } = useAction(notice);
   const [selected, setSelected] = useState({});
   // a stable [] (not a fresh literal every render) while loading, so the status effect below doesn't fire
   // on every render
   const entries = useMemo(() => dir.data?.entries ?? [], [dir.data]);
   const rulesStatus = useDirRulesStatus(source?.path, location.state, entries);
 
-  const change = (promise, failure) => {
-    setBusy(true);
-    promise
-      .then(mount.reload)
-      .catch((e) => setMessage(failure + errorMessage(e)))
-      .finally(() => setBusy(false));
-  };
+  const change = (action, failure) => run(action, { fail: failure, then: mount.reload });
 
   const copy = () => copyText(mount.data.path);
 
@@ -203,11 +196,7 @@ export function SnapshotDirectory() {
   return (
     <Page trail={browseTrail(location.state, oid, { current: true })}>
       {location.state?.snapshot && <SnapshotFacts snapshot={location.state.snapshot} taskId={task.data} />}
-      {message && (
-        <Notice kind="error" onClose={() => setMessage(null)}>
-          {message}
-        </Notice>
-      )}
+      <NoticeBar notice={notice} />
       <Toolbar>
         <Toolbar.Group>
           <Button
@@ -220,7 +209,11 @@ export function SnapshotDirectory() {
             {ticked.length ? `Restore ${ticked.length} selected` : "Restore all"}
           </Button>
           {!mounted && (
-            <Button variant="secondary" disabled={busy} onClick={() => change(mountDirectory(oid), "Not mounted: ")}>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => change(() => mountDirectory(oid), "Not mounted")}
+            >
               Mount to browse
             </Button>
           )}
@@ -240,7 +233,7 @@ export function SnapshotDirectory() {
               size="sm"
               variant="secondary"
               disabled={busy}
-              onClick={() => change(unmountDirectory(oid), "Not unmounted: ")}
+              onClick={() => change(() => unmountDirectory(oid), "Not unmounted")}
             >
               Unmount
             </Button>

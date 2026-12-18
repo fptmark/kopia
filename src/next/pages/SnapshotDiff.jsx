@@ -3,10 +3,9 @@ import Form from "react-bootstrap/Form";
 import Button from "react-bootstrap/Button";
 import { useLocation } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
-import { errorMessage } from "../api";
 import { addExclusions } from "../exclusions";
 import { baseName, formatLongDateTime, formatSizeChange, plural, formatCount, includesText } from "../format";
-import { useLoad } from "../hooks";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { historyUrl, loadDiff } from "../snapshots";
 import {
   ConfirmDialog,
@@ -14,6 +13,7 @@ import {
   DataTable,
   Loaded,
   Notice,
+  NoticeBar,
   Page,
   Panel,
   PathText,
@@ -50,8 +50,8 @@ export function SnapshotDiff() {
   const [selected, setSelected] = useState({});
   const [confirming, setConfirming] = useState(false);
   const [wide, setWide] = useState({});
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(null);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
 
   const entries = useMemo(() => state.data?.entries ?? [], [state.data]);
   const rows = useMemo(() => {
@@ -81,33 +81,27 @@ export function SnapshotDiff() {
     ),
   ];
 
-  const exclude = () => {
-    setBusy(true);
-    addExclusions(
-      patterns.map((pattern) => ({ source: state.data.source.path, pattern })),
-      "compare",
-    )
-      .then((r) => {
-        const n = r.added.length;
-        setMessage(
-          r.applyError
+  const exclude = () =>
+    run(
+      () =>
+        addExclusions(
+          patterns.map((pattern) => ({ source: state.data.source.path, pattern })),
+          "compare",
+        ),
+      {
+        ok: (r) => {
+          const n = r.added.length;
+          return r.applyError
             ? {
                 kind: "warning",
                 text: `Added ${plural(n, "rule")}, but Kopia's policy was not updated: ${r.applyError}`,
               }
-            : {
-                kind: "success",
-                text: `Added ${plural(n, "rule")}${r.existing.length ? ` (${r.existing.length} already existed)` : ""}. The next snapshot skips what they match; copies in earlier snapshots stay until retention removes them.`,
-              },
-        );
-        setSelected({});
-      })
-      .catch((e) => setMessage({ kind: "error", text: "Not changed: " + errorMessage(e) }))
-      .finally(() => {
-        setBusy(false);
-        setConfirming(false);
-      });
-  };
+            : `Added ${plural(n, "rule")}${r.existing.length ? ` (${r.existing.length} already existed)` : ""}. The next snapshot skips what they match; copies in earlier snapshots stay until retention removes them.`;
+        },
+        fail: "Not changed",
+        then: () => setSelected({}),
+      },
+    ).then(() => setConfirming(false));
 
   const sizeDelta = (e) =>
     (e.change === "removed" ? 0 : (e.newSize ?? 0)) - (e.change === "added" ? 0 : (e.oldSize ?? 0));
@@ -222,11 +216,7 @@ export function SnapshotDiff() {
                 </Stats>
               </Panel>
 
-              {message && (
-                <Notice kind={message.kind} onClose={() => setMessage(null)}>
-                  {message.text}
-                </Notice>
-              )}
+              <NoticeBar notice={notice} />
               {d.truncated && (
                 <Notice kind="info" data-testid="diff-truncated">
                   Only the first {formatCount(entries.length)} differences are listed; the totals above count all of

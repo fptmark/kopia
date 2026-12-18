@@ -49,7 +49,12 @@ export function HandlingBadge({ source, path, isDir, status, onChange }) {
 
   return (
     <>
-      <button type="button" className="btn btn-sm nx-icon-btn" data-testid="handling-badge" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="btn btn-sm nx-icon-btn"
+        data-testid="handling-badge"
+        onClick={() => setOpen(true)}
+      >
         <StatusBadge kind={kind}>{label}</StatusBadge>
       </button>
       {open && (
@@ -183,18 +188,19 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
       {(choice === "excl" || choice === "ign") && (
         <Form.Group>
           <Form.Label>Pattern</Form.Label>
-          <Form.Control
-            size="sm"
-            aria-label="Pattern"
-            value={pattern}
-            onChange={(e) => setPattern(e.target.value)}
-          />
+          <Form.Control size="sm" aria-label="Pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} />
         </Form.Group>
       )}
       {choice === "ign" && (
         <Form.Group className="nx-row">
           <Form.Label>Error kind</Form.Label>
-          <Form.Select size="sm" style={{ width: "auto" }} aria-label="Error kind" value={kind} onChange={(e) => setKind(e.target.value)}>
+          <Form.Select
+            size="sm"
+            style={{ width: "auto" }}
+            aria-label="Error kind"
+            value={kind}
+            onChange={(e) => setKind(e.target.value)}
+          >
             <option value="">any kind</option>
             {Object.keys(KIND_LABELS).map((k) => (
               <option key={k} value={k}>
