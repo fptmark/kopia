@@ -7,13 +7,14 @@ import { api } from "../api";
 import { useAction, useNotice } from "../hooks";
 import { addExclusions, coveredPaths, escapeLiteral } from "../exclusions";
 import { templateURL } from "../templates";
-import { addIgnoredError, EXPIRY_CHOICES, KIND_LABELS } from "../../utils/ignoredErrors";
+import { addIgnoredError, KIND_LABELS } from "../../utils/ignoredErrors";
+import { IgnoreFields } from "./IgnoreFields";
 import { groupFailures } from "../failures";
 import { shortTaskError, taskErrorHint } from "../../utils/taskutil";
 import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice, NoticeBar } from "./Feedback";
-import { Check, Select } from "./Form";
+import { Check } from "./Form";
 import { Dialog } from "./Dialog";
 
 /** The anchored, house-syntax pattern for one exact path under a source (folder adds a trailing slash),
@@ -92,22 +93,7 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
           />
         ))}
       </Form.Group>
-      <Form.Group className="nx-row">
-        <Form.Label>Ignore for</Form.Label>
-        <Select
-          size="sm"
-          style={{ width: "auto" }}
-          aria-label="Ignore for"
-          value={days}
-          onChange={(v) => setDays(Number(v))}
-        >
-          {EXPIRY_CHOICES.map((c) => (
-            <option key={c.days} value={c.days}>
-              {c.label}
-            </option>
-          ))}
-        </Select>
-      </Form.Group>
+      <IgnoreFields days={days} onDays={setDays} />
       <div className="nx-help">
         Ignored errors stay in the snapshot record, but no longer count as failures or cause alerts. Manage them in the
         source&apos;s template, under Policies.

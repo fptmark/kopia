@@ -21,3 +21,4 @@ export { HealthBanner } from "./HealthBanner";
 export { ExclusionDriftList, PatternVerdict } from "./ExclusionDrift";
 export { AddTargetDialog } from "./AddTargetDialog";
 export { VerifiedCell, VerifyDialog, VerifyModePicker, VerifyFailuresDialog, ProgressBit } from "./Verification";
+export { IgnoreFields, ErrorKindSelect, IgnoreForSelect } from "./IgnoreFields";

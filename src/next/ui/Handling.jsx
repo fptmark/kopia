@@ -2,11 +2,12 @@ import React, { useState } from "react";
 import Form from "react-bootstrap/Form";
 import { useAction, useNotice } from "../hooks";
 import { addExclusions, escapeLiteral, removeExclusion } from "../exclusions";
-import { addIgnoredError, EXPIRY_CHOICES, KIND_LABELS, removeIgnoredError } from "../../utils/ignoredErrors";
+import { addIgnoredError, removeIgnoredError } from "../../utils/ignoredErrors";
+import { IgnoreFields } from "./IgnoreFields";
 import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice, NoticeBar } from "./Feedback";
-import { Check, Select, TextInput } from "./Form";
+import { Check, TextInput } from "./Form";
 
 /** path relative to source, no leading or trailing slash. */
 function relativePath(source, path) {
@@ -183,33 +184,7 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
           <TextInput size="sm" aria-label="Pattern" value={pattern} onChange={(v) => setPattern(v)} />
         </Form.Group>
       )}
-      {choice === "ign" && (
-        <Form.Group className="nx-row">
-          <Form.Label>Error kind</Form.Label>
-          <Select size="sm" style={{ width: "auto" }} aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
-            <option value="">any kind</option>
-            {Object.keys(KIND_LABELS).map((k) => (
-              <option key={k} value={k}>
-                {KIND_LABELS[k]}
-              </option>
-            ))}
-          </Select>
-          <Form.Label>Ignore for</Form.Label>
-          <Select
-            size="sm"
-            style={{ width: "auto" }}
-            aria-label="Ignore for"
-            value={days}
-            onChange={(v) => setDays(Number(v))}
-          >
-            {EXPIRY_CHOICES.map((c) => (
-              <option key={c.days} value={c.days}>
-                {c.label}
-              </option>
-            ))}
-          </Select>
-        </Form.Group>
-      )}
+      {choice === "ign" && <IgnoreFields kind={kind} onKind={setKind} days={days} onDays={setDays} />}
       {blocked && (
         <Notice kind="warning" data-testid="handling-blocked">
           {broadExcluded

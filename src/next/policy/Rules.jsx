@@ -16,11 +16,14 @@ import {
   restoreRemovedRule,
   setRespectsUpstream,
 } from "../exclusions";
-import { addIgnoredError, editIgnoredError, KIND_LABELS, EXPIRY_CHOICES } from "../../utils/ignoredErrors";
+import { addIgnoredError, editIgnoredError } from "../../utils/ignoredErrors";
 import {
   Check,
   ConfirmDialog,
   DataTable,
+  ErrorKindSelect,
+  IgnoreFields,
+  IgnoreForSelect,
   DateTimeText,
   ExclusionDriftList,
   Loaded,
@@ -205,27 +208,8 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
       />
       {type === "ignore" && (
         <>
-          <Select size="sm" className="nx-w-auto" aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
-            <option value="">any kind</option>
-            {Object.keys(KIND_LABELS).map((k) => (
-              <option key={k} value={k}>
-                {KIND_LABELS[k]}
-              </option>
-            ))}
-          </Select>
-          <Select
-            size="sm"
-            className="nx-w-auto"
-            aria-label="Ignore for"
-            value={days}
-            onChange={(v) => setDays(Number(v))}
-          >
-            {EXPIRY_CHOICES.map((c) => (
-              <option key={c.days} value={c.days}>
-                {c.label}
-              </option>
-            ))}
-          </Select>
+          <ErrorKindSelect kind={kind} onChange={setKind} />
+          <IgnoreForSelect days={days} onChange={setDays} />
         </>
       )}
       <Button size="sm" variant="primary" type="submit" disabled={patterns.length === 0 || busy}>
@@ -310,33 +294,7 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
           <PatternKind pattern={trimmed} />
         </div>
       )}
-      {isIgnore && (
-        <Form.Group className="nx-row">
-          <Form.Label>Error kind</Form.Label>
-          <Select size="sm" className="nx-w-auto" aria-label="Error kind" value={kind} onChange={(v) => setKind(v)}>
-            <option value="">any kind</option>
-            {Object.keys(KIND_LABELS).map((k) => (
-              <option key={k} value={k}>
-                {KIND_LABELS[k]}
-              </option>
-            ))}
-          </Select>
-          <Form.Label>Ignore for</Form.Label>
-          <Select
-            size="sm"
-            className="nx-w-auto"
-            aria-label="Ignore for"
-            value={days}
-            onChange={(v) => setDays(Number(v))}
-          >
-            {EXPIRY_CHOICES.map((c) => (
-              <option key={c.days} value={c.days}>
-                {c.label}
-              </option>
-            ))}
-          </Select>
-        </Form.Group>
-      )}
+      {isIgnore && <IgnoreFields kind={kind} onKind={setKind} days={days} onDays={setDays} />}
       <NoticeBar notice={notice} />
     </ConfirmDialog>
   );
