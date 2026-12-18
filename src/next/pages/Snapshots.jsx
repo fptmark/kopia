@@ -10,7 +10,7 @@ import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
 import { generateSTPolicy } from "../exclusions";
 import { formatLongDateTime } from "../format";
-import { useLoad } from "../hooks";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { removePolicy, resolveEffectivePolicy, scheduleState } from "../policy/scheduleState";
 import { loadRepos, repoLabel, repoNameIn } from "../repos";
 import {
@@ -34,7 +34,7 @@ import {
   Field,
   FromLink,
   Loaded,
-  Notice,
+  NoticeBar,
   Page,
   SizeText,
   StatusBadge,
@@ -293,8 +293,8 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
   const targets = group.repos;
   const [deleteData, setDeleteData] = useState(() => new Set());
   const [confirmText, setConfirmText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
 
   const confirmName = lastPathSegment(group.source.path);
   const matched = confirmText === confirmName;
@@ -310,18 +310,21 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
       return next;
     });
 
-  const confirm = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await Promise.all(targets.map((r) => unassignSource(r.repoId, group.source, !deleteData.has(r.repoId))));
-      await forgetSource(group.source);
-      onSaved();
-      onClose();
-    } catch (e) {
-      setBusy(false);
-      setError(errorMessage(e));
-    }
+  const confirm = () => {
+    notice.clear();
+    return run(
+      async () => {
+        await Promise.all(targets.map((r) => unassignSource(r.repoId, group.source, !deleteData.has(r.repoId))));
+        await forgetSource(group.source);
+      },
+      {
+        fail: "",
+        then: () => {
+          onSaved();
+          onClose();
+        },
+      },
+    );
   };
 
   return (
@@ -332,11 +335,7 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        {error && (
-          <Notice kind="error" onClose={() => setError(null)}>
-            {error}
-          </Notice>
-        )}
+        <NoticeBar notice={notice} />
         <p className="nx-muted small">{group.source.path}</p>
         <p>Removes this source entirely, not just one target.</p>
         {targets.length === 0 ? (
@@ -414,8 +413,8 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
   const original = useMemo(() => group.repos.map((r) => r.repoId), [group]);
   const [selected, setSelected] = useState(original);
   const [removeQueue, setRemoveQueue] = useState(null); // repoIds still to confirm removal of, one at a time
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
   // Per-target policy choice: GENERATE, TARGET_DEFAULT, or (already-assigned only) KEEP. Explicit picks
   // only; effectiveChoice below supplies the default for anything not yet touched, so there's nothing to
   // migrate when a target moves between "added" and "already assigned" as selected changes.
@@ -433,50 +432,53 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
   const added = selected.filter((id) => !original.includes(id));
   const policyRows = [GENERATE, TARGET_DEFAULT, KEEP];
 
-  const finish = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await Promise.all(
-        added.map(async (id) => {
-          await createSource(id, { path: group.source.path, createSnapshot: false, policy: {} });
-          if (effectiveChoice(id) === GENERATE) {
+  const finish = () => {
+    notice.clear();
+    return run(
+      async () => {
+        await Promise.all(
+          added.map(async (id) => {
+            await createSource(id, { path: group.source.path, createSnapshot: false, policy: {} });
+            if (effectiveChoice(id) === GENERATE) {
+              await generateSTPolicy(group.source.path, id);
+            }
+          }),
+        );
+
+        // Already-assigned targets the user explicitly moved off KEEP.
+        const reassigned = original.filter((id) => selected.includes(id) && effectiveChoice(id) !== KEEP);
+        await Promise.all(
+          reassigned.map(async (id) => {
+            if (effectiveChoice(id) === TARGET_DEFAULT) {
+              await removePolicy(group.source, id);
+              return;
+            }
             await generateSTPolicy(group.source.path, id);
-          }
-        }),
-      );
+          }),
+        );
 
-      // Already-assigned targets the user explicitly moved off KEEP.
-      const reassigned = original.filter((id) => selected.includes(id) && effectiveChoice(id) !== KEEP);
-      await Promise.all(
-        reassigned.map(async (id) => {
-          if (effectiveChoice(id) === TARGET_DEFAULT) {
-            await removePolicy(group.source, id);
-            return;
+        const unscheduled = [];
+        for (const id of added) {
+          const effective = await resolveEffectivePolicy(group.source, id).catch(() => null);
+          if (effective && scheduleState(effective.scheduling) === "unscheduled") {
+            unscheduled.push(id);
           }
-          await generateSTPolicy(group.source.path, id);
-        }),
-      );
-
-      const unscheduled = [];
-      for (const id of added) {
-        const effective = await resolveEffectivePolicy(group.source, id).catch(() => null);
-        if (effective && scheduleState(effective.scheduling) === "unscheduled") {
-          unscheduled.push(id);
         }
-      }
 
-      if (unscheduled.length > 0) {
-        setBusy(false);
-        setScheduleWarnings(unscheduled);
-      } else {
-        onSaved();
-        onClose();
-      }
-    } catch (e) {
-      setBusy(false);
-      setError(errorMessage(e));
-    }
+        return unscheduled;
+      },
+      {
+        fail: "",
+        then: (unscheduled) => {
+          if (unscheduled.length > 0) {
+            setScheduleWarnings(unscheduled);
+          } else {
+            onSaved();
+            onClose();
+          }
+        },
+      },
+    );
   };
 
   const save = () => {
@@ -573,11 +575,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        {error && (
-          <Notice kind="error" onClose={() => setError(null)}>
-            {error}
-          </Notice>
-        )}
+        <NoticeBar notice={notice} />
         <div className="nx-stack">
           <div>
             <h3 className="fs-6">Targets</h3>
@@ -667,11 +665,12 @@ export function Snapshots() {
   );
   const [owner, setOwner] = useState(prefs.defaultSnapshotViewAll ? ALL : LOCAL);
   const [failures, setFailures] = useState(null);
-  const [message, setMessage] = useState(null);
-  const [syncing, setSyncing] = useState(false);
+  const notice = useNotice();
+  const { busy: syncing, run: runSync } = useAction(notice);
+  const { run: runAct } = useAction(notice);
   const [verifying, setVerifying] = useState(null); // [{status, repoID}] offered the verify dialog, for the
   // one target whose own Verify button was clicked
-  const [verifyBusy, setVerifyBusy] = useState(false);
+  const { busy: verifyBusy, run: runVerify } = useAction(notice);
   const [expanded, setExpanded] = useState(() => new Set());
   const [assigning, setAssigning] = useState(null); // the SourceGroup being edited
   const [deleting, setDeleting] = useState(null); // the SourceGroup being deleted entirely
@@ -716,8 +715,7 @@ export function Snapshots() {
     return m;
   }, [srcVerif.data]);
 
-  const act = (promise, failure) =>
-    promise.then(state.refresh).catch((e) => setMessage({ kind: "error", text: failure + errorMessage(e) }));
+  const act = (action, failure) => runAct(action, { fail: failure, then: state.refresh });
 
   /** The source group row's own Snap button -- fires Snap on every one of its targets at once (just one,
    * for a single-target source) instead of making the user expand the row to click each target's own
@@ -736,35 +734,29 @@ export function Snapshots() {
       state.refresh();
       const failed = results.filter(Boolean);
       if (failed.length > 0) {
-        setMessage({ kind: "error", text: "Not started on " + failed.join("; ") });
+        notice.error("Not started on " + failed.join("; "));
       }
     });
 
-  const startVerify = (mode, percent) => {
-    setVerifyBusy(true);
-    Promise.all(verifying.map((v) => verifySnapshots([v.status.lastSnapshot.id], mode, percent, v.repoID)))
-      .then((results) => {
-        const started = results.reduce((n, r) => n + r.started.length, 0);
-        setVerifying(null);
-        setMessage({
-          kind: "success",
-          text: started
+  const startVerify = (mode, percent) =>
+    runVerify(
+      () => Promise.all(verifying.map((v) => verifySnapshots([v.status.lastSnapshot.id], mode, percent, v.repoID))),
+      {
+        ok: (results) => {
+          const started = results.reduce((n, r) => n + r.started.length, 0);
+          return started
             ? `Verifying ${started === 1 ? "the latest snapshot" : started + " snapshots"}. Progress shows on the Tasks page.`
-            : "That verification is already queued or running.",
-        });
-        verif.reload();
-      })
-      .catch((e) => setMessage({ kind: "error", text: "Not started: " + errorMessage(e) }))
-      .finally(() => setVerifyBusy(false));
-  };
+            : "That verification is already queued or running.";
+        },
+        fail: "Not started",
+        then: () => {
+          setVerifying(null);
+          verif.reload();
+        },
+      },
+    );
 
-  const sync = () => {
-    setSyncing(true);
-    syncRepository()
-      .then(state.refresh)
-      .catch((e) => setMessage({ kind: "error", text: "Not synchronized: " + errorMessage(e) }))
-      .finally(() => setSyncing(false));
-  };
+  const sync = () => runSync(syncRepository, { fail: "Not synchronized", then: state.refresh });
 
   const chooseOwner = (value) => {
     setOwner(value);
@@ -796,11 +788,7 @@ export function Snapshots() {
         </>
       }
     >
-      {message && (
-        <Notice kind={message.kind} onClose={() => setMessage(null)}>
-          {message.text}
-        </Notice>
-      )}
+      <NoticeBar notice={notice} />
       <Loaded state={state}>
         {(d) => {
           const local = d.localUsername + "@" + d.localHost;
@@ -1188,8 +1176,10 @@ export function Snapshots() {
                                                 repoID={repo.repoId}
                                                 repoName={repoLabel(repo)}
                                                 base2={base2}
-                                                onStart={(src, id) => act(startSnapshot(src, id), "Not started: ")}
-                                                onCancel={(src, id) => act(cancelSnapshot(src, id), "Not cancelled: ")}
+                                                onStart={(src, id) => act(() => startSnapshot(src, id), "Not started")}
+                                                onCancel={(src, id) =>
+                                                  act(() => cancelSnapshot(src, id), "Not cancelled")
+                                                }
                                                 onVerify={(status, repoID) => setVerifying([{ status, repoID }])}
                                                 onDelete={(source, repoId, repoName) =>
                                                   setRemovingTarget({ source, repoId, repoName })
