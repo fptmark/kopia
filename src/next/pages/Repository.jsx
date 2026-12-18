@@ -431,9 +431,9 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
           <div className="nx-subtext">{repo.configFile}</div>
         </td>
         <td>
-          <span className="nx-badge error" data-testid="repo-health-badge">
+          <StatusBadge kind="error" data-testid="repo-health-badge">
             not connected
-          </span>
+          </StatusBadge>
         </td>
         <td className="end" colSpan={3} />
         <td className="end" onClick={(e) => e.stopPropagation()}>
@@ -462,9 +462,9 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
           <div className="nx-subtext">{s.apiServerURL || s.storageLocation || s.username + "@" + s.hostname}</div>
         </td>
         <td>
-          <span className={"nx-badge " + healthKind} data-testid="repo-health-badge">
+          <StatusBadge kind={healthKind} data-testid="repo-health-badge">
             {healthLabel}
-          </span>
+          </StatusBadge>
         </td>
         <td className="end">
           <div className="nx-row nx-row-tight nx-row-end">

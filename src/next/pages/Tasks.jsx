@@ -28,6 +28,7 @@ import {
   verifyTaskPercent,
 } from "../tasks";
 import {
+  Chip,
   DataTable,
   DateTimeText,
   EmptyState,
@@ -115,9 +116,9 @@ function resolveTaskSource(task, sources) {
  * shared by every page that shows a source (History's SrcCell, Future's Source column). */
 function SourceChip({ source, to, title, ...rest }) {
   return (
-    <Link className="nx-chip" to={to} title={title} {...rest}>
+    <Chip to={to} title={title} {...rest}>
       {lastPathSegment(source.path)}
-    </Link>
+    </Chip>
   );
 }
 
@@ -140,20 +141,20 @@ function SrcCell({ task, sources }) {
   }
   if (!r.source) {
     return (
-      <span className="nx-chip nx-chip-unresolved" title={`${r.path} — not currently listed on Sources`}>
+      <Chip kind="unresolved" title={`${r.path} — not currently listed on Sources`}>
         ?
-      </span>
+      </Chip>
     );
   }
   if (!r.listed) {
     return (
-      <Link
-        className="nx-chip nx-chip-unresolved"
+      <Chip
+        kind="unresolved"
         to={historyUrl(r.source)}
         title={`${r.source.path} — no longer listed on Sources (deleted)`}
       >
         ?
-      </Link>
+      </Chip>
     );
   }
   return <SourceChip source={r.source} to={historyUrl(r.source)} title={"Open " + r.source.path} />;

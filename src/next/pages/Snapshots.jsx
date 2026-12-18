@@ -27,6 +27,8 @@ import {
 import {
   Busy,
   Check,
+  Chip,
+  ChipHint,
   DataTable,
   DateTimeText,
   Dialog,
@@ -772,13 +774,9 @@ function SourceTargets({
                   checked, unchanged
                 </StatusBadge>
               )}
-            {/* independent of the health badges above: whether anything runs on its own at
-                                                    all, separate from whether the data itself is fine right now. */}
-            {sched === "manual" && (
-              <span className="nx-chip-hint" title="Only snapshots when started by hand">
-                {"⚠"}
-              </span>
-            )}
+            {/* independent of the health badges above: whether anything runs on its own at all,
+                separate from whether the data itself is fine right now. */}
+            {sched === "manual" && <ChipHint title="Only snapshots when started by hand" />}
           </span>
         </>
       ),
@@ -1051,28 +1049,24 @@ export function Snapshots() {
                     cell: (g) => (
                       <>
                         {g.repos.length === 0 ? (
-                          <span className="nx-chip nx-chip-unset" title="No target assigned yet">
+                          <Chip kind="unset" title="No target assigned yet">
                             unset
-                          </span>
+                          </Chip>
                         ) : (
                           g.repos.map((repo) => {
                             const name = repoLabel(repo);
                             const conn = repoDescriptions[repo.repoId];
                             const hint = scheduleHint(repo.status);
                             return (
-                              <span
+                              <Chip
                                 key={repo.repoId}
-                                className={"nx-chip nx-chip-" + chipKind(repo.status)}
+                                kind={chipKind(repo.status)}
+                                dot
+                                hint={!!hint}
                                 title={`${name}${conn ? " — " + conn : ""}\n${chipStatusDetail(repo.status)}${hint ? "\n" + hint : ""}`}
                               >
-                                <span className="nx-chip-dot" aria-hidden="true" />
                                 {name}
-                                {hint && (
-                                  <span className="nx-chip-hint" aria-hidden="true">
-                                    {"⚠"}
-                                  </span>
-                                )}
-                              </span>
+                              </Chip>
                             );
                           })
                         )}

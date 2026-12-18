@@ -17,18 +17,26 @@ wiring only; behaviour that more than one page could want lives below it.
    RulesPanel, SetsBadges, `summary.js`).
 4. `pages/`: routes. Compose layers 1-3.
 
-## Known duplicated behaviour still to consolidate (counts of hand-built sites, 2026-12-18)
+## Shared pieces (use these; do not rebuild them)
 
-| Behaviour                                                                     | Sites                                                   | Target                                           |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------ |
-| Run an async action: busy flag, "Not x: reason" error, success notice, reload | 24 `.finally(`                                          | one `useAction` hook + `ActionNotice`            |
-| Inline notice with its own `message` state                                    | 55 `<Notice`, 11 message states                         | the same hook                                    |
-| Form controls built from react-bootstrap directly                             | 46 `Form.Select`, 65 `Form.Control/Check`               | `ui/Form` Field/SelectField/TextField/CheckField |
-| Dialog open/closed `useState` flags                                           | 112                                                     | `useDialog()` or a `<DialogHost>` per page       |
-| Hand-written tables                                                           | 8 `<table` (Repository, Snapshots, TemplateTree, Rules) | `DataTable` (add a compact/plain mode)           |
-| Raw react-bootstrap `Modal`                                                   | 9 files                                                 | `ConfirmDialog` / one `Dialog` base              |
-| Polling (`refreshMs`)                                                         | 25                                                      | a named refresh policy in `hooks.js`             |
-| Inline `style={{...}}` that a shared component should own                     | Repository 16, Rules 12                                 | css class or prop on the shared component        |
-| Level/scope labels and badges (Global, Source, Target)                        | TemplateTree, PolicyTemplate, Rules, Policies           | one `LevelBadge` / `levelLabel`                  |
+| Need                                                  | Use                                                                                  |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Name of a target / how to label it                    | `repoLabel`, `repoNameIn`, `useRepoNames` (`repos.js`)                               |
+| What a level (global/source/target) sets              | `policy/summary.js` + `<SetsBadges>`                                                 |
+| Run an async action: busy, "Not x: why", success note | `useNotice` + `useAction` (`hooks.js`), shown with `<NoticeBar>` / `<NoticeText>`    |
+| Poll something that changes on its own                | `useLoad(..., { refreshMs: POLL.live \| ..., until })` (`hooks.js`)                  |
+| Any table                                             | `<DataTable>` (`paged`, `compact`, `indent`, `rowProps`, `rowDetail`, `interactive`) |
+| Text box, drop-down, checkbox                         | `<TextInput>`, `<Select options>`, `<Check>` (value in, value out; `ui/Form.jsx`)    |
+| Labelled field, switch, number                        | `<Field>`, `<SwitchField>`, `<NumberField>`                                          |
+| Any modal                                             | `<Dialog title footer onClose>`; yes/no is `<ConfirmDialog>`                         |
+| Ignore-errors rule options                            | `<IgnoreFields>`, `<ErrorKindSelect>`, `<IgnoreForSelect>`                           |
+| Status label, pill for a source/target                | `<StatusBadge>`, `<Chip>`                                                            |
+| "Nothing here" text, inline spinner                   | `<Muted>`, `<Busy>`                                                                  |
 
-Done: repo names (`repoLabel`, `repoNameIn`), what a policy level sets (`policy/summary.js`, `SetsBadges`).
+react-bootstrap `Form`, `Modal` and `Spinner` are used only inside `ui/`.
+
+## Known gaps
+
+- `pages/Repository.jsx` builds its target list from `<tr>` components that each own their loaders, so it is still
+  a hand-written table; `DataTable` cannot host per-row hooks.
+- Dialog open/closed `useState` flags (about 110) are the plain React pattern and stay as they are.

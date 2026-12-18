@@ -1,6 +1,7 @@
 import React from "react";
 import { compactCount, formatAgo, formatCount, formatDateTime, formatLongDateTime, sizeDisplayName } from "../format";
 import { use } from "react";
+import { Link } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 
 /** Quiet text for "nothing here": a dash by default, or a short word ("never", "none yet"). */
@@ -17,6 +18,39 @@ export function StatusBadge({ kind = "neutral", children, ...rest }) {
   return (
     <span className={"nx-badge " + kind} {...rest}>
       {children ?? kind}
+    </span>
+  );
+}
+
+/** The warning mark that can sit in a chip or a table cell, hover for what it means. */
+export function ChipHint({ children = "⚠", ...rest }) {
+  return (
+    <span className="nx-chip-hint" {...rest}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * A small pill naming something (a source, a target). kind colors it (ok, warn, err, unset, unresolved);
+ * dot puts a status dot in front; hint shows a warning mark; to makes it a link.
+ */
+export function Chip({ kind, dot = false, hint = false, to, children, ...rest }) {
+  const className = "nx-chip" + (kind ? " nx-chip-" + kind : "");
+  const body = (
+    <>
+      {dot && <span className="nx-chip-dot" aria-hidden="true" />}
+      {children}
+      {hint && <ChipHint aria-hidden="true" />}
+    </>
+  );
+  return to ? (
+    <Link className={className} to={to} {...rest}>
+      {body}
+    </Link>
+  ) : (
+    <span className={className} {...rest}>
+      {body}
     </span>
   );
 }
