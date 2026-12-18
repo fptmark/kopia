@@ -24,6 +24,7 @@ import {
   DateTimeText,
   Field,
   Loaded,
+  Muted,
   NoticeBar,
   Page,
   Panel,
@@ -222,7 +223,7 @@ export function SnapshotHistory() {
       accessor: (s) => statById[s.id]?.newBytes ?? -1,
       cell: (s) => {
         if (stats.loading && !stats.data) {
-          return <span className="nx-muted">{"…"}</span>;
+          return <Muted>{"…"}</Muted>;
         }
         const st = statById[s.id];
         return st ? (
@@ -230,7 +231,7 @@ export function SnapshotHistory() {
             <SizeText bytes={st.newBytes} />
           </span>
         ) : (
-          <span className="nx-muted">{"—"}</span>
+          <Muted />
         );
       },
     },

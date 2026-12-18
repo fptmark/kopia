@@ -45,6 +45,11 @@ export function NoticeText({ notice, block = false }) {
   );
 }
 
+/** A small inline spinner for work in progress next to some text or inside a button. */
+export function Busy(props) {
+  return <Spinner animation="border" size="sm" {...props} />;
+}
+
 export function Loading({ label = "Loading" }) {
   return (
     <div className="nx-loading" role="status" aria-label={label}>

@@ -5,7 +5,7 @@ import { formatDateTime } from "../format";
 import { RulesPanel, TemplateRulesPanel } from "./Rules";
 import { loadExclusions } from "../exclusions";
 import { useLoad } from "../hooks";
-import { Check, NumberField, PathText, Select, StatusBadge, TabNav, TextInput } from "../ui";
+import { Check, Muted, NumberField, PathText, Select, StatusBadge, TabNav, TextInput } from "../ui";
 import { SECTIONS, SECTION_GROUPS } from "./fields";
 import { hasRules, rulesBucket, sectionHasValue } from "./summary";
 import { definedBy, getPath, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
@@ -434,12 +434,12 @@ function Row({ field, policy, onChange, resolved, target, algorithms, hideEffect
                 ))}
               </div>
             ) : (
-              <span className="nx-muted">none</span>
+              <Muted>none</Muted>
             )
           ) : text ? (
             <span>{text}</span>
           ) : (
-            <span className="nx-muted">not set</span>
+            <Muted>not set</Muted>
           )}
           {def && text && <div className="nx-help">from {definedBy(def, target)}</div>}
         </div>
@@ -596,7 +596,7 @@ function Upcoming({ title, error, times, testId }) {
             ))}
           </ul>
         ) : (
-          <span className="nx-muted">none scheduled</span>
+          <Muted>none scheduled</Muted>
         )}
       </div>
     </div>

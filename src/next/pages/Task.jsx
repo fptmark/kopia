@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { formatCount } from "../format";
 import Button from "react-bootstrap/Button";
-import Spinner from "react-bootstrap/Spinner";
 import { Link, useParams } from "react-router";
 import { loadSnapshotBrowse, useSnapshotDiff } from "../browse";
 import { POLL, useLoad } from "../hooks";
@@ -17,12 +16,14 @@ import {
   TaskStatus,
 } from "../tasks";
 import {
+  Busy,
   CountText,
   DataTable,
   DateTimeText,
   FailedFilesDialog,
   Loaded,
   LogView,
+  Muted,
   Notice,
   Page,
   Panel,
@@ -60,13 +61,13 @@ function Summary({ task }) {
     case TaskStatus.CANCELING:
       return (
         <Notice kind="warning">
-          <Spinner animation="border" size="sm" /> Canceling {d}: {task.progressInfo}.
+          <Busy /> Canceling {d}: {task.progressInfo}.
         </Notice>
       );
     default:
       return (
         <Notice kind="info">
-          <Spinner animation="border" size="sm" /> Running for {d}: {task.progressInfo}.
+          <Busy /> Running for {d}: {task.progressInfo}.
         </Notice>
       );
   }
@@ -237,15 +238,7 @@ export function Task({ taskID }) {
                     accessor: (r) => byCategory.get(cat)?.[r.kind]?.value ?? -1,
                     cell: (r) => {
                       const c = byCategory.get(cat)?.[r.kind];
-                      return c ? (
-                        r.kind === "Bytes" ? (
-                          <SizeText bytes={c.value} />
-                        ) : (
-                          formatCount(c.value)
-                        )
-                      ) : (
-                        <span className="nx-muted">—</span>
-                      );
+                      return c ? r.kind === "Bytes" ? <SizeText bytes={c.value} /> : formatCount(c.value) : <Muted />;
                     },
                   })),
                 ]}

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import ProgressBar from "react-bootstrap/ProgressBar";
-import Spinner from "react-bootstrap/Spinner";
 import { formatDate, formatDateTime, formatCount } from "../format";
 import {
   availableRanges,
@@ -19,6 +18,7 @@ import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { loadRulesStatus } from "../rules";
 import { sourcePathFromString } from "../snapshots";
 import {
+  Busy,
   Check,
   CountText,
   DataTable,
@@ -409,8 +409,8 @@ export function Files() {
         <div data-testid="search-progress">
           {running ? (
             <>
-              <Spinner animation="border" size="sm" /> Searching: snapshot {p.snapshotsDone} of {p.snapshotsTotal},{" "}
-              {formatCount(p.directories)} folders read, {formatCount(results.length)} found
+              <Busy /> Searching: snapshot {p.snapshotsDone} of {p.snapshotsTotal}, {formatCount(p.directories)} folders
+              read, {formatCount(results.length)} found
               <ProgressBar
                 now={p.snapshotsTotal ? (100 * p.snapshotsDone) / p.snapshotsTotal : 0}
                 style={{ height: 6 }}

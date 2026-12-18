@@ -12,6 +12,7 @@ import {
   CountText,
   DataTable,
   Loaded,
+  Muted,
   Notice,
   NoticeBar,
   Page,
@@ -119,14 +120,14 @@ export function SnapshotDiff() {
       header: "Before",
       align: "end",
       accessor: (e) => (e.change === "added" ? undefined : e.oldSize),
-      cell: (e) => (e.change === "added" ? <span className="nx-muted">{"—"}</span> : <SizeText bytes={e.oldSize} />),
+      cell: (e) => (e.change === "added" ? <Muted /> : <SizeText bytes={e.oldSize} />),
     },
     {
       id: "after",
       header: "After",
       align: "end",
       accessor: (e) => (e.change === "removed" ? undefined : e.newSize),
-      cell: (e) => (e.change === "removed" ? <span className="nx-muted">{"—"}</span> : <SizeText bytes={e.newSize} />),
+      cell: (e) => (e.change === "removed" ? <Muted /> : <SizeText bytes={e.newSize} />),
     },
     {
       id: "delta",
@@ -136,7 +137,7 @@ export function SnapshotDiff() {
       cell: (e) => {
         const d = sizeDelta(e);
         return d === 0 ? (
-          <span className="nx-muted">{"—"}</span>
+          <Muted />
         ) : (
           <span
             className={"nx-num " + (d > 0 ? "text-danger" : "text-success")}

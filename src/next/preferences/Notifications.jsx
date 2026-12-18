@@ -32,6 +32,7 @@ import {
   Field,
   FormSection,
   Loaded,
+  Muted,
   NumberField,
   Panel,
   Select,
@@ -77,7 +78,7 @@ function FailuresPicker({ d, onChange }) {
 function WhenCell({ d, onChange }) {
   const s = d.digest || DEFAULT_DIGEST;
   if (!isScheduled(d)) {
-    return <span className="nx-muted">{"—"}</span>;
+    return <Muted />;
   }
   return (
     <WhenField

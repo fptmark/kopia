@@ -1,6 +1,5 @@
 import React, { use, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Spinner from "react-bootstrap/Spinner";
 import { Link, useNavigate } from "react-router";
 import { SnapshotFrequency } from "../../components/SnapshotFrequency";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
@@ -26,6 +25,7 @@ import {
   uploadProgress,
 } from "../snapshots";
 import {
+  Busy,
   Check,
   DataTable,
   DateTimeText,
@@ -35,6 +35,7 @@ import {
   Field,
   FromLink,
   Loaded,
+  Muted,
   NoticeBar,
   Page,
   Select,
@@ -165,13 +166,13 @@ function SourceActions({
     case "PENDING":
       return (
         <span className="nx-inline" title="Starts after the previous snapshot finishes">
-          <Spinner animation="border" size="sm" variant="secondary" data-testid="snapshot-pending" /> Pending
+          <Busy variant="secondary" data-testid="snapshot-pending" /> Pending
         </span>
       );
     case "UPLOADING":
       return (
         <span className="nx-inline" data-testid="snapshot-uploading">
-          <Spinner animation="border" size="sm" variant="primary" />
+          <Busy variant="primary" />
           <span className="nx-num" title={status.upload?.directory}>
             {uploadProgress(status.upload, base2)}
           </span>
@@ -730,7 +731,7 @@ function SourceTargets({
               <SizeText bytes={s.lastSnapshot.stats?.totalSize} />
             )
           ) : (
-            <span className="nx-muted">{"—"}</span>
+            <Muted />
           )}
         </>
       ),
@@ -741,11 +742,7 @@ function SourceTargets({
       cell: ({ s, paused, sched, checkedSinceUnchanged }) => (
         <>
           <span className="nx-inline">
-            {s.lastSnapshot ? (
-              <DateTimeText value={s.lastSnapshot.startTime} ago />
-            ) : (
-              <span className="nx-muted">none yet</span>
-            )}
+            {s.lastSnapshot ? <DateTimeText value={s.lastSnapshot.startTime} ago /> : <Muted>none yet</Muted>}
             {paused && <StatusBadge kind="warning">paused</StatusBadge>}
             {!paused && !s.lastAttemptFailed && s.lastSnapshot?.incomplete && (
               <StatusBadge kind="error" title={`Didn't finish (${s.lastSnapshot.incomplete})`}>
@@ -792,7 +789,7 @@ function SourceTargets({
       cell: ({ repo, verifyInfo }) => (
         <>
           {!srcVerif.data || !verifyInfo ? (
-            <span className="nx-muted">{"—"}</span>
+            <Muted />
           ) : !verifyInfo.date ? (
             <span className="nx-muted" title={verifyInfo.title}>
               never
@@ -1107,7 +1104,7 @@ export function Snapshots() {
                               />
                             </>
                           ) : (
-                            <span className="nx-muted">{"—"}</span>
+                            <Muted />
                           )}
                         </>
                       );
@@ -1118,15 +1115,7 @@ export function Snapshots() {
                     header: "Last snapshot",
                     cell: (g) => {
                       const r = rollup(g.repos);
-                      return (
-                        <>
-                          {r.newest ? (
-                            <DateTimeText value={r.newest} ago />
-                          ) : (
-                            <span className="nx-muted">none yet</span>
-                          )}
-                        </>
-                      );
+                      return <>{r.newest ? <DateTimeText value={r.newest} ago /> : <Muted>none yet</Muted>}</>;
                     },
                   },
                   {
@@ -1137,9 +1126,9 @@ export function Snapshots() {
                       return (
                         <>
                           {!srcVerif.data ? (
-                            <span className="nx-muted">{"—"}</span>
+                            <Muted />
                           ) : !sourceLastVerify ? (
-                            <span className="nx-muted">never</span>
+                            <Muted>never</Muted>
                           ) : (
                             <DateTimeText value={sourceLastVerify.finishedAt} ago title={verifyTip(sourceLastVerify)} />
                           )}

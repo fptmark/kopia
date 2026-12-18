@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import { formatCount } from "../format";
 import Button from "react-bootstrap/Button";
 import InputGroup from "react-bootstrap/InputGroup";
-import Spinner from "react-bootstrap/Spinner";
 import { useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
 import { POLL, useAction, useDebounced, useLoad, useNotice } from "../hooks";
@@ -12,14 +11,14 @@ import { repoPath } from "../repository";
 import { loadRepos, repoLabel } from "../repos";
 import { createSource } from "../snapshots";
 import { cancelTask, isRunning, loadTask } from "../tasks";
-import { Check, CliCommand, Field, NoticeBar, Page, Panel, SizeText, Stat, Stats, TextInput } from "../ui";
+import { Busy, Check, CliCommand, Field, NoticeBar, Page, Panel, SizeText, Stat, Stats, TextInput } from "../ui";
 
 /** The result of an estimate: what a snapshot of the folder would hold, with the counts of what is left out. */
 function Estimate({ taskId }) {
   const { data: task } = useLoad(() => loadTask(taskId), [taskId], { refreshMs: POLL.now, until: (t) => !!t.endTime });
 
   if (!task?.counters) {
-    return <Spinner animation="border" size="sm" />;
+    return <Busy />;
   }
   const c = (k) => task.counters[k]?.value ?? 0;
   const running = isRunning(task);

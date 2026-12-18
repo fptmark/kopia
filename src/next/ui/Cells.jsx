@@ -3,6 +3,15 @@ import { compactCount, formatAgo, formatCount, formatDateTime, formatLongDateTim
 import { use } from "react";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 
+/** Quiet text for "nothing here": a dash by default, or a short word ("never", "none yet"). */
+export function Muted({ children = "—", ...rest }) {
+  return (
+    <span className="nx-muted" {...rest}>
+      {children}
+    </span>
+  );
+}
+
 /** One kind of status with one color, everywhere: added, removed, modified, ok, warning, error, running, info, neutral. */
 export function StatusBadge({ kind = "neutral", children, ...rest }) {
   return (
@@ -16,7 +25,7 @@ export function StatusBadge({ kind = "neutral", children, ...rest }) {
 export function SizeText({ bytes, ...rest }) {
   const { bytesStringBase2 } = use(UIPreferencesContext);
   if (bytes === undefined || bytes === null) {
-    return <span className="nx-muted">{"—"}</span>;
+    return <Muted />;
   }
   return (
     <span className="nx-num" title={formatCount(bytes) + " bytes"} {...rest}>
@@ -28,7 +37,7 @@ export function SizeText({ bytes, ...rest }) {
 /** A count as 1.3M, with the whole number on hover. */
 export function CountText({ n, ...rest }) {
   if (n === undefined || n === null) {
-    return <span className="nx-muted">{"—"}</span>;
+    return <Muted />;
   }
   return (
     <span className="nx-num" title={formatCount(n)} {...rest}>
@@ -41,7 +50,7 @@ export function CountText({ n, ...rest }) {
 export function DateTimeText({ value, ago = false, long = false, ...rest }) {
   use(UIPreferencesContext); // so a change of date format redraws
   if (!value) {
-    return <span className="nx-muted">{"—"}</span>;
+    return <Muted />;
   }
   return (
     <span className="nx-num nx-date" title={ago ? formatDateTime(value) : undefined} {...rest}>

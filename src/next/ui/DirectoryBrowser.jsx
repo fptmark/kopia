@@ -4,10 +4,9 @@ import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import ListGroup from "react-bootstrap/ListGroup";
-import Spinner from "react-bootstrap/Spinner";
 import { listDirectory } from "../paths";
 import { useAction, useNotice } from "../hooks";
-import { NoticeBar } from "./Feedback";
+import { Busy, NoticeBar } from "./Feedback";
 import { Dialog } from "./Dialog";
 
 /**
@@ -64,7 +63,7 @@ export function DirectoryBrowseDialog({ show, initialPath, onSelect, onClose }) 
         <code className="text-truncate">{listing?.path ?? ""}</code>
       </div>
       {loading ? (
-        <Spinner animation="border" size="sm" />
+        <Busy />
       ) : (
         listing && (
           <ListGroup style={{ maxHeight: "16rem", overflowY: "auto" }}>

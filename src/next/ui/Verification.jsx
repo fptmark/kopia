@@ -6,7 +6,7 @@ import { FromLink } from "./FromLink";
 import { formatLongDateTime, formatCount } from "../format";
 import { useLoad } from "../hooks";
 import { describeCovered, loadVerificationFailures } from "../verification";
-import { CountText, DateTimeText, PathText, SizeText, StatusBadge } from "./Cells";
+import { CountText, DateTimeText, Muted, PathText, SizeText, StatusBadge } from "./Cells";
 import { Loaded } from "./Feedback";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Check, NumberField } from "./Form";
@@ -144,7 +144,7 @@ const badgeLabel = (v) =>
  */
 export function VerifiedCell({ info, onShowFailures }) {
   if (!info || (!info.latest && !info.running.length)) {
-    return <span className="nx-muted">{"—"}</span>;
+    return <Muted />;
   }
   return (
     <span className="nx-inline" data-testid="verified-cell">

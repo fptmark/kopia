@@ -21,12 +21,13 @@ import {
   Check,
   ConfirmDialog,
   DataTable,
+  DateTimeText,
   ErrorKindSelect,
+  ExclusionDriftList,
   IgnoreFields,
   IgnoreForSelect,
-  DateTimeText,
-  ExclusionDriftList,
   Loaded,
+  Muted,
   Notice,
   NoticeBar,
   PathText,
@@ -42,7 +43,7 @@ function PatternKind({ pattern }) {
   return (
     <span title={`Matches ${d.what}${d.anchored ? " starting at the root of the snapshot source" : " at any depth"}`}>
       {d.scope}
-      <span className="nx-muted">, {d.foldersOnly ? "folders only" : "files and folders"}</span>
+      <Muted>, {d.foldersOnly ? "folders only" : "files and folders"}</Muted>
     </span>
   );
 }

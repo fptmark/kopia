@@ -1,7 +1,6 @@
 import React, { use, useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import InputGroup from "react-bootstrap/InputGroup";
-import Spinner from "react-bootstrap/Spinner";
 import { Link, useLocation } from "react-router";
 import { SetupRepository } from "../../components/SetupRepository";
 import { AppContext } from "../../contexts/AppContext";
@@ -24,6 +23,7 @@ import { loadRepos, removeRepo, repoLabel, updateRepo, updateRepoStallTimeout } 
 import { templateURL } from "../templates";
 import {
   AddTargetDialog,
+  Busy,
   ConfirmDialog,
   CountText,
   DataTable,
@@ -286,7 +286,7 @@ function Initializing({ taskId }) {
   const logs = useLoad(() => loadTaskLogs(taskId), [taskId], { refreshMs: POLL.live, enabled: show });
 
   return (
-    <Panel title="Connecting to the repository" actions={<Spinner animation="border" size="sm" />}>
+    <Panel title="Connecting to the repository" actions={<Busy />}>
       <div className="nx-row">
         <Button variant="secondary" onClick={() => setShow(!show)}>
           {show ? "Hide log" : "Show log"}
@@ -506,7 +506,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
               onClick={rescanStorage}
               data-testid="rescan-storage"
             >
-              {storageUsage.data?.running ? <Spinner animation="border" size="sm" /> : <ScanGlyph />}
+              {storageUsage.data?.running ? <Busy /> : <ScanGlyph />}
             </Button>
             <CliCopyButton command="repository status" />
             <Button

@@ -11,7 +11,7 @@ import { addIgnoredError, KIND_LABELS } from "../../utils/ignoredErrors";
 import { IgnoreFields } from "./IgnoreFields";
 import { groupFailures } from "../failures";
 import { shortTaskError, taskErrorHint } from "../../utils/taskutil";
-import { PathText, StatusBadge } from "./Cells";
+import { Muted, PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice, NoticeBar } from "./Feedback";
 import { Check } from "./Form";
@@ -152,7 +152,7 @@ function Group({ group, onIgnore, onExclude, covered }) {
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          {open ? "▾" : "▸"} <PathText>{group.label}</PathText> <span className="nx-muted">({group.count})</span>
+          {open ? "▾" : "▸"} <PathText>{group.label}</PathText> <Muted>({group.count})</Muted>
         </button>
         {onIgnore && (
           <span className="nx-row nx-end">

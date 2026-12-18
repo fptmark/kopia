@@ -2,8 +2,8 @@
 export { Page } from "./Page";
 export { Panel, Stats, Stat } from "./Panel";
 export { Toolbar } from "./Toolbar";
-export { Notice, NoticeBar, NoticeText, Loading, EmptyState, ErrorState, Loaded } from "./Feedback";
-export { StatusBadge, SizeText, CountText, DateTimeText, PathText } from "./Cells";
+export { Notice, NoticeBar, NoticeText, Busy, Loading, EmptyState, ErrorState, Loaded } from "./Feedback";
+export { StatusBadge, Muted, SizeText, CountText, DateTimeText, PathText } from "./Cells";
 export { Dialog } from "./Dialog";
 export { ConfirmDialog } from "./ConfirmDialog";
 export { TypedKeepDeleteDialog } from "./TypedKeepDeleteDialog";

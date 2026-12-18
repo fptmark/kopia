@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { formatLongDateTime } from "../format";
+import { Muted } from "./Cells";
 
 function time(ts) {
   const d = new Date(ts * 1000);
@@ -37,7 +38,7 @@ export function LogView({ logs, maxHeight = "28rem" }) {
           className={"nx-log-line " + (LEVEL_CLASS[l.level] ?? "")}
           title={formatLongDateTime(l.ts * 1000)}
         >
-          <span className="nx-muted">{time(l.ts)}</span> {l.msg} {extras(l) && <code>{extras(l)}</code>}
+          <Muted>{time(l.ts)}</Muted> {l.msg} {extras(l) && <code>{extras(l)}</code>}
         </div>
       ))}
       <div ref={endRef} />

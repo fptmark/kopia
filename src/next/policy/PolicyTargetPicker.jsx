@@ -1,7 +1,7 @@
 import React from "react";
 import { ownerName } from "../snapshots";
 import { useNotice } from "../hooks";
-import { Notice, NoticeBar } from "../ui";
+import { Muted, Notice, NoticeBar } from "../ui";
 import { SourceCombo } from "./SourceCombo";
 
 const SEP = "/";
@@ -58,7 +58,7 @@ export function PolicyTargetPicker({ target, sources, onPick, showCombo = false 
         <div className="nx-row nx-policy-picker">
           {showCombo && (
             <>
-              <span className="nx-muted">Policy for</span>
+              <Muted>Policy for</Muted>
               <SourceCombo
                 sources={sources}
                 value={target.path}

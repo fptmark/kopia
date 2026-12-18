@@ -25,6 +25,7 @@ import {
   FromLink,
   HandlingBadge,
   Loaded,
+  Muted,
   NoticeBar,
   Page,
   SizeText,
@@ -66,21 +67,21 @@ function SnapshotFacts({ snapshot, taskId }) {
   return (
     <div className="nx-facts" data-testid="snapshot-facts">
       <span>
-        <span className="nx-muted">Date:</span> <DateTimeText long value={snapshot.startTime} />
+        <Muted>Date:</Muted> <DateTimeText long value={snapshot.startTime} />
       </span>
       <span>
-        <span className="nx-muted">Size:</span> <SizeText bytes={snapshot.summary?.size} />
+        <Muted>Size:</Muted> <SizeText bytes={snapshot.summary?.size} />
       </span>
       {snapshot.previousId && (
         <>
           <span>
-            <span className="nx-muted">Files Added:</span> {n(diff.data?.added)}
+            <Muted>Files Added:</Muted> {n(diff.data?.added)}
           </span>
           <span>
-            <span className="nx-muted">Modified:</span> {n(diff.data?.modified)}
+            <Muted>Modified:</Muted> {n(diff.data?.modified)}
           </span>
           <span>
-            <span className="nx-muted">Deleted:</span> {n(diff.data?.removed)}
+            <Muted>Deleted:</Muted> {n(diff.data?.removed)}
           </span>
         </>
       )}

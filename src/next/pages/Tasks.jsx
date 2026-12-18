@@ -33,6 +33,7 @@ import {
   EmptyState,
   FailedFilesDialog,
   Loaded,
+  Muted,
   NoticeBar,
   Page,
   ProgressBit,
@@ -127,7 +128,7 @@ function SrcCell({ task, sources }) {
   if (!r) {
     const hcSources = task.healthCheckGroup ? healthCheckSources(task) : [];
     if (hcSources.length === 0) {
-      return <span className="nx-muted">{"—"}</span>;
+      return <Muted />;
     }
     return (
       <span className="nx-inline">
@@ -220,7 +221,7 @@ function FutureTasks({ sources, repos, repoName }) {
       id: "target",
       header: "Target",
       accessor: (t) => repoName(t.repoId),
-      cell: (t) => (t.repoId ? repoName(t.repoId) : <span className="nx-muted">{"—"}</span>),
+      cell: (t) => (t.repoId ? repoName(t.repoId) : <Muted />),
     },
     {
       id: "source",
@@ -396,7 +397,7 @@ function TaskHistory({ sources, repos, repoName }) {
       id: "target",
       header: "Target",
       accessor: (t) => repoName(t.repoId),
-      cell: (t) => (t.repoId ? repoName(t.repoId) : <span className="nx-muted">{"—"}</span>),
+      cell: (t) => (t.repoId ? repoName(t.repoId) : <Muted />),
     },
     {
       id: "src",
@@ -410,7 +411,7 @@ function TaskHistory({ sources, repos, repoName }) {
       accessor: (t) => taskWhat(t),
       cell: (t) => (
         <span title={t.description}>
-          {taskWhat(t) || <span className="nx-muted">{"—"}</span>}
+          {taskWhat(t) || <Muted />}
           {failedWithMessage(t) && (
             <span className="text-danger" data-testid="task-error-inline">
               {" "}
