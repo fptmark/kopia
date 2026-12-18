@@ -11,13 +11,14 @@ const url = (target, repoID) => repoPath(repoID, "/api/v1/policy") + "?" + sourc
  * Loads the policy of a target ({host, userName, path}), keeps the edits, asks the server what is in effect
  * for them, and saves or deletes. repoID scopes every call to one repo -- which repo a multi-repo source's
  * policy belongs to is otherwise ambiguous. Returns {policy, loaded, error, isNew, change, resolved,
- * algorithms, valid, save, remove, dirty}. valid() returns the policy to save or throws an Error saying
+ * algorithms, valid, save, remove, saved, dirty}. valid() returns the policy to save or throws an Error saying
  * what is wrong.
  */
 export function usePolicy(target, { enabled = true, repoID } = {}) {
   const [policy, setPolicy] = useState(null);
   const [original, setOriginal] = useState("");
   const [isNew, setIsNew] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [resolved, setResolved] = useState(null);
   const [algorithms, setAlgorithms] = useState(null);
@@ -28,6 +29,7 @@ export function usePolicy(target, { enabled = true, repoID } = {}) {
     setPolicy(null);
     setResolved(null);
     setError("");
+    setSaved(false);
     if (!enabled) {
       return undefined;
     }
@@ -94,7 +96,15 @@ export function usePolicy(target, { enabled = true, repoID } = {}) {
 
   const change = useCallback((path, value) => setPolicy((p) => setPath(p, path, value)), []);
   const valid = useCallback(() => cleanPolicy(policy), [policy]);
-  const save = useCallback(() => api.put(url(target, repoID), cleanPolicy(policy)), [policy, target, repoID]);
+  const save = useCallback(() => {
+    const sent = cleanPolicy(policy);
+    return api.put(url(target, repoID), sent).then((r) => {
+      // what was just stored is the new baseline, so leaving the page no longer counts as losing changes
+      setOriginal(JSON.stringify(sent));
+      setSaved(true);
+      return r;
+    });
+  }, [policy, target, repoID]);
   const remove = useCallback(() => api.delete(url(target, repoID)), [target, repoID]);
 
   return {
@@ -108,6 +118,7 @@ export function usePolicy(target, { enabled = true, repoID } = {}) {
     valid,
     save,
     remove,
+    saved,
     // a setting that cannot be read yet (a time still being typed) counts as a change, so Save can say what is wrong
     dirty: draft === null || draft !== original,
   };

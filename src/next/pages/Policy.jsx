@@ -9,7 +9,7 @@ import { cleanPolicy, setPath } from "../policy/helpers";
 import { PolicyFields } from "../policy/PolicyFields";
 import { PolicyTargetPicker, sourceRelationship } from "../policy/PolicyTargetPicker";
 import { usePolicy } from "../policy/usePolicy";
-import { scheduleState } from "../policy/scheduleState";
+import { resolveEffectivePolicy, scheduleState } from "../policy/scheduleState";
 import { repoPath } from "../repository";
 import { loadAllSources, sourceString } from "../snapshots";
 import { CliCommand, ConfirmDialog, Loading, Notice, Page } from "../ui";
@@ -110,17 +110,24 @@ export function Policy() {
 
   // dirty stays false while there is no target to save against yet -- the "Add policy" draft before a source
   // is picked has nothing Page can save, and saveDisabledReason explains the disabled button instead.
-  const dirty = !isNewPick && state.loaded && (state.dirty || state.isNew);
+  const dirty = !isNewPick && state.loaded && (state.dirty || (state.isNew && !state.saved));
 
   const onSave = () => {
     state.valid(); // throws, synchronously, with what's wrong
-    return state.save().then(() => {
-      if (scheduleState(state.resolved?.effective?.scheduling) === "unscheduled") {
-        setNoScheduleWarning(true);
-      } else {
-        navigate(-1);
-      }
-    });
+    return (
+      state
+        .save()
+        // ask about what is now stored: the page's own preview (state.resolved) is delayed behind the typing,
+        // so at this point it can be missing or describe an earlier draft
+        .then(() => resolveEffectivePolicy(target, repoID).catch(() => null))
+        .then((effective) => {
+          if (effective && scheduleState(effective.scheduling) === "unscheduled") {
+            setNoScheduleWarning(true);
+          } else {
+            navigate(-1);
+          }
+        })
+    );
   };
 
   const doDelete = () => {

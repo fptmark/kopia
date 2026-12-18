@@ -218,7 +218,7 @@ export function ProviderConfigFields({ provider, values, onChange, errors }) {
             {(id) => {
               if (f.type === "directory") {
                 return (
-                  <div className="d-flex gap-2">
+                  <div className="nx-row">
                     <Form.Control
                       id={id}
                       value={values[f.name] || ""}
@@ -266,7 +266,7 @@ export function ProviderConfigFields({ provider, values, onChange, errors }) {
         );
       })}
       {provider === "s3" && (
-        <div className="d-flex align-items-center gap-2 mb-3">
+        <div className="nx-row nx-field">
           <Button
             variant="outline-secondary"
             size="sm"

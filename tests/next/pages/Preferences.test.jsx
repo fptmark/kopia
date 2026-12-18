@@ -324,26 +324,28 @@ describe("HealthBanner", () => {
       </MemoryRouter>,
     );
 
+  /** One connected target whose health status lists these checks. */
+  const serveHealth = (checks) =>
+    axios.get.mockReset().mockImplementation((url) => {
+      if (url === "/api/v1/repos") {
+        return Promise.resolve({ data: { repos: [{ id: "default", displayName: "Default", connected: true }] } });
+      }
+      if (url === "/api/v1/repos/default/verify/status") {
+        const state = checks.length ? "failing" : "ok";
+        return Promise.resolve({ data: { state, since: "2026-10-23T10:00:00Z", checks } });
+      }
+      return Promise.resolve({ data: { verifications: [], running: [] } });
+    });
+
   it("shows one row per other failing check, with a check-specific action, and dismisses it", async () => {
-    axios.get.mockReset().mockImplementation((url) =>
-      Promise.resolve({
-        data:
-          url === "/api/v1/verify/status"
-            ? {
-                state: "failing",
-                since: "2026-10-23T10:00:00Z",
-                checks: [
-                  {
-                    name: "Snapshots are recent",
-                    ok: false,
-                    detail: "/Applications: newest snapshot is 16h old",
-                    sources: [{ userName: "u", host: "h", path: "/Applications" }],
-                  },
-                ],
-              }
-            : { verifications: [], running: [] },
-      }),
-    );
+    serveHealth([
+      {
+        name: "Snapshots are recent",
+        ok: false,
+        detail: "/Applications: newest snapshot is 16h old",
+        sources: [{ userName: "u", host: "h", path: "/Applications" }],
+      },
+    ]);
     axios.post.mockReset().mockResolvedValue({ data: {} });
 
     const { unmount } = renderBanner();
@@ -352,40 +354,29 @@ describe("HealthBanner", () => {
     );
 
     fireEvent.click(screen.getByText("Snapshot now"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/sources/upload?"), {}));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/default/sources/upload?"), {}));
 
     fireEvent.click(screen.getByTitle("Dismiss until this changes"));
     await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/verify/checks/dismiss", { names: ["Snapshots are recent"] }),
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/default/verify/checks/dismiss", { names: ["Snapshots are recent"] }),
     );
     unmount();
 
-    axios.get.mockResolvedValue({ data: { state: "ok", checks: [] } });
+    serveHealth([]);
     renderBanner();
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId("verify-banner")).not.toBeInTheDocument();
   });
 
   it("falls back to re-running the full check for a repo-wide check with no single source", async () => {
-    axios.get.mockReset().mockImplementation((url) =>
-      Promise.resolve({
-        data:
-          url === "/api/v1/verify/status"
-            ? {
-                state: "failing",
-                since: "2026-10-23T10:00:00Z",
-                checks: [{ name: "Snapshots can be read", ok: false, detail: "unable to list manifests" }],
-              }
-            : { verifications: [], running: [] },
-      }),
-    );
+    serveHealth([{ name: "Snapshots can be read", ok: false, detail: "unable to list manifests" }]);
     axios.post.mockReset().mockResolvedValue({ data: {} });
 
     renderBanner();
     await waitFor(() => expect(screen.getByTestId("verify-banner")).toHaveTextContent("unable to list manifests"));
 
     fireEvent.click(screen.getByText("Run full check"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/verify/run", {}));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/default/verify/run", {}));
   });
 
   it("stays out of the way when the status cannot be read", async () => {
@@ -406,6 +397,6 @@ describe("About page", () => {
     );
     expect(screen.getByTestId("about-ui-version")).toHaveTextContent("custom-test");
     expect(screen.getByText("Server version")).toBeInTheDocument();
-    expect(screen.getByText(/Ignores: Exclude and Ignore-errors rules in one page/)).toBeInTheDocument();
+    expect(screen.getByText(/Backup Rules: ordered Exclude\/Include\/Ignore-errors rules/)).toBeInTheDocument();
   });
 });

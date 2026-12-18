@@ -291,6 +291,49 @@ describe("Policy page", () => {
     await waitFor(() => expect(screen.getByTestId("where")).toBeInTheDocument());
   });
 
+  /** Answers resolve requests as the server would: with updates, what the draft would do (previewSchedule);
+   * without, what the saved policy does (savedSchedule). */
+  const scheduleAnswers = ({ previewSchedule, savedSchedule }) =>
+    axios.post.mockImplementation((url, body) => {
+      const scheduling = body.updates ? previewSchedule : savedSchedule;
+      return Promise.resolve({ data: resolved({ effective: { scheduling } }) });
+    });
+
+  const editAndSave = async () => {
+    await waitFor(() => expect(screen.getByLabelText("Daily")).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("Daily"), { target: { value: "14" } });
+    fireEvent.click(screen.getByTestId("button-save"));
+  };
+
+  it("warns when the saved policy has no schedule, and leaves without asking again", async () => {
+    serve();
+    scheduleAnswers({ previewSchedule: {}, savedSchedule: {} });
+    renderPage();
+    await editAndSave();
+    await waitFor(() => expect(screen.getByText("No snapshot schedule")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByText("Not now"));
+    await waitFor(() => expect(screen.getByTestId("where")).toBeInTheDocument());
+    expect(screen.queryByText("Leave without saving?")).not.toBeInTheDocument();
+  });
+
+  it("judges the schedule by what was saved, not by an older preview", async () => {
+    serve();
+    scheduleAnswers({ previewSchedule: { intervalSeconds: 3600 }, savedSchedule: {} });
+    renderPage();
+    await waitFor(() => expect(screen.getByLabelText("Daily")).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("Daily"), { target: { value: "14" } });
+    // the preview of this edit is in before Save is pressed
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/api/v1/policy/resolve?"),
+        expect.objectContaining({ updates: { retention: { keepDaily: 14 } } }),
+      ),
+    );
+    fireEvent.click(screen.getByTestId("button-save"));
+    await waitFor(() => expect(screen.getByText("No snapshot schedule")).toBeInTheDocument());
+  });
+
   it("asks the server what a change does, once the typing stops", async () => {
     serve();
     renderPage();

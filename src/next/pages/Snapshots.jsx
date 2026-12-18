@@ -561,66 +561,70 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
             {error}
           </Notice>
         )}
-        <h3 className="fs-6 mb-2">Targets</h3>
         <div className="nx-stack">
-          {repos.map((r) => (
-            <Form.Check
-              key={r.id}
-              id={"assign-repo-" + r.id}
-              label={
-                <span style={{ display: "flex", flexDirection: "column" }}>
-                  <span>{r.displayName || r.id}</span>
-                  {r.description && <span className="nx-muted small">{r.description}</span>}
-                </span>
-              }
-              checked={selected.includes(r.id)}
-              onChange={() => toggle(r.id)}
-              data-testid={"assign-repo-check-" + r.id}
-            />
-          ))}
-        </div>
-        {selected.length > 0 && (
-          <div className="mt-4">
-            <h3 className="fs-6 mb-2">Policy</h3>
-            <table className="table table-sm nx-table" data-testid="assign-policy-matrix">
-              <thead>
-                <tr>
-                  <th />
-                  {selected.map((id) => (
-                    <th key={id} className="text-center fw-normal">
-                      {repos.find((r) => r.id === id)?.displayName || id}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {policyRows.map((rowId) => (
-                  <tr key={rowLabel(rowId)}>
-                    <td className="nx-muted small">{rowLabel(rowId)}</td>
-                    {selected.map((colId) => {
-                      // KEEP only means something for a target that already has a policy to keep.
-                      if (rowId === KEEP && !original.includes(colId)) {
-                        return <td key={colId} />;
-                      }
-
-                      return (
-                        <td key={colId} className="text-center">
-                          <Form.Check
-                            type="radio"
-                            name={"policy-col-" + colId}
-                            checked={effectiveChoice(colId) === rowId}
-                            onChange={() => setPolicyChoice(colId, rowId)}
-                            data-testid={"assign-policy-" + colId + "-" + rowLabel(rowId)}
-                          />
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div>
+            <h3 className="fs-6">Targets</h3>
+            <div className="nx-stack">
+              {repos.map((r) => (
+                <Form.Check
+                  key={r.id}
+                  id={"assign-repo-" + r.id}
+                  label={
+                    <span style={{ display: "flex", flexDirection: "column" }}>
+                      <span>{r.displayName || r.id}</span>
+                      {r.description && <span className="nx-muted small">{r.description}</span>}
+                    </span>
+                  }
+                  checked={selected.includes(r.id)}
+                  onChange={() => toggle(r.id)}
+                  data-testid={"assign-repo-check-" + r.id}
+                />
+              ))}
+            </div>
           </div>
-        )}
+          {selected.length > 0 && (
+            <div>
+              <h3 className="fs-6">Policy</h3>
+              <table className="table table-sm nx-table" data-testid="assign-policy-matrix">
+                <thead>
+                  <tr>
+                    <th />
+                    {selected.map((id) => (
+                      <th key={id} className="text-center fw-normal">
+                        {repos.find((r) => r.id === id)?.displayName || id}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {policyRows.map((rowId) => (
+                    <tr key={rowLabel(rowId)}>
+                      <td className="nx-muted small">{rowLabel(rowId)}</td>
+                      {selected.map((colId) => {
+                        // KEEP only means something for a target that already has a policy to keep.
+                        if (rowId === KEEP && !original.includes(colId)) {
+                          return <td key={colId} />;
+                        }
+
+                        return (
+                          <td key={colId} className="text-center">
+                            <Form.Check
+                              type="radio"
+                              name={"policy-col-" + colId}
+                              checked={effectiveChoice(colId) === rowId}
+                              onChange={() => setPolicyChoice(colId, rowId)}
+                              data-testid={"assign-policy-" + colId + "-" + rowLabel(rowId)}
+                            />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </Modal.Body>
       <Modal.Footer>
         <Button variant="secondary" onClick={onClose}>

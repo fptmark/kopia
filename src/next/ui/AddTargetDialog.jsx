@@ -303,7 +303,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
               {showAdvanced ? "Hide" : "Show"} Advanced Options
             </Button>
             <Collapse in={showAdvanced}>
-              <div className="mt-3">
+              <div className="nx-advanced">
                 {algorithms.data && (
                   <>
                     <Field label="Hash algorithm">

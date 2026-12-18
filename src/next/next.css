@@ -832,6 +832,33 @@ a.nx-chip:hover {
   }
 }
 
+/* spacing particular to one component: named here so no page sets its own margins */
+.nx-advanced {
+  margin-top: 1rem;
+}
+.nx-dir-path {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.nx-lead-icon {
+  margin-right: 0.4rem;
+}
+.nx-exclusion-drift > li + li {
+  margin-top: 1rem;
+}
+.nx-drift-group {
+  margin-top: 0.25rem;
+}
+.nx-rule-item {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+.nx-rule-context {
+  margin-bottom: 0.75rem;
+}
+
 /* a small line of text with a control beside it */
 .nx-meta {
   display: flex;

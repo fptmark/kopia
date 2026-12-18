@@ -10,7 +10,11 @@ import { Repository } from "../../../src/next/pages/Repository";
 import { repoFacts } from "../../../src/next/repository";
 
 vi.mock("axios");
-vi.mock("../../../src/components/SetupRepository", () => ({ SetupRepository: () => <div>setup wizard</div> }));
+// only the wizard is replaced: the Add Target dialog takes its list of storage types from the same module
+vi.mock("../../../src/components/SetupRepository", async (importOriginal) => ({
+  ...(await importOriginal()),
+  SetupRepository: () => <div>setup wizard</div>,
+}));
 
 const connectedStatus = (over = {}) => ({
   connected: true,
@@ -56,6 +60,9 @@ const serve = (statusById, { usageById = {}, healthById = {}, displayNameById = 
           })),
         },
       });
+    }
+    if (url === "/api/v1/repo/algorithms") {
+      return Promise.resolve({ data: { hash: [], encryption: [], splitter: [] } });
     }
     const m = url.match(/^\/api\/v1\/repos\/([^/]+)\/(.*)$/);
     if (!m) {
@@ -191,26 +198,29 @@ describe("Targets page", () => {
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/default/verify/run", {}));
   });
 
-  it("removes a target after confirming, and never touches its data", async () => {
+  it.each([
+    ["delete-repo-keep", "/api/v1/repos/repo2"],
+    ["delete-repo-data", "/api/v1/repos/repo2?deleteData=true"],
+  ])("deletes a connected target only after its name is typed (%s)", async (button, url) => {
     serve(
-      {
-        default: connectedStatus({ description: "Repository in SFTP" }),
-        repo2: connectedStatus({ description: "Second Test Repo" }),
-      },
+      { default: connectedStatus(), repo2: connectedStatus() },
       { displayNameById: { default: "Fulcrum NAS", repo2: "Offsite S3" } },
     );
     renderPage();
-    await waitFor(() => expect(screen.getAllByTestId("remove-target")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId("delete-target")).toHaveLength(2));
 
     const row = screen.getByText("Offsite S3").closest("tr");
-    fireEvent.click(within(row).getByTestId("remove-target"));
+    fireEvent.click(within(row).getByTestId("delete-target"));
+    expect(screen.getByTestId(button)).toBeDisabled();
+    fireEvent.change(screen.getByTestId("confirm-delete-repo-name"), { target: { value: "Offsite S3" } });
     expect(axios.delete).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("confirm"));
-    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/repos/repo2"));
+    fireEvent.click(screen.getByTestId(button));
+
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith(url));
     await waitFor(() => expect(shell.refreshRepo).toHaveBeenCalled());
   });
 
-  it("shows a registered-but-disconnected target as its own row, with only Remove available", async () => {
+  it("shows a registered-but-disconnected target as its own row, which can only be removed", async () => {
     serve({
       default: connectedStatus(),
       repo2: { connected: false },
@@ -218,65 +228,94 @@ describe("Targets page", () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("not connected")).toBeInTheDocument());
     const row = screen.getByText("not connected").closest("tr");
-    expect(within(row).getByTestId("remove-target")).toBeInTheDocument();
+    expect(within(row).queryByTestId("delete-target")).not.toBeInTheDocument();
+
+    fireEvent.click(within(row).getByTestId("remove-target"));
+    expect(axios.delete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("confirm"));
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/repos/repo2"));
   });
 
-  it("adds a target and reloads the list", async () => {
+  /** Opens Add Target and goes as far as the File System settings step. */
+  const startAddingFolderTarget = async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("repository-row")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("add-target"));
+    fireEvent.change(screen.getByTestId("add-target-display-name"), { target: { value: "Offsite disk" } });
+    fireEvent.click(screen.getByTestId("add-target-provider-filesystem"));
+    fireEvent.change(screen.getByLabelText(/Directory Path/), { target: { value: "/Volumes/offsite" } });
+    fireEvent.click(screen.getByTestId("add-target-submit"));
+  };
+
+  const folderStorage = { type: "filesystem", config: { path: "/Volumes/offsite" } };
+
+  it("needs a display name before a storage type can be chosen", async () => {
     serve({ default: connectedStatus() });
     renderPage();
-    await waitFor(() => expect(screen.getByTestId("add-target")).toBeInTheDocument());
-
+    await waitFor(() => expect(screen.getByTestId("repository-row")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("add-target"));
-    fireEvent.change(screen.getByTestId("add-target-id"), { target: { value: "repo2" } });
-    fireEvent.change(screen.getByTestId("add-target-display-name"), { target: { value: "Offsite S3" } });
-    fireEvent.change(screen.getByTestId("add-target-config"), {
-      target: { value: "/cfg/repo2/repository.config" },
-    });
-    expect(screen.getByTestId("add-target-submit")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("add-target-provider-filesystem"));
+    expect(screen.getByText("Enter a display name first.")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Directory Path/)).not.toBeInTheDocument();
+  });
 
+  it("connects to the repository the storage already holds, and reloads the list", async () => {
+    serve({ default: connectedStatus() });
+    await startAddingFolderTarget();
+    await waitFor(() => expect(screen.getByText("Connect to repository")).toBeInTheDocument());
+    expect(axios.post).toHaveBeenCalledWith("/api/v1/repo/exists", { storage: folderStorage });
+    fireEvent.change(screen.getByTestId("add-target-password"), { target: { value: "test-password" } });
     fireEvent.click(screen.getByTestId("add-target-submit"));
+
     await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos", {
-        id: "repo2",
-        displayName: "Offsite S3",
-        configFile: "/cfg/repo2/repository.config",
-        password: "",
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/create", {
+        displayName: "Offsite disk",
+        clientOptions: { description: "Offsite disk" },
+        storage: folderStorage,
+        password: "test-password",
       }),
     );
     await waitFor(() => expect(shell.refreshRepo).toHaveBeenCalled());
-    expect(screen.queryByTestId("add-target-submit")).not.toBeInTheDocument();
   });
 
-  it("shows the error from a rejected Add Target without closing the dialog", async () => {
+  it("offers to create a repository in empty storage, once the two passwords match", async () => {
     serve({ default: connectedStatus() });
     axios.post.mockImplementation((url) =>
-      url === "/api/v1/repos"
-        ? Promise.reject({ response: { data: { message: "repo id already registered" } } })
+      url === "/api/v1/repo/exists"
+        ? Promise.reject({ response: { data: { code: "NOT_INITIALIZED" } } })
         : Promise.resolve({ data: {} }),
     );
-    renderPage();
-    await waitFor(() => expect(screen.getByTestId("add-target")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("add-target"));
-    fireEvent.change(screen.getByTestId("add-target-id"), { target: { value: "default" } });
-    fireEvent.change(screen.getByTestId("add-target-display-name"), { target: { value: "Default" } });
-    fireEvent.change(screen.getByTestId("add-target-config"), { target: { value: "/cfg/x" } });
-    fireEvent.click(screen.getByTestId("add-target-submit"));
+    await startAddingFolderTarget();
+    await waitFor(() => expect(screen.getByText("Create new repository")).toBeInTheDocument());
 
-    await waitFor(() => expect(screen.getByText("repo id already registered")).toBeInTheDocument());
-    expect(screen.getByTestId("add-target-submit")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("add-target-password"), { target: { value: "test-password" } });
+    fireEvent.click(screen.getByTestId("add-target-submit"));
+    expect(screen.getByText("Passwords don't match.")).toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalledWith("/api/v1/repos/create", expect.anything());
+
+    fireEvent.change(screen.getByTestId("add-target-confirm-password"), { target: { value: "test-password" } });
+    fireEvent.click(screen.getByTestId("add-target-submit"));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        "/api/v1/repos/create",
+        expect.objectContaining({ storage: folderStorage, password: "test-password", options: expect.anything() }),
+      ),
+    );
   });
 
-  it("requires a display name before Add Target can be submitted", async () => {
+  it("shows why a target was rejected, without closing the dialog", async () => {
     serve({ default: connectedStatus() });
-    renderPage();
-    await waitFor(() => expect(screen.getByTestId("add-target")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("add-target"));
-    fireEvent.change(screen.getByTestId("add-target-id"), { target: { value: "repo2" } });
-    fireEvent.change(screen.getByTestId("add-target-config"), { target: { value: "/cfg/x" } });
-    expect(screen.getByTestId("add-target-submit")).toBeDisabled();
+    axios.post.mockImplementation((url) =>
+      url === "/api/v1/repos/create"
+        ? Promise.reject({ response: { data: { message: "storage already registered" } } })
+        : Promise.resolve({ data: {} }),
+    );
+    await startAddingFolderTarget();
+    await waitFor(() => expect(screen.getByText("Connect to repository")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("add-target-submit"));
 
-    fireEvent.change(screen.getByTestId("add-target-display-name"), { target: { value: "Offsite S3" } });
-    expect(screen.getByTestId("add-target-submit")).not.toBeDisabled();
+    await waitFor(() => expect(screen.getByText("storage already registered")).toBeInTheDocument());
+    expect(screen.getByTestId("add-target-submit")).toBeInTheDocument();
   });
 
   it("renames a target inline and reloads the list", async () => {

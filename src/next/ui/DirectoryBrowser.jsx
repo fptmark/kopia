@@ -46,11 +46,11 @@ export function DirectoryBrowseDialog({ show, initialPath, onSelect, onClose }) 
       </Modal.Header>
       <Modal.Body>
         {error && (
-          <Notice kind="error" className="mb-2">
+          <Notice kind="error">
             {error}
           </Notice>
         )}
-        <div className="d-flex align-items-center gap-2 mb-2">
+        <div className="nx-dir-path">
           <Button
             size="sm"
             variant="outline-secondary"
@@ -72,7 +72,7 @@ export function DirectoryBrowseDialog({ show, initialPath, onSelect, onClose }) 
               )}
               {listing.entries.map((e) => (
                 <ListGroup.Item key={e.path} action onClick={() => load(e.path)}>
-                  <FontAwesomeIcon icon={faFolder} className="me-2" />
+                  <FontAwesomeIcon icon={faFolder} className="nx-lead-icon" />
                   {e.name}
                 </ListGroup.Item>
               ))}
@@ -85,7 +85,7 @@ export function DirectoryBrowseDialog({ show, initialPath, onSelect, onClose }) 
           Cancel
         </Button>
         <Button variant="primary" disabled={!listing} onClick={() => onSelect(listing.path)}>
-          <FontAwesomeIcon icon={faFolderOpen} className="me-1" />
+          <FontAwesomeIcon icon={faFolderOpen} className="nx-lead-icon" />
           Select This Folder
         </Button>
       </Modal.Footer>

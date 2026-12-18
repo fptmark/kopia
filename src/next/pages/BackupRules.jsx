@@ -86,7 +86,9 @@ function scopeLabel(rule, repoNamesById) {
  * resolved sequence this bucket's rows sit in (upstream rows included) so shadowWarning can see across the
  * bucket boundary into the same bucket's earlier rows and later, more specific buckets. */
 function RuleRow({ row, atTop, atBottom, seq, seqIdx, busy, onMove, onEdit, onRemove }) {
-  const warn = shadowWarning(seq, seqIdx);
+  // an Ignore-errors rule is not part of the resolved sequence (it never reaches Kopia's policy), so nothing
+  // can shadow it
+  const warn = seqIdx < 0 ? null : shadowWarning(seq, seqIdx);
   return (
     <tr>
       <td>
@@ -136,9 +138,10 @@ function RuleRow({ row, atTop, atBottom, seq, seqIdx, busy, onMove, onEdit, onRe
   );
 }
 
-/** The shared ordered rule list: used identically for the Global, Source and Target tabs. seq is the full
- * resolved sequence for this bucket's context (own rows last); own is just this bucket's own rows,
- * order-sorted -- the subset of seq this table actually renders and that Move's up/down bounds apply to. */
+/** The shared ordered rule list: used identically for the Global, Source and Target tabs. own is this
+ * bucket's own rows of every type, order-sorted -- what this table renders and what Move's up/down bounds
+ * apply to, the same list the server moves a rule within. seq is the full resolved Exclude/Include sequence
+ * for this bucket's context, for shadow warnings. */
 function RuleList({ own, seq, busyId, onMove, onEdit, onRemove, emptyText }) {
   if (own.length === 0) {
     return <div className="nx-help">{emptyText}</div>;
@@ -356,8 +359,8 @@ export function RulesTab({ level, source, repoId, upstreamLabel, rules, onChange
     sourceRespects: level === "target" ? sourceResp.data : ownResp.data,
     targetRespects: level === "target" ? ownResp.data : true,
   });
-  const origin = level;
-  const own = seq.filter((r) => r.origin === origin);
+  // not taken from seq: that leaves out Ignore-errors rules, which still have to be listed here
+  const own = rules.filter((r) => r.source === source && (r.repoId || "") === repoId).sort((a, b) => a.order - b.order);
 
   const move = (row, dir) => {
     moveRule(row.id, dir < 0 ? "up" : "down")
@@ -531,7 +534,7 @@ function EffectiveTab({ source, repoId, rules }) {
       ) : (
         <ul className="list-unstyled">
           {arr.map((p) => (
-            <li key={p} className="nx-path" style={{ display: "block", marginBottom: 4 }}>
+            <li key={p} className="nx-path nx-rule-item">
               {p}
             </li>
           ))}
@@ -687,7 +690,7 @@ export function BackupRules() {
                   />
 
                   {needsSource && (
-                    <div className="nx-row" style={{ marginBottom: "0.75rem" }}>
+                    <div className="nx-row nx-rule-context">
                       <span className="nx-help">Source</span>
                       <Form.Select
                         size="sm"

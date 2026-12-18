@@ -168,18 +168,19 @@ describe("Tasks page", () => {
 
     fireEvent.change(screen.getByLabelText("Status"), { target: { value: "Failed" } });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith("/api/v1/tasks", {
+      expect(axios.get).toHaveBeenCalledWith("/api/v1/tasks-all", {
         params: expect.objectContaining({ status: "FAILED" }),
       }),
     );
 
     fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2026-10-01" } });
-    await waitFor(() => expect(axios.get.mock.calls.at(-1)[1].params.from).toMatch(/^2026-10-0[1-2]T/));
+    const lastQuery = () => axios.get.mock.calls.filter(([url]) => url === "/api/v1/tasks-all").at(-1)[1].params;
+    await waitFor(() => expect(lastQuery().from).toMatch(/^2026-10-0[1-2]T/));
   });
 
   it("shows older tasks on request", async () => {
     axios.get.mockImplementation((url, opts) => {
-      if (url !== "/api/v1/tasks") {
+      if (url !== "/api/v1/tasks-all") {
         return Promise.resolve({ data: {} });
       }
       return Promise.resolve({
@@ -192,7 +193,7 @@ describe("Tasks page", () => {
     await waitFor(() => expect(screen.getByTestId("load-older-tasks")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("load-older-tasks"));
     await waitFor(() => expect(screen.getAllByTestId("task-started")).toHaveLength(2));
-    expect(axios.get).toHaveBeenCalledWith("/api/v1/tasks", { params: expect.objectContaining({ before: "a" }) });
+    expect(axios.get).toHaveBeenCalledWith("/api/v1/tasks-all", { params: expect.objectContaining({ before: "a" }) });
   });
 
   it("says what appears here when there are no tasks, and stops a running one", async () => {
@@ -210,7 +211,7 @@ describe("Tasks page", () => {
 
   it("labels the Src column with a source's last path segment, and ? for one no longer listed", async () => {
     axios.get.mockImplementation((url) => {
-      if (url === "/api/v1/sources") {
+      if (url === "/api/v1/sources-all") {
         return Promise.resolve({
           data: { sources: [{ source: { userName: "me", host: "mac", path: "/Users/me" } }] },
         });
@@ -283,7 +284,8 @@ describe("Future tasks tab", () => {
     fireEvent.click(screen.getByTestId("tab-future"));
     await waitFor(() => expect(screen.getByTestId("future-task-source")).toBeInTheDocument());
     expect(axios.get).toHaveBeenCalledWith("/api/v1/tasks/upcoming", { params: { limit: 10 } });
-    expect(screen.getByText("Snapshot")).toBeInTheDocument();
+    // the Kind filter offers "Snapshot" too, so look in the task's own row
+    expect(screen.getByTestId("future-task-source").closest("tr")).toHaveTextContent("Snapshot");
     expect(screen.getByTestId("future-task-source")).toHaveAttribute(
       "href",
       "/policies/edit?userName=me&host=mac&path=%2FUsers%2Fme",

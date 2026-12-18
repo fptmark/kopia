@@ -31,7 +31,7 @@ function PatternList({ patterns, byPattern, forMissing, label }) {
     return null;
   }
   return (
-    <div className="mt-1">
+    <div className="nx-drift-group">
       <span className="text-muted">{label}</span>
       <ul>
         {patterns.map((p) => (
@@ -62,7 +62,7 @@ function DriftTarget({ drift }) {
   }
 
   return (
-    <li className="mb-3">
+    <li>
       <strong>{drift.target}</strong>
       <PatternList
         patterns={drift.missing}
