@@ -1,6 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "./api";
 
+/** How often a page re-reads something that changes on its own. Use these, not a number. */
+export const POLL = {
+  /** a task being followed line by line */
+  now: 500,
+  /** work in progress: a running snapshot, the task list */
+  live: 3000,
+  /** state shown next to live work (verifications, source status) */
+  brisk: 5000,
+  /** a page the user is likely sitting on: repository status */
+  steady: 10000,
+  /** slow-moving figures */
+  lazy: 30000,
+  /** hardly ever changes */
+  slow: 60000,
+};
+
 /**
  * Loads data and keeps it: { data, error, loading, reload }.
  *

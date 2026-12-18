@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
 import { loadHealth } from "../health";
-import { useAction, useDebounced, useLoad, useNotice } from "../hooks";
+import { POLL, useAction, useDebounced, useLoad, useNotice } from "../hooks";
 import { useRepoNames } from "../repos";
 import { historyUrl, loadAllSources, sourceString } from "../snapshots";
 import {
@@ -205,7 +205,7 @@ function FutureTasks({ sources, repos, repoName }) {
   const [repoId, setRepoId] = useState("All");
   const filters = useMemo(() => ({ kind, source, repoId }), [kind, source, repoId]);
 
-  const state = useLoad(() => loadUpcomingTasks(filters, limit), [filters, limit], { refreshMs: 60000 });
+  const state = useLoad(() => loadUpcomingTasks(filters, limit), [filters, limit], { refreshMs: POLL.slow });
   const tasks = state.data?.tasks ?? [];
 
   const columns = [
@@ -313,11 +313,11 @@ function TaskHistory({ sources, repos, repoName }) {
   const notice = useNotice();
   const { busy: loadingOlder, run: runOlder } = useAction(notice);
 
-  const state = useLoad(() => loadTasksAll(filters), [filters], { refreshMs: 3000 });
+  const state = useLoad(() => loadTasksAll(filters), [filters], { refreshMs: POLL.live });
   const key = JSON.stringify(filters);
 
   // Verify tasks whose result found a previous failure of the same source and mode passing again
-  const health = useLoad(loadHealth, [], { refreshMs: 60000 });
+  const health = useLoad(loadHealth, [], { refreshMs: POLL.slow });
   const clearedIds = useMemo(() => new Set(health.data?.clearedTaskIds ?? []), [health.data]);
 
   const first = state.data?.tasks ?? [];
@@ -536,7 +536,7 @@ export function Tasks() {
 
   // Shared by both tabs' Source/Target filters (and History's Src/Repo columns), loaded once here instead
   // of once per tab -- see CommonTaskFilters above.
-  const sourcesState = useLoad(loadAllSources, [], { refreshMs: 30000 });
+  const sourcesState = useLoad(loadAllSources, [], { refreshMs: POLL.lazy });
   const sources = sourcesState.data?.sources ?? [];
   const { repos, repoName } = useRepoNames();
 

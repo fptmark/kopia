@@ -8,7 +8,7 @@ import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
 import { generateSTPolicy } from "../exclusions";
 import { formatLongDateTime } from "../format";
-import { useAction, useLoad, useNotice } from "../hooks";
+import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { removePolicy, resolveEffectivePolicy, scheduleState } from "../policy/scheduleState";
 import { loadRepos, repoLabel, repoNameIn } from "../repos";
 import {
@@ -862,7 +862,7 @@ function SourceTargets({
 
 export function Snapshots() {
   const prefs = use(UIPreferencesContext);
-  const state = useLoad(loadAllSources, [], { refreshMs: 3000 });
+  const state = useLoad(loadAllSources, [], { refreshMs: POLL.live });
   // the full registry, not just the repos a source happens to be assigned to -- Manage Targets' checklist
   // needs every registered target, and chip tooltips need each one's connection description.
   const repos = useLoad(loadRepos, []);
@@ -893,14 +893,14 @@ export function Snapshots() {
   // same groupVerifications shape the History page's VerifiedCell already reads.
   const verif = useLoad(() => loadVerifications(lastSnapshotIds), [lastSnapshotIds.join(",")], {
     enabled: lastSnapshotIds.length > 0,
-    refreshMs: 5000,
+    refreshMs: POLL.brisk,
   });
   const verified = useMemo(() => groupVerifications(verif.data), [verif.data]);
 
   const sourceStrings = useMemo(() => (state.data?.sources ?? []).map((g) => sourceString(g.source)), [state.data]);
   const srcVerif = useLoad(() => loadSourceVerifications(sourceStrings), [sourceStrings.join(",")], {
     enabled: sourceStrings.length > 0,
-    refreshMs: 5000,
+    refreshMs: POLL.brisk,
   });
   // keyed by "source|repoId" -- the same source can back up to several independent targets, each with its
   // own verification history (see LatestVerificationOfSources), so a target's own row must never fall back

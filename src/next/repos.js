@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { useLoad } from "./hooks";
+import { POLL, useLoad } from "./hooks";
 
 /** The registry of repositories the server knows about -- not just the one currently connected. */
 export const loadRepos = () => api.get("/api/v1/repos").then((r) => r.data.repos || []);
@@ -8,7 +8,7 @@ export const loadRepos = () => api.get("/api/v1/repos").then((r) => r.data.repos
  * Target column or filter, so it's fetched once instead of once per such page. Falls back to the bare id
  * if a task or filter names a repo this list doesn't have (not yet loaded, or since removed). */
 export function useRepoNames() {
-  const state = useLoad(loadRepos, [], { refreshMs: 30000 });
+  const state = useLoad(loadRepos, [], { refreshMs: POLL.lazy });
   const repos = state.data ?? [];
   const repoName = (id) => repoNameIn(repos, id);
   return { repos, repoName };

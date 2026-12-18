@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { snapshotBrowse } from "../browse";
 import { formatDate, formatSizeChange } from "../format";
-import { useAction, useLoad, useNotice } from "../hooks";
+import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { loadRepos, repoNameIn } from "../repos";
 import {
   deleteSnapshots,
@@ -90,7 +90,7 @@ export function SnapshotHistory() {
   // checked every two seconds so a verification that is running shows its progress and its result
   const verif = useLoad(() => loadVerifications(ids, repoID), [ids.join(","), repoID], {
     enabled: ids.length > 0,
-    refreshMs: 2000,
+    refreshMs: POLL.live,
   });
   const verified = useMemo(() => groupVerifications(verif.data), [verif.data]);
   const statById = useMemo(() => Object.fromEntries((stats.data?.snapshots ?? []).map((s) => [s.id, s])), [stats.data]);

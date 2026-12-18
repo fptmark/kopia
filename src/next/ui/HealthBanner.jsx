@@ -3,7 +3,7 @@ import Button from "react-bootstrap/Button";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { dismissChecks, loadHealthAcrossRepos, otherFailingChecks, runHealthCheck } from "../health";
-import { useAction, useLoad, useNotice } from "../hooks";
+import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { historyUrl, sourcePathFromString, startSnapshot } from "../snapshots";
 import { dismissVerifications, groupVerifications, loadVerifications, verifySnapshots } from "../verification";
 import { DateTimeText, StatusBadge } from "./Cells";
@@ -75,7 +75,7 @@ function SnapshotFailures({ items, onCleared }) {
   const snapshotIds = useMemo(() => [...new Set(items.map((it) => it.snapshotId))], [items]);
   const running = useLoad(() => loadVerifications(snapshotIds), [snapshotIds.join(",")], {
     enabled: snapshotIds.length > 0,
-    refreshMs: 4000,
+    refreshMs: POLL.live,
   });
   const bySnapshot = useMemo(() => groupVerifications(running.data), [running.data]);
 
@@ -305,7 +305,7 @@ function OtherChecks({ checks, onCleared }) {
  * and dismiss. Never in the way: no status, no banner.
  */
 export function HealthBanner() {
-  const state = useLoad(loadHealthAcrossRepos, [], { refreshMs: 60000 });
+  const state = useLoad(loadHealthAcrossRepos, [], { refreshMs: POLL.slow });
   const results = state.data;
 
   if (!results) {

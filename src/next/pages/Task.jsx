@@ -4,7 +4,7 @@ import Button from "react-bootstrap/Button";
 import Spinner from "react-bootstrap/Spinner";
 import { Link, useParams } from "react-router";
 import { loadSnapshotBrowse, useSnapshotDiff } from "../browse";
-import { useLoad } from "../hooks";
+import { POLL, useLoad } from "../hooks";
 import {
   cancelTask,
   isRunning,
@@ -120,7 +120,7 @@ function splitCounters(counters) {
 export function Task({ taskID }) {
   const params = useParams();
   const id = taskID ?? params.tid;
-  const state = useLoad(() => loadTask(id), [id], { refreshMs: 500 });
+  const state = useLoad(() => loadTask(id), [id], { refreshMs: POLL.now });
   const done = !!state.data?.endTime;
   const [showLog, setShowLog] = useState(false);
   const logs = useLoad(() => loadTaskLogs(id), [id, done], { refreshMs: done ? 0 : 3000, enabled: showLog });

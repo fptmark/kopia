@@ -5,7 +5,7 @@ import Dropdown from "react-bootstrap/Dropdown";
 import { DurationInput } from "../../components/DurationInput";
 import { WhenField } from "../../components/WhenField";
 import { errorMessage } from "../api";
-import { useLoad } from "../hooks";
+import { POLL, useLoad } from "../hooks";
 import {
   DEFAULT_DIGEST,
   DIGEST,
@@ -92,7 +92,7 @@ function WhenCell({ d, onChange }) {
 }
 
 function RecentMessages({ dests }) {
-  const log = useLoad(loadNotificationLog, [], { refreshMs: 30000 });
+  const log = useLoad(loadNotificationLog, [], { refreshMs: POLL.lazy });
   const nameOf = (id) =>
     dests.find((d) => d.id === id)?.name || (id === SMTP_TEST_DESTINATION_ID ? "Email server" : id);
 

@@ -9,7 +9,7 @@ import { api } from "../api";
 import { NextContext } from "../context";
 import { copyText, formatAgo, formatCount, formatDateTime } from "../format";
 import { failingChecks, loadHealth, runHealthCheck } from "../health";
-import { useAction, useLoad, useNotice } from "../hooks";
+import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { cancelTask, loadTaskLogs } from "../tasks";
 import {
   loadContentStats,
@@ -283,7 +283,7 @@ function HealthDetail({ health, repoID }) {
 
 function Initializing({ taskId }) {
   const [show, setShow] = useState(false);
-  const logs = useLoad(() => loadTaskLogs(taskId), [taskId], { refreshMs: 3000, enabled: show });
+  const logs = useLoad(() => loadTaskLogs(taskId), [taskId], { refreshMs: POLL.live, enabled: show });
 
   return (
     <Panel title="Connecting to the repository" actions={<Spinner animation="border" size="sm" />}>
@@ -304,7 +304,7 @@ function Initializing({ taskId }) {
  * now scoped to repo.id so N of these can load and poll independently. */
 function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onUpdated }) {
   const shell = use(NextContext);
-  const state = useLoad(() => loadRepoStatus(repo.id), [repo.id], { refreshMs: 3000 });
+  const state = useLoad(() => loadRepoStatus(repo.id), [repo.id], { refreshMs: POLL.live });
   // "Snapshot Size" is a synchronous read of the already-loaded content index, cheap enough to just show as
   // of page load -- no button, no poll.
   const stats = useLoad(() => loadContentStats(repo.id), [repo.id], {
@@ -325,7 +325,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
   const pendingDelete = useLoad(() => loadPendingDelete(repo.id), [repo.id], {
     enabled: !!state.data?.connected && !state.data?.apiServerURL,
   });
-  const health = useLoad(() => loadHealth(repo.id), [repo.id], { refreshMs: 5000 });
+  const health = useLoad(() => loadHealth(repo.id), [repo.id], { refreshMs: POLL.brisk });
   const { kind: healthKind, label: healthLabel } = healthBadgeKind(health.data ?? {});
   const [description, setDescription] = useState(null);
   const [stallTimeoutDraft, setStallTimeoutDraft] = useState(null);
@@ -661,7 +661,7 @@ function DeleteRepoDialog({ repo, onClose, onRemoved }) {
 export function Repository() {
   const shell = use(NextContext);
   const location = useLocation();
-  const repos = useLoad(loadRepos, [], { refreshMs: 10000 });
+  const repos = useLoad(loadRepos, [], { refreshMs: POLL.steady });
   const [expandedId, setExpandedId] = useState(() =>
     // a link from the Tasks page (a health check row's error is too long to show there in full) opens the
     // default repository already expanded to its health detail, via ?health=1
