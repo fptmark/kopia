@@ -1,13 +1,13 @@
 import React, { useCallback, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
-import { useLocation } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { api } from "../api";
 import { useAction, useLoad, useNotice } from "../hooks";
 import { cleanPolicy, setPath } from "../policy/helpers";
 import { PolicyFields } from "../policy/PolicyFields";
 import { loadRepos, repoNameIn } from "../repos";
 import { repoPath } from "../repository";
-import { loadTemplate, propagateTemplate, saveTemplate } from "../templates";
+import { deleteTemplate, loadTemplate, propagateTemplate, saveTemplate } from "../templates";
 import { ConfirmDialog, Loaded, Notice, NoticeBar, Page, PathText } from "../ui";
 
 const TITLES = { global: "Global template", source: "Source template", target: "Target template" };
@@ -48,6 +48,8 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
   // the schedule controls read their mode once, so discarding has to remount them
   const [version, setVersion] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const navigate = useNavigate();
   const [targets, setTargets] = useState(data.targets);
   const notice = useNotice();
   const { busy, run } = useAction(notice);
@@ -95,6 +97,9 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
     );
   };
 
+  const remove = () =>
+    run(() => deleteTemplate(level, pathKey), { fail: "Not deleted", then: () => navigate("/policies") });
+
   return (
     <Page
       title={TITLES[level]}
@@ -105,15 +110,26 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
       onDiscard={discard}
       saveLabel="Save template"
       actions={
-        <Button
-          variant="secondary"
-          disabled={dirty || busy}
-          title={dirty ? "Save the template first" : undefined}
-          onClick={ask}
-          data-testid="propagate"
-        >
-          Propagate…
-        </Button>
+        <>
+          <Button
+            variant="secondary"
+            disabled={dirty || busy}
+            title={dirty ? "Save the template first" : undefined}
+            onClick={ask}
+            data-testid="propagate"
+          >
+            Propagate…
+          </Button>
+          <Button
+            variant="danger"
+            disabled={level === "global" || busy}
+            title={level === "global" ? "The Global template cannot be deleted" : undefined}
+            onClick={() => setDeleting(true)}
+            data-testid="delete-template"
+          >
+            Delete template
+          </Button>
+        </>
       }
     >
       <NoticeBar notice={notice} />
@@ -131,6 +147,23 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
       />
 
       <ConfirmDialog
+        show={deleting}
+        title="Delete this template?"
+        confirmLabel="Delete"
+        danger
+        busy={busy}
+        onCancel={() => setDeleting(false)}
+        onConfirm={remove}
+      >
+        <p>
+          This template, its settings and its rules are deleted.{" "}
+          {targets.length === 0
+            ? "No policy uses it."
+            : `It is taken off the ${targets.length} polic${targets.length === 1 ? "y" : "ies"} using it, which lose the rules and settings it wrote (anything set by hand stays).`}
+        </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
         show={confirming}
         title="Propagate this template?"
         confirmLabel="Propagate"
@@ -141,12 +174,12 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
       >
         {targets.length === 0 ? (
           <p>
-            There is nothing to update: no source here was set up from templates. To set one up, open Sources, edit its
-            targets and choose Generate from templates.
+            There is nothing to update: no policy uses this template yet. Add it to one under Policies, in that policy's
+            Templates tab.
           </p>
         ) : (
           <>
-            <p>This updates:</p>
+            <p>This re-applies the template to these policies:</p>
             <ul>
               {targets.map((t) => (
                 <li key={t.repoId + " " + t.source}>

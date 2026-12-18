@@ -81,6 +81,27 @@ describe("rules in a policy", () => {
     expect(effective.getByText("*.iso")).toBeInTheDocument();
   });
 
+  it("lists each rule of a source on a target with the template it came from", async () => {
+    serve({
+      rules: [
+        rule("g1", "node_modules/"),
+        rule("p1", "*.iso", { source: "/Users/me", repoId: "s3", templateLevel: "source", templateKey: "/Users/me" }),
+        rule("p2", "by-hand/", { source: "/Users/me", repoId: "s3", order: 1 }),
+      ],
+    });
+    renderPage(<RulesPanel source="/Users/me" repoId="s3" />);
+    await shown("*.iso");
+
+    expect(within(rowOf("*.iso")).getByText("Source /Users/me")).toBeInTheDocument();
+    expect(within(rowOf("by-hand/")).getByText("manual")).toBeInTheDocument();
+
+    // a rule it follows live from Global is listed apart, read only, and named for its template
+    const inherited = within(screen.getByTestId("inherited-rules"));
+    expect(inherited.getByText("node_modules/")).toBeInTheDocument();
+    expect(inherited.getByText("Global")).toBeInTheDocument();
+    expect(inherited.queryByText("Edit")).not.toBeInTheDocument();
+  });
+
   it("adds an Exclude rule", async () => {
     serve();
     renderPage();

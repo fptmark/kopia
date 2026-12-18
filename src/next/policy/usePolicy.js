@@ -11,7 +11,8 @@ const url = (target, repoID) => repoPath(repoID, "/api/v1/policy") + "?" + sourc
  * Loads the policy of a target ({host, userName, path}), keeps the edits, asks the server what is in effect
  * for them, and saves or deletes. repoID scopes every call to one repo -- which repo a multi-repo source's
  * policy belongs to is otherwise ambiguous. Returns {policy, loaded, error, isNew, change, resolved,
- * algorithms, valid, save, remove, saved, dirty}. valid() returns the policy to save or throws an Error saying
+ * algorithms, valid, save, remove, saved, dirty, reload}. reload reads the stored policy again (what a template
+ * change wrote), dropping unsaved edits. valid() returns the policy to save or throws an Error saying
  * what is wrong.
  */
 export function usePolicy(target, { enabled = true, repoID } = {}) {
@@ -107,6 +108,20 @@ export function usePolicy(target, { enabled = true, repoID } = {}) {
   }, [policy, target, repoID]);
   const remove = useCallback(() => api.delete(url(target, repoID)), [target, repoID]);
 
+  // reads what is stored again without the page going back to "loading" (so the tab stays where it is)
+  const reload = useCallback(
+    () =>
+      api
+        .get(url(target, repoID))
+        .then((r) => {
+          setPolicy(r.data || {});
+          setOriginal(JSON.stringify(cleanPolicy(r.data || {})));
+          setIsNew(false);
+        })
+        .catch(() => {}),
+    [target, repoID],
+  );
+
   return {
     policy,
     loaded: policy !== null,
@@ -119,6 +134,7 @@ export function usePolicy(target, { enabled = true, repoID } = {}) {
     save,
     remove,
     saved,
+    reload,
     // a setting that cannot be read yet (a time still being typed) counts as a change, so Save can say what is wrong
     dirty: draft === null || draft !== original,
   };

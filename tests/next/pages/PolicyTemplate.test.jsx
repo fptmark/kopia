@@ -60,7 +60,7 @@ describe("Policy template page", () => {
     expect(axios.post).toHaveBeenCalledWith("/api/v1/policy-templates/propagate", { level: "global", key: "" });
   });
 
-  it("offers nothing to propagate when no source was set up from templates", async () => {
+  it("offers nothing to propagate when no policy uses the template", async () => {
     mock([]);
     renderAt("?level=target&key=default");
     await waitFor(() => expect(daily()).toHaveValue(5));
@@ -81,5 +81,24 @@ describe("Policy template page", () => {
     renderAt("?level=target&key=default");
     await waitFor(() => expect(daily()).toHaveValue(5));
     expect(screen.getByTestId("tab-rules")).not.toHaveClass("fw-semibold");
+  });
+
+  it("never lets the Global template be deleted", async () => {
+    mock([]);
+    renderAt("?level=global");
+    await waitFor(() => expect(daily()).toHaveValue(5));
+    expect(screen.getByTestId("delete-template")).toBeDisabled();
+  });
+
+  it("deletes a Source template after saying how many policies lose it", async () => {
+    axios.delete.mockReset().mockResolvedValue({ data: { pairsUpdated: 1 } });
+    mock([{ source: "/home", repoId: "default" }]);
+    renderAt("?level=source&key=%2Fhome");
+    await waitFor(() => expect(daily()).toHaveValue(5));
+
+    fireEvent.click(screen.getByTestId("delete-template"));
+    await waitFor(() => expect(screen.getByText(/taken off the 1 policy using it/)).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("confirm"));
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/policy-templates?level=source&key=%2Fhome"));
   });
 });

@@ -3,6 +3,10 @@ import { DurationInput } from "../../components/DurationInput";
 import { formatDuration } from "../../utils/duration";
 import { formatDateTime } from "../format";
 import { RulesPanel, TemplateRulesPanel } from "./Rules";
+import { PairTemplates } from "./PairTemplates";
+import { TemplateChip } from "./TemplateChips";
+import { loadPair } from "../templates";
+import { useRepoNames } from "../repos";
 import { loadExclusions } from "../exclusions";
 import { useLoad } from "../hooks";
 import { Check, Muted, NumberField, PathText, Select, StatusBadge, TabNav, TextInput } from "../ui";
@@ -13,6 +17,9 @@ import { definedBy, getPath, linesToText, textToLines, textToTimes, timesToText 
 // Synthetic group id for the Rules tab (see PolicyFields' rulesTarget prop) -- not a real SECTIONS entry,
 // since its content is RulesPanel's rule list, not a table of policy-field rows.
 const RULES_GROUP_ID = "rules";
+// Synthetic group id for the Templates tab of a source on a target: which templates the policy uses.
+const TEMPLATES_GROUP_ID = "templates";
+const SYNTHETIC = [RULES_GROUP_ID, TEMPLATES_GROUP_ID];
 
 /** Whether a template can carry this setting: Generate and Propagate copy no others. */
 function inTemplate(field, level) {
@@ -363,7 +370,7 @@ function AfterVerifyControl({ field, policy, onChange }) {
   );
 }
 
-function Row({ field, policy, onChange, resolved, target, algorithms, hideEffective }) {
+function Row({ field, policy, onChange, resolved, target, algorithms, hideEffective, origin, repos }) {
   const isVerifyPercent = field.type === "verifyPercent";
   const isSchedule = field.type === "schedule";
   const isAfterVerify = field.type === "afterVerify";
@@ -421,6 +428,11 @@ function Row({ field, policy, onChange, resolved, target, algorithms, hideEffect
         ) : (
           <Control field={field} value={mine} onChange={handleChange} algorithms={algorithms} />
         )}
+        {origin && mine !== undefined && (
+          <div className="nx-help" data-testid={"origin-" + field.path}>
+            set by <TemplateChip template={origin} repos={repos} />
+          </div>
+        )}
       </div>
       {!hideEffective && (
         <div data-testid={"effective-" + field.path}>
@@ -471,10 +483,11 @@ export function PolicyFields({
       g.sections.some((id) => SECTIONS.find((s) => s.id === id).fields.some((f) => inTemplate(f, template.level))),
     );
   }
-  const groups =
-    rulesTarget || template
-      ? [...baseGroups, { id: RULES_GROUP_ID, label: "Rules", sections: [RULES_GROUP_ID] }]
-      : baseGroups;
+  const groups = [
+    ...baseGroups,
+    ...(rulesTarget ? [{ id: TEMPLATES_GROUP_ID, label: "Templates", sections: [TEMPLATES_GROUP_ID] }] : []),
+    ...(rulesTarget || template ? [{ id: RULES_GROUP_ID, label: "Rules", sections: [RULES_GROUP_ID] }] : []),
+  ];
   const [section, setSection] = useState(() =>
     groups.some((g) => g.sections.includes(initialSection)) ? initialSection : groups[0].sections[0],
   );
@@ -485,31 +498,43 @@ export function PolicyFields({
     rulesState.data?.rules,
     template ? rulesBucket(template) : rulesBucket({ level: "pair", ...rulesTarget }),
   );
+  // which template set each setting, for a source on a target
+  const pairState = useLoad(
+    () => loadPair(rulesTarget.source, rulesTarget.repoId),
+    [rulesTarget?.source, rulesTarget?.repoId],
+    {
+      enabled: !!rulesTarget,
+    },
+  );
+  const { repos } = useRepoNames();
+  const usesTemplates = !!pairState.data?.templates.some((t) => t.applied);
   const isRules = section === RULES_GROUP_ID;
-  const current = isRules ? null : (SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]);
-  const group = isRules
-    ? groups.find((g) => g.id === RULES_GROUP_ID)
+  const isTemplates = section === TEMPLATES_GROUP_ID;
+  const isSynthetic = SYNTHETIC.includes(section);
+  const current = isSynthetic ? null : (SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]);
+  const group = isSynthetic
+    ? groups.find((g) => g.id === section)
     : (groups.find((g) => g.sections.includes(current.id)) ?? groups[0]);
   const subSections =
-    !isRules && group.sections.length > 1 ? group.sections.map((id) => SECTIONS.find((s) => s.id === id)) : null;
+    !isSynthetic && group.sections.length > 1 ? group.sections.map((id) => SECTIONS.find((s) => s.id === id)) : null;
   const groupHasValue = (g) =>
-    g.id === RULES_GROUP_ID
-      ? levelHasRules
-      : g.sections.some((id) =>
-          sectionHasValue(
-            policy,
-            SECTIONS.find((s) => s.id === id),
-          ),
-        );
+    g.id === TEMPLATES_GROUP_ID
+      ? usesTemplates
+      : g.id === RULES_GROUP_ID
+        ? levelHasRules
+        : g.sections.some((id) =>
+            sectionHasValue(
+              policy,
+              SECTIONS.find((s) => s.id === id),
+            ),
+          );
 
   return (
     <div className="nx-stack" data-testid="policy-fields">
       <TabNav
         tabs={groups.map((g) => ({ id: g.id, label: g.label, strong: groupHasValue(g) }))}
         active={group.id}
-        onChange={(gid) =>
-          setSection(gid === RULES_GROUP_ID ? RULES_GROUP_ID : groups.find((g) => g.id === gid).sections[0])
-        }
+        onChange={(gid) => setSection(SYNTHETIC.includes(gid) ? gid : groups.find((g) => g.id === gid).sections[0])}
       />
       {subSections && (
         <TabNav
@@ -518,7 +543,17 @@ export function PolicyFields({
           onChange={setSection}
         />
       )}
-      {isRules ? (
+      {isTemplates ? (
+        <PairTemplates
+          source={rulesTarget.source}
+          repoId={rulesTarget.repoId}
+          onChanged={() => {
+            pairState.reload();
+            rulesState.reload();
+            policyState.reload?.();
+          }}
+        />
+      ) : isRules ? (
         template ? (
           <TemplateRulesPanel
             level={template.level}
@@ -553,6 +588,8 @@ export function PolicyFields({
                 target={target}
                 algorithms={algorithms}
                 hideEffective={!!template}
+                origin={pairState.data?.fieldOrigins?.[f.path]}
+                repos={repos}
               />
             ))}
           {resolved && current.id === "scheduling" && (

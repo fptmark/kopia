@@ -35,8 +35,8 @@ export function ChipHint({ children = "⚠", ...rest }) {
  * A small pill naming something (a source, a target). kind colors it (ok, warn, err, unset, unresolved);
  * dot puts a status dot in front; hint shows a warning mark; to makes it a link.
  */
-export function Chip({ kind, dot = false, hint = false, to, children, ...rest }) {
-  const className = "nx-chip" + (kind ? " nx-chip-" + kind : "");
+export function Chip({ kind, dot = false, hint = false, to, className: extra, children, ...rest }) {
+  const className = "nx-chip" + (kind ? " nx-chip-" + kind : "") + (extra ? " " + extra : "");
   const body = (
     <>
       {dot && <span className="nx-chip-dot" aria-hidden="true" />}

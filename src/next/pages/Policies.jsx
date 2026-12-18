@@ -5,7 +5,9 @@ import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { api } from "../api";
 import { useLoad } from "../hooks";
-import { TemplateTree } from "./TemplateTree";
+import { loadOverview } from "../policies/overview";
+import { NewPairDialog, PairList } from "../policies/PairList";
+import { NewTemplateDialog, TemplateList } from "../policies/TemplateList";
 import { DriftNotice } from "../policy/Rules";
 import { SetsBadges } from "../policy/SetsBadges";
 import { rulesBucket, setSections } from "../policy/summary";
@@ -45,6 +47,8 @@ export function Policies() {
       })),
     [],
   );
+  const overview = useLoad(loadOverview, []);
+  const [creating, setCreating] = useState(null); // "template" | "pair"
   const [view, setView] = useState("applicable");
   const [filter, setFilter] = useState("");
 
@@ -53,13 +57,32 @@ export function Policies() {
       title="Policies"
       subtitle="The most specific policy wins."
       actions={
-        <Button as={Link} variant="primary" to="/policies/edit" data-testid="add-policy">
-          Add policy
-        </Button>
+        <>
+          <Button variant="secondary" onClick={() => setCreating("template")} data-testid="new-template">
+            New template
+          </Button>
+          <Button variant="secondary" onClick={() => setCreating("pair")} data-testid="new-pair">
+            New source and target policy
+          </Button>
+          <Button as={Link} variant="secondary" to="/policies/edit" data-testid="add-policy">
+            Add policy
+          </Button>
+        </>
       }
     >
       <DriftNotice />
-      <TemplateTree />
+      <h2 className="fs-5">Templates</h2>
+      <div className="nx-help">
+        One Global template, one per source and one per target. A source on a target uses any of the three; the most
+        specific one wins a setting they both set.
+      </div>
+      <Loaded state={overview}>{(data) => <TemplateList data={data} reload={overview.reload} />}</Loaded>
+      <h2 className="fs-5">Source and target policies</h2>
+      <Loaded state={overview}>{(data) => <PairList data={data} reload={overview.reload} />}</Loaded>
+      {creating === "template" && overview.data && (
+        <NewTemplateDialog data={overview.data} onClose={() => setCreating(null)} />
+      )}
+      {creating === "pair" && overview.data && <NewPairDialog data={overview.data} onClose={() => setCreating(null)} />}
       <h2 className="fs-5">Stored policies</h2>
       <Loaded state={state}>
         {({ policies, sources, rules }) => {

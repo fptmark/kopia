@@ -19,21 +19,34 @@ wiring only; behaviour that more than one page could want lives below it.
 
 ## Shared pieces (use these; do not rebuild them)
 
-| Need                                                  | Use                                                                                  |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Name of a target / how to label it                    | `repoLabel`, `repoNameIn`, `useRepoNames` (`repos.js`)                               |
-| What a level (global/source/target) sets              | `policy/summary.js` + `<SetsBadges>`                                                 |
-| Run an async action: busy, "Not x: why", success note | `useNotice` + `useAction` (`hooks.js`), shown with `<NoticeBar>` / `<NoticeText>`    |
-| Poll something that changes on its own                | `useLoad(..., { refreshMs: POLL.live \| ..., until })` (`hooks.js`)                  |
-| Any table                                             | `<DataTable>` (`paged`, `compact`, `indent`, `rowProps`, `rowDetail`, `interactive`) |
-| Text box, drop-down, checkbox                         | `<TextInput>`, `<Select options>`, `<Check>` (value in, value out; `ui/Form.jsx`)    |
-| Labelled field, switch, number                        | `<Field>`, `<SwitchField>`, `<NumberField>`                                          |
-| Any modal                                             | `<Dialog title footer onClose>`; yes/no is `<ConfirmDialog>`                         |
-| Ignore-errors rule options                            | `<IgnoreFields>`, `<ErrorKindSelect>`, `<IgnoreForSelect>`                           |
-| Status label, pill for a source/target                | `<StatusBadge>`, `<Chip>`                                                            |
-| "Nothing here" text, inline spinner                   | `<Muted>`, `<Busy>`                                                                  |
+| Need                                                  | Use                                                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Name of a target / how to label it                    | `repoLabel`, `repoNameIn`, `useRepoNames` (`repos.js`)                                |
+| What a level (global/source/target) sets              | `policy/summary.js` + `<SetsBadges>`                                                  |
+| Run an async action: busy, "Not x: why", success note | `useNotice` + `useAction` (`hooks.js`), shown with `<NoticeBar>` / `<NoticeText>`     |
+| Poll something that changes on its own                | `useLoad(..., { refreshMs: POLL.live \| ..., until })` (`hooks.js`)                   |
+| Any table                                             | `<DataTable>` (`paged`, `compact`, `indent`, `rowProps`, `rowDetail`, `interactive`)  |
+| Text box, drop-down, checkbox                         | `<TextInput>`, `<Select options>`, `<Check>` (value in, value out; `ui/Form.jsx`)     |
+| Labelled field, switch, number                        | `<Field>`, `<SwitchField>`, `<NumberField>`                                           |
+| Any modal                                             | `<Dialog title footer onClose>`; yes/no is `<ConfirmDialog>`                          |
+| Ignore-errors rule options                            | `<IgnoreFields>`, `<ErrorKindSelect>`, `<IgnoreForSelect>`                            |
+| Status label, pill for a source/target                | `<StatusBadge>`, `<Chip>`                                                             |
+| "Nothing here" text, inline spinner                   | `<Muted>`, `<Busy>`                                                                   |
+| A template by name, where a rule came from            | `<TemplateChip>`, `<TemplateChips>`, `<RuleOrigin>` (`policy/TemplateChips.jsx`)      |
+| Template / pair API, template naming and comparison   | `templates.js` (`listTemplates`, `loadPair`, `setPairTemplates`, `sameTemplate`, ...) |
+| Which templates a source on a target uses             | `<PairTemplates>`, `<PropagatePairDialog>` (`policy/PairTemplates.jsx`)               |
 
 react-bootstrap `Form`, `Modal` and `Spinner` are used only inside `ui/`.
+
+## Templates and policies
+
+Three template levels: one Global (never deletable), one per source, one per target. A source on a target (a
+"pair") uses any subset of the three, recorded **by name** on the server, so a template can be added to or taken
+off a pair on its own. `templates.js` is the one client for it; `policies/` holds the Policies page's parts
+(`TemplateList`, `PairList`, `NewTemplateDialog`, `NewPairDialog`, `overview.js`); `policy/PairTemplates.jsx` is
+the Templates tab of a pair's editor; the pair's Rules tab lists each rule with its `RuleOrigin` and the rules it
+still follows live under "Followed from templates". Fields a template wrote show "set by <template>" in
+`PolicyFields`.
 
 ## Known gaps
 

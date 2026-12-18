@@ -574,6 +574,9 @@
   white-space: nowrap;
   vertical-align: middle;
 }
+.nx-chip.nx-chip-wide {
+  max-width: 16rem;
+}
 a.nx-chip:hover {
   border-color: var(--bs-link-color);
   color: var(--bs-link-color);

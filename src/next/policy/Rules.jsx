@@ -16,6 +16,9 @@ import {
   setRespectsUpstream,
 } from "../exclusions";
 import { addIgnoredError, editIgnoredError } from "../../utils/ignoredErrors";
+import { bucketTemplate } from "../templates";
+import { useRepoNames } from "../repos";
+import { RuleOrigin, TemplateChip } from "./TemplateChips";
 import {
   Check,
   ConfirmDialog,
@@ -72,7 +75,7 @@ function driftHeadline(drift) {
  * apply to, the same list the server moves a rule within. seq is the full resolved Exclude/Include sequence
  * for this bucket's context, so a rule shadowed across the bucket boundary (by an earlier row of the same
  * bucket, or a later, more specific one) is flagged. */
-function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText }) {
+function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText, repos, showOrigin = false }) {
   const columns = [
     {
       id: "pattern",
@@ -90,6 +93,7 @@ function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText }) {
       },
     },
     { id: "type", cell: (row) => <TypePill type={row.type || "exclude"} /> },
+    ...(showOrigin ? [{ id: "from", cell: (row) => <RuleOrigin rule={row} repos={repos} /> }] : []),
     {
       id: "move",
       cell: (row) => {
@@ -302,6 +306,44 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
   );
 }
 
+/** The rules a source on a target follows live from the levels above it (it does not hold its own copy), each
+ * with the template it sits in. Read only: change them in that template. */
+function InheritedRules({ seq, source, repoId, repos }) {
+  const rows = seq.filter((r) => !(r.source === source && (r.repoId || "") === repoId));
+  if (rows.length === 0) {
+    return null;
+  }
+  const columns = [
+    {
+      id: "pattern",
+      cell: (r) => <PathText>{r.pattern}</PathText>,
+    },
+    { id: "type", cell: (r) => <TypePill type={r.type || "exclude"} /> },
+    {
+      id: "from",
+      cell: (r) => (
+        <>
+          <TemplateChip template={bucketTemplate(r)} repos={repos} /> <Muted>followed live</Muted>
+        </>
+      ),
+    },
+  ];
+  return (
+    <div data-testid="inherited-rules">
+      <h2 className="fs-6">Followed from templates</h2>
+      <DataTable
+        label="inherited rules"
+        data={rows}
+        columns={columns}
+        getRowId={(r) => r.id}
+        head={false}
+        paged={false}
+        compact
+      />
+    </div>
+  );
+}
+
 /** One bucket's rules: a respect-upstream toggle (only a source or a source/target has an upstream), the
  * rule list, and the add-row form. Loads its own respect-upstream state since it only matters for this one
  * (source, repoId) context. */
@@ -316,6 +358,7 @@ function RulesTab({
   onEdit,
   onRemove,
   template = false,
+  repos,
 }) {
   // The bucket this tab edits, and -- for Target -- its own upstream (Source) too, since the sequence
   // Target resolves into depends on whether Source itself respects Global, one level further up.
@@ -368,6 +411,8 @@ function RulesTab({
       <RuleList
         own={own}
         seq={seq}
+        repos={repos}
+        showOrigin={!template && level === "target"}
         onMove={move}
         onEdit={onEdit}
         onRemove={remove}
@@ -381,6 +426,7 @@ function RulesTab({
                 : "No rules for this target yet."
         }
       />
+      {!template && level === "target" && <InheritedRules seq={seq} source={source} repoId={repoId} repos={repos} />}
       <AddRuleForm
         level={level}
         source={source}
@@ -520,6 +566,7 @@ export function RulesPanel({
   onChanged,
 }) {
   const exState = useLoad(loadExclusions, [source, repoId]);
+  const { repos } = useRepoNames();
   const notice = useNotice();
   const { busy, run } = useAction(notice);
   const [removing, setRemoving] = useState(null);
@@ -550,6 +597,7 @@ export function RulesPanel({
             repoId={repoId}
             upstreamLabel={upstreamLabel}
             rules={ex.rules}
+            repos={repos}
             notice={notice}
             onChanged={changed}
             onEdit={setEditing}
