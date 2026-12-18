@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { FromLink } from "./FromLink";
 import { api } from "../api";
 import { useAction, useNotice } from "../hooks";
-import { addExclusions, coveredPaths, escapeLiteral } from "../exclusions";
+import { addExclusions, coveredPaths, exactPattern } from "../exclusions";
 import { templateURL } from "../templates";
 import { addIgnoredError, KIND_LABELS } from "../../utils/ignoredErrors";
 import { IgnoreFields } from "./IgnoreFields";
@@ -16,18 +16,6 @@ import { Notice, NoticeBar } from "./Feedback";
 import { Check, Field } from "./Form";
 import { Dialog } from "./Dialog";
 
-/** The anchored, house-syntax pattern for one exact path under a source (folder adds a trailing slash),
- * or "*" (everywhere) when there's no path at all -- the whole-source case. Escapes the path's own text so
- * a real name with gitignore-special characters (a macOS Mail "[Gmail].mbox" folder, "a*b") always matches
- * literally. Same construction ExcludeDialog below uses, so the two mechanisms write the same kind of
- * pattern for the same object. */
-function anchoredPattern(path, folder) {
-  if (!path) {
-    return "*";
-  }
-  return "/" + escapeLiteral(path.replace(/^\/+/, "")) + (folder ? "/" : "");
-}
-
 /**
  * The choices for ignoring an error at a place: target is {path, kind, file}. A file offers itself first;
  * a folder offers the kind of error it has, then every error under it.
@@ -36,8 +24,8 @@ export function ignoreChoices(target) {
   const where = target.path ? "this folder" : "this source";
   if (target.file) {
     return [
-      { id: "file", label: "Only this file", rule: { pattern: anchoredPattern(target.path, false) } },
-      { id: "any", label: "Any error on it", rule: { pattern: anchoredPattern(target.path, true) } },
+      { id: "file", label: "Only this file", rule: { pattern: exactPattern(target.path, false) } },
+      { id: "any", label: "Any error on it", rule: { pattern: exactPattern(target.path, true) } },
     ];
   }
 
@@ -46,10 +34,10 @@ export function ignoreChoices(target) {
     choices.push({
       id: "kind",
       label: `${KIND_LABELS[target.kind] || target.kind} in ${where}`,
-      rule: { pattern: anchoredPattern(target.path, true), kind: target.kind },
+      rule: { pattern: exactPattern(target.path, true), kind: target.kind },
     });
   }
-  choices.push({ id: "any", label: `Any error in ${where}`, rule: { pattern: anchoredPattern(target.path, true) } });
+  choices.push({ id: "any", label: `Any error in ${where}`, rule: { pattern: exactPattern(target.path, true) } });
   return choices;
 }
 
@@ -105,7 +93,7 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
 function ExcludeDialog({ source, target, onClose, onDone }) {
   const notice = useNotice();
   const { busy, run } = useAction(notice);
-  const pattern = "/" + escapeLiteral(target.path.replace(/^\/+/, ""));
+  const pattern = exactPattern(target.path);
 
   const save = () =>
     run(() => addExclusions([{ source, pattern }], "failed"), {

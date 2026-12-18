@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useAction, useNotice } from "../hooks";
-import { addExclusions, escapeLiteral, removeExclusion } from "../exclusions";
+import { addExclusions, exactPattern, removeExclusion } from "../exclusions";
 import { addIgnoredError, removeIgnoredError } from "../../utils/ignoredErrors";
 import { IgnoreFields } from "./IgnoreFields";
 import { PathText, StatusBadge } from "./Cells";
@@ -13,15 +13,6 @@ function relativePath(source, path) {
   const s = source.endsWith("/") ? source.slice(0, -1) : source;
   const rel = path === s ? "" : path.startsWith(s + "/") ? path.slice(s.length + 1) : path;
   return rel.replace(/\/+$/, "");
-}
-
-/** The anchored, house-syntax pattern naming exactly this one object (same construction
- * FailedFiles.jsx's dialogs use, so a rule made here reads the same way), with the object's own name
- * escaped so a real one with gitignore-special characters (a macOS Mail "[Gmail].mbox" folder) always
- * matches literally. */
-function exactPattern(source, path, isDir) {
-  const rel = relativePath(source, path);
-  return "/" + escapeLiteral(rel) + (isDir ? "/" : "");
 }
 
 /** Which side, if either, is currently in effect for display: Excluded wins (the object is never read, so
@@ -85,7 +76,7 @@ export function HandlingBadge({ source, path, isDir, status, onChange }) {
  */
 export function HandlingDialog({ source, path, isDir, status, onClose, onDone }) {
   const [choice, setChoice] = useState(currentChoice(status));
-  const [pattern, setPattern] = useState(exactPattern(source, path, isDir));
+  const [pattern, setPattern] = useState(exactPattern(relativePath(source, path), isDir));
   const [kind, setKind] = useState("");
   const [days, setDays] = useState(0);
   const notice = useNotice();

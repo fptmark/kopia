@@ -10,6 +10,20 @@ export function escapeLiteral(s) {
   return String(s).replace(/[\\*?[]/g, "\\$&");
 }
 
+/** The pattern naming exactly one object by its path below the source ("/Mail/[Gmail].mbox", with a trailing
+ * "/" for a folder), escaped so it matches that literal name; "*" (everywhere) when there is no path. */
+export function exactPattern(path, isDir = false) {
+  if (!path) {
+    return "*";
+  }
+  return "/" + escapeLiteral(path.replace(/^\/+/, "")) + (isDir ? "/" : "");
+}
+
+/** The pattern for a folder of this name wherever it appears ("node_modules/"). */
+export function folderNamePattern(name) {
+  return escapeLiteral(name) + "/";
+}
+
 /** Whether a pattern uses glob syntax -- an unescaped *, ? or [ -- as opposed to one that merely contains an
  * escaped (literal) one. Mirrors internal/exclusion.HasWildcard. */
 export function hasWildcard(pattern) {

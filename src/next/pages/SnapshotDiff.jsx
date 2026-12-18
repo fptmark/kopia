@@ -2,7 +2,7 @@ import React, { use, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
 import { useLocation } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
-import { addExclusions } from "../exclusions";
+import { addExclusions, exactPattern, folderNamePattern } from "../exclusions";
 import { baseName, formatLongDateTime, formatSizeChange, plural, formatCount, includesText } from "../format";
 import { useAction, useLoad, useNotice } from "../hooks";
 import { historyUrl, loadDiff } from "../snapshots";
@@ -27,15 +27,6 @@ import {
 } from "../ui";
 
 const KINDS = ["added", "removed", "modified"];
-
-// a folder name is escaped like any other pattern: Kopia reads * ? [ ] and \ as pattern characters
-function folderNamePattern(name) {
-  return name.replace(/([\\*?[\]])/g, "\\$1") + "/";
-}
-
-function exactPattern(path) {
-  return "/" + path.replace(/^\/+/, "").replace(/([\\*?[\]])/g, "\\$1");
-}
 
 /** What changed between two snapshots of one source, with a way to leave what was added out of future backups. */
 export function SnapshotDiff() {

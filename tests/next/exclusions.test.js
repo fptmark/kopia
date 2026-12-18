@@ -4,6 +4,8 @@ import {
   addExclusions,
   describePattern,
   escapeLiteral,
+  exactPattern,
+  folderNamePattern,
   generateSTPolicy,
   hasWildcard,
   isPathStyle,
@@ -99,5 +101,15 @@ describe("generateSTPolicy", () => {
       "/api/v1/repos/local-fs/policy-templates/generate?source=%2FUsers%2Fme%2FMy%20Files",
       {},
     );
+  });
+});
+
+describe("exactPattern and folderNamePattern", () => {
+  it("anchor one object, escape glob characters, and mark folders", () => {
+    expect(exactPattern("Mail/[Gmail].mbox", true)).toBe("/Mail/\\[Gmail].mbox/");
+    expect(exactPattern("/a*b.txt")).toBe("/a\\*b.txt");
+    expect(exactPattern("")).toBe("*");
+    expect(folderNamePattern("node_modules")).toBe("node_modules/");
+    expect(folderNamePattern("a?b")).toBe("a\\?b/");
   });
 });
