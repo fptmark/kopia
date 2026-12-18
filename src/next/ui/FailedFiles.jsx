@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
-import Modal from "react-bootstrap/Modal";
 import { Link } from "react-router";
 import { FromLink } from "./FromLink";
 import { api } from "../api";
@@ -15,6 +14,7 @@ import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Notice, NoticeBar } from "./Feedback";
 import { Check, Select } from "./Form";
+import { Dialog } from "./Dialog";
 
 /** The anchored, house-syntax pattern for one exact path under a source (folder adds a trailing slash),
  * or "*" (everywhere) when there's no path at all -- the whole-source case. Escapes the path's own text so
@@ -277,46 +277,50 @@ export function FailedFilesDialog({ summ, onClose }) {
       : Promise.resolve();
 
   return (
-    <Modal show onHide={onClose} size="lg" scrollable>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
+    <Dialog
+      title={
+        <>
           {numFailed === 0 && ignoredErrors.length > 0
             ? `${ignoredErrors.length} ${ignoredErrors.length === 1 ? "error" : "errors"} ignored`
             : `${numFailed === 1 ? "1 file" : numFailed + " files"} could not be backed up`}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body data-testid="snapshot-errors">
-        {note && <Notice kind="success">{note}</Notice>}
-        {groupFailures(shown).map((g) => (
-          <Group
-            key={g.reason + g.label}
-            group={g}
-            covered={covered}
-            onIgnore={canAct ? (t) => setDialog({ type: "ignore", target: t }) : null}
-            onExclude={canAct ? (t) => setDialog({ type: "exclude", target: t }) : null}
-          />
-        ))}
-        {ignoredErrors.length > 0 && (
-          <div data-testid="ignored-errors">
-            <div className="nx-muted small" data-testid="ignored-count">
-              {ignoredErrors.length} {ignoredErrors.length === 1 ? "error is" : "errors are"} ignored (they do not count
-              as failures or cause alerts).{" "}
-              <Link to={templateURL(summ.source ? "source" : "global", summ.source ?? "", "rules")} onClick={onClose}>
-                Manage ignored errors
-              </Link>
-            </div>
-            {groupFailures(ignoredErrors).map((g) => (
-              <Group key={"ignored " + g.reason + g.label} group={g} covered={{}} />
-            ))}
+        </>
+      }
+      bodyProps={{ "data-testid": "snapshot-errors" }}
+      onClose={onClose}
+      size="lg"
+      scrollable
+    >
+      {note && <Notice kind="success">{note}</Notice>}
+      {groupFailures(shown).map((g) => (
+        <Group
+          key={g.reason + g.label}
+          group={g}
+          covered={covered}
+          onIgnore={canAct ? (t) => setDialog({ type: "ignore", target: t }) : null}
+          onExclude={canAct ? (t) => setDialog({ type: "exclude", target: t }) : null}
+        />
+      ))}
+      {ignoredErrors.length > 0 && (
+        <div data-testid="ignored-errors">
+          <div className="nx-muted small" data-testid="ignored-count">
+            {ignoredErrors.length} {ignoredErrors.length === 1 ? "error is" : "errors are"} ignored (they do not count
+            as failures or cause alerts).{" "}
+            <Link to={templateURL(summ.source ? "source" : "global", summ.source ?? "", "rules")} onClick={onClose}>
+              Manage ignored errors
+            </Link>
           </div>
-        )}
-        {errors.length < summ.numFailed + (summ.ignored || 0) && (
-          <div className="nx-muted small">
-            Showing the first {errors.length} of {summ.numFailed + (summ.ignored || 0)} errors. Kopia only records a
-            limited number per snapshot.
-          </div>
-        )}
-      </Modal.Body>
+          {groupFailures(ignoredErrors).map((g) => (
+            <Group key={"ignored " + g.reason + g.label} group={g} covered={{}} />
+          ))}
+        </div>
+      )}
+      {errors.length < summ.numFailed + (summ.ignored || 0) && (
+        <div className="nx-muted small">
+          Showing the first {errors.length} of {summ.numFailed + (summ.ignored || 0)} errors. Kopia only records a
+          limited number per snapshot.
+        </div>
+      )}
+
       {dialog?.type === "ignore" && (
         <IgnoreDialog
           source={summ.source}
@@ -345,7 +349,7 @@ export function FailedFilesDialog({ summ, onClose }) {
           }}
         />
       )}
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -379,27 +383,26 @@ export function FailedBadge({ summ, onOpen }) {
 export function TaskErrorDialog({ info, onClose }) {
   const hint = taskErrorHint(info.message);
   return (
-    <Modal show onHide={onClose} size="lg" scrollable>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
-          {info.title}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body data-testid="task-error-dialog">
-        <Notice kind="error" title="Failed:">
-          {shortTaskError(info.message)}
-          {hint && <div>{hint}</div>}
-        </Notice>
-        <div className="nx-muted small">Full message</div>
-        <pre className="text-break" style={{ whiteSpace: "pre-wrap" }}>
-          {info.message}
-        </pre>
-        {info.taskId && (
-          <FromLink to={"/tasks/" + info.taskId} onClick={onClose}>
-            Open the task and its log
-          </FromLink>
-        )}
-      </Modal.Body>
-    </Modal>
+    <Dialog
+      title={<>{info.title}</>}
+      bodyProps={{ "data-testid": "task-error-dialog" }}
+      onClose={onClose}
+      size="lg"
+      scrollable
+    >
+      <Notice kind="error" title="Failed:">
+        {shortTaskError(info.message)}
+        {hint && <div>{hint}</div>}
+      </Notice>
+      <div className="nx-muted small">Full message</div>
+      <pre className="text-break" style={{ whiteSpace: "pre-wrap" }}>
+        {info.message}
+      </pre>
+      {info.taskId && (
+        <FromLink to={"/tasks/" + info.taskId} onClick={onClose}>
+          Open the task and its log
+        </FromLink>
+      )}
+    </Dialog>
   );
 }

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Modal from "react-bootstrap/Modal";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { dismissChecks, loadHealthAcrossRepos, otherFailingChecks, runHealthCheck } from "../health";
@@ -12,6 +11,7 @@ import { ExclusionDriftList } from "./ExclusionDrift";
 import { Notice, NoticeText } from "./Feedback";
 import { FromLink } from "./FromLink";
 import { TIP_DELAY, VerifyFailuresDialog, VerifyProgress } from "./Verification";
+import { Dialog } from "./Dialog";
 
 const SHOWN_COLLAPSED = 2;
 
@@ -179,28 +179,27 @@ function splitDetail(detail) {
 
 function CheckDetailsDialog({ check, onClose }) {
   return (
-    <Modal show onHide={onClose} size="lg" scrollable>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
-          {check.name}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body data-testid="check-details">
-        {check.exclusionDrift?.length > 0 ? (
-          <ExclusionDriftList drift={check.exclusionDrift} />
-        ) : (
-          <ul className="small">
-            {splitDetail(check.detail).map((item, i) => (
-              // eslint-disable-next-line @eslint-react/no-array-index-key -- lines carry no stable identity of their own
-              <li key={i}>
-                {item.label && <strong>{item.label}: </strong>}
-                {item.message}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Modal.Body>
-    </Modal>
+    <Dialog
+      title={<>{check.name}</>}
+      bodyProps={{ "data-testid": "check-details" }}
+      onClose={onClose}
+      size="lg"
+      scrollable
+    >
+      {check.exclusionDrift?.length > 0 ? (
+        <ExclusionDriftList drift={check.exclusionDrift} />
+      ) : (
+        <ul className="small">
+          {splitDetail(check.detail).map((item, i) => (
+            // eslint-disable-next-line @eslint-react/no-array-index-key -- lines carry no stable identity of their own
+            <li key={i}>
+              {item.label && <strong>{item.label}: </strong>}
+              {item.message}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
   );
 }
 

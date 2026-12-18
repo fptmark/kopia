@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import ProgressBar from "react-bootstrap/ProgressBar";
-import Modal from "react-bootstrap/Modal";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { FromLink } from "./FromLink";
@@ -11,6 +10,7 @@ import { CountText, DateTimeText, PathText, SizeText, StatusBadge } from "./Cell
 import { Loaded } from "./Feedback";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Check, NumberField } from "./Form";
+import { Dialog } from "./Dialog";
 
 // the browser's own tooltip waits over a second; this one shows after half a second
 export const TIP_DELAY = { show: 500, hide: 0 };
@@ -247,51 +247,54 @@ export function VerifyDialog({ count, busy, onStart, onCancel }) {
 export function VerifyFailuresDialog({ verification, onClose }) {
   const state = useLoad(() => loadVerificationFailures(verification.id), [verification.id]);
   return (
-    <Modal show onHide={onClose} size="lg" scrollable>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
+    <Dialog
+      title={
+        <>
           {formatCount(verification.errorCount)} {verification.errorCount === 1 ? "file" : "files"} failed to read back
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body data-testid="verify-failures">
-        <p className="small">
-          Read back {describeCovered(verification)} on <DateTimeText long value={verification.finishedAt} />;{" "}
-          <CountText n={verification.files} /> checked, <SizeText bytes={verification.readBytes} /> read.
-          {verification.taskId && (
-            <>
-              {" "}
-              <FromLink to={"/tasks/" + verification.taskId} onClick={onClose}>
-                Task log
-              </FromLink>
-            </>
-          )}
-        </p>
-        <Loaded state={state}>
-          {(d) => (
-            <>
-              <ul className="small">
-                {d.failures.map((f) => (
-                  <li key={f.path + f.error}>
-                    <PathText>{f.path}</PathText>
-                    {f.interrupted ? (
-                      <div className="nx-muted">
-                        <StatusBadge kind="warning">interrupted</StatusBadge> {f.error}
-                      </div>
-                    ) : (
-                      <div className="nx-muted">{f.error}</div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {d.failures.length < verification.errorCount && (
-                <p className="nx-muted small">
-                  Showing the first {formatCount(d.failures.length)} of {formatCount(verification.errorCount)}.
-                </p>
-              )}
-            </>
-          )}
-        </Loaded>
-      </Modal.Body>
-    </Modal>
+        </>
+      }
+      bodyProps={{ "data-testid": "verify-failures" }}
+      onClose={onClose}
+      size="lg"
+      scrollable
+    >
+      <p className="small">
+        Read back {describeCovered(verification)} on <DateTimeText long value={verification.finishedAt} />;{" "}
+        <CountText n={verification.files} /> checked, <SizeText bytes={verification.readBytes} /> read.
+        {verification.taskId && (
+          <>
+            {" "}
+            <FromLink to={"/tasks/" + verification.taskId} onClick={onClose}>
+              Task log
+            </FromLink>
+          </>
+        )}
+      </p>
+      <Loaded state={state}>
+        {(d) => (
+          <>
+            <ul className="small">
+              {d.failures.map((f) => (
+                <li key={f.path + f.error}>
+                  <PathText>{f.path}</PathText>
+                  {f.interrupted ? (
+                    <div className="nx-muted">
+                      <StatusBadge kind="warning">interrupted</StatusBadge> {f.error}
+                    </div>
+                  ) : (
+                    <div className="nx-muted">{f.error}</div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {d.failures.length < verification.errorCount && (
+              <p className="nx-muted small">
+                Showing the first {formatCount(d.failures.length)} of {formatCount(verification.errorCount)}.
+              </p>
+            )}
+          </>
+        )}
+      </Loaded>
+    </Dialog>
   );
 }

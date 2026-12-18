@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
-import Modal from "react-bootstrap/Modal";
 import { useAction, useNotice } from "../hooks";
 import { Field, TextInput } from "./Form";
 import { NoticeBar } from "./Feedback";
+import { Dialog } from "./Dialog";
 
 /** Shared shape for "remove something, and choose whether to also delete its data" -- used both for one
  * source's one target (RemoveTargetDialog in Snapshots.jsx) and for an entire target
@@ -35,39 +35,37 @@ export function TypedKeepDeleteDialog({
   };
 
   return (
-    <Modal show onHide={() => !busy && onClose()}>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
-          {title}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <NoticeBar notice={notice} />
-        <p>{children}</p>
-        <Field label={`Type "${confirmName}" to confirm`}>
-          {(id) => (
-            <TextInput
-              id={id}
-              autoFocus
-              value={confirmText}
-              onChange={(v) => setConfirmText(v)}
-              placeholder={confirmName}
-              data-testid={nameTestId}
-            />
-          )}
-        </Field>
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" disabled={busy} onClick={onClose}>
-          Back
-        </Button>
-        <Button variant="danger" disabled={busy || !matched} data-testid={deleteTestId} onClick={() => run(onDelete)}>
-          {deleteLabel}
-        </Button>
-        <Button variant="primary" disabled={busy || !matched} data-testid={keepTestId} onClick={() => run(onKeep)}>
-          {keepLabel}
-        </Button>
-      </Modal.Footer>
-    </Modal>
+    <Dialog
+      title={<>{title}</>}
+      footer={
+        <>
+          <Button variant="secondary" disabled={busy} onClick={onClose}>
+            Back
+          </Button>
+          <Button variant="danger" disabled={busy || !matched} data-testid={deleteTestId} onClick={() => run(onDelete)}>
+            {deleteLabel}
+          </Button>
+          <Button variant="primary" disabled={busy || !matched} data-testid={keepTestId} onClick={() => run(onKeep)}>
+            {keepLabel}
+          </Button>
+        </>
+      }
+      onClose={() => !busy && onClose()}
+    >
+      <NoticeBar notice={notice} />
+      <p>{children}</p>
+      <Field label={`Type "${confirmName}" to confirm`}>
+        {(id) => (
+          <TextInput
+            id={id}
+            autoFocus
+            value={confirmText}
+            onChange={(v) => setConfirmText(v)}
+            placeholder={confirmName}
+            data-testid={nameTestId}
+          />
+        )}
+      </Field>
+    </Dialog>
   );
 }

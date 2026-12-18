@@ -15,7 +15,6 @@ import React, { useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Collapse from "react-bootstrap/Collapse";
 import Form from "react-bootstrap/Form";
-import Modal from "react-bootstrap/Modal";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { supportedProviders } from "../../components/SetupRepository";
@@ -30,6 +29,7 @@ import {
   validateProviderFields,
 } from "./ProviderConfigFields";
 import { TIP_DELAY } from "./Verification";
+import { Dialog } from "./Dialog";
 
 // Neither this fork nor upstream Kopia ships real per-provider logos (upstream's own "providerIcon"
 // button class only sets sizing, no image) -- these are our own stand-ins, picked for a reasonable
@@ -208,77 +208,200 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
   }[step];
 
   return (
-    <Modal show={show} onHide={onClose} size="lg" backdrop="static" keyboard={false}>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
-          {title}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <NoticeBar notice={notice} />
+    <Dialog
+      title={<>{title}</>}
+      footer={
+        <>
+          {step === "type" && (
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+          )}
+          {step === "config" && (
+            <Button variant="primary" onClick={handleConfigNext} disabled={verifying} data-testid="add-target-submit">
+              {verifying ? "Checking…" : "Next"}
+            </Button>
+          )}
+          {step === "create" && (
+            <>
+              <Button variant="secondary" onClick={() => setStep("config")}>
+                Back
+              </Button>
+              <Button variant="primary" onClick={submitCreate} disabled={busy} data-testid="add-target-submit">
+                {busy ? "Creating…" : "Create Target"}
+              </Button>
+            </>
+          )}
+          {step === "connect" && (
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => setStep(provider === "_token" || provider === "_server" ? "type" : "config")}
+              >
+                Back
+              </Button>
+              <Button variant="primary" onClick={submitConnect} disabled={busy} data-testid="add-target-submit">
+                {busy ? "Adding…" : "Add Target"}
+              </Button>
+            </>
+          )}
+        </>
+      }
+      show={show}
+      onClose={onClose}
+      size="lg"
+      backdrop="static"
+      keyboard={false}
+    >
+      <NoticeBar notice={notice} />
 
-        {step === "type" && (
-          <>
-            <Field label="Display name" required help="A real, meaningful name, shown everywhere this target appears.">
-              {(id) => (
-                <TextInput
-                  id={id}
-                  autoFocus
-                  value={displayName}
-                  onChange={(v) => setDisplayName(v)}
-                  data-testid="add-target-display-name"
-                />
-              )}
-            </Field>
-            <div className="nx-field">
-              <Form.Label className="form-label">Storage type</Form.Label>
-              <div className="nx-provider-grid">
-                {supportedProviders.map((p) => {
-                  const button = (
-                    <Button
-                      key={p.provider}
-                      variant="outline-primary"
-                      className="nx-provider-btn"
-                      onClick={() => chooseProvider(p.provider)}
-                      data-testid={`add-target-provider-${p.provider}`}
-                    >
-                      <FontAwesomeIcon icon={PROVIDER_ICONS[p.provider] || faServer} className="nx-provider-btn-icon" />
-                      <span>{p.description}</span>
-                    </Button>
-                  );
-                  const tip = PROVIDER_TOOLTIPS[p.provider];
-                  if (!tip) return button;
-                  return (
-                    <OverlayTrigger
-                      key={p.provider}
-                      placement="top"
-                      delay={TIP_DELAY}
-                      overlay={<Tooltip>{tip}</Tooltip>}
-                    >
-                      {button}
-                    </OverlayTrigger>
-                  );
-                })}
-              </div>
+      {step === "type" && (
+        <>
+          <Field label="Display name" required help="A real, meaningful name, shown everywhere this target appears.">
+            {(id) => (
+              <TextInput
+                id={id}
+                autoFocus
+                value={displayName}
+                onChange={(v) => setDisplayName(v)}
+                data-testid="add-target-display-name"
+              />
+            )}
+          </Field>
+          <div className="nx-field">
+            <Form.Label className="form-label">Storage type</Form.Label>
+            <div className="nx-provider-grid">
+              {supportedProviders.map((p) => {
+                const button = (
+                  <Button
+                    key={p.provider}
+                    variant="outline-primary"
+                    className="nx-provider-btn"
+                    onClick={() => chooseProvider(p.provider)}
+                    data-testid={`add-target-provider-${p.provider}`}
+                  >
+                    <FontAwesomeIcon icon={PROVIDER_ICONS[p.provider] || faServer} className="nx-provider-btn-icon" />
+                    <span>{p.description}</span>
+                  </Button>
+                );
+                const tip = PROVIDER_TOOLTIPS[p.provider];
+                if (!tip) return button;
+                return (
+                  <OverlayTrigger key={p.provider} placement="top" delay={TIP_DELAY} overlay={<Tooltip>{tip}</Tooltip>}>
+                    {button}
+                  </OverlayTrigger>
+                );
+              })}
             </div>
-          </>
-        )}
+          </div>
+        </>
+      )}
 
-        {step === "config" && (
-          <ProviderConfigFields
-            provider={provider}
-            values={providerSettings}
-            onChange={setProviderSettings}
-            errors={configErrors}
-          />
-        )}
+      {step === "config" && (
+        <ProviderConfigFields
+          provider={provider}
+          values={providerSettings}
+          onChange={setProviderSettings}
+          errors={configErrors}
+        />
+      )}
 
-        {step === "create" && (
-          <>
-            <p>This storage doesn&apos;t have a repository yet. Choose a password to create one.</p>
+      {step === "create" && (
+        <>
+          <p>This storage doesn&apos;t have a repository yet. Choose a password to create one.</p>
+          <Field
+            label="Repository password"
+            help="Used to encrypt the repository's contents. Optional -- leave blank to skip password protection."
+          >
+            {(id) => (
+              <TextInput
+                id={id}
+                autoFocus
+                type="password"
+                value={password}
+                onChange={(v) => setPassword(v)}
+                data-testid="add-target-password"
+              />
+            )}
+          </Field>
+          <Field label="Confirm password">
+            {(id) => (
+              <TextInput
+                id={id}
+                type="password"
+                value={confirmPassword}
+                onChange={(v) => setConfirmPassword(v)}
+                data-testid="add-target-confirm-password"
+              />
+            )}
+          </Field>
+          {!password && (
+            <Notice kind="warning">
+              No password set -- anyone with access to this storage can read its contents. Only skip this for throwaway
+              or already-otherwise-secured targets.
+            </Notice>
+          )}
+          <Button variant="outline-secondary" size="sm" onClick={() => setShowAdvanced((s) => !s)}>
+            {showAdvanced ? "Hide" : "Show"} Advanced Options
+          </Button>
+          <Collapse in={showAdvanced}>
+            <div className="nx-advanced">
+              {algorithms.data && (
+                <>
+                  <Field label="Hash algorithm">
+                    {(id) => (
+                      <Select id={id} value={hash} onChange={(v) => setHash(v)}>
+                        {algorithms.data.hash.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.id}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                  <Field label="Encryption algorithm">
+                    {(id) => (
+                      <Select id={id} value={encryption} onChange={(v) => setEncryption(v)}>
+                        {algorithms.data.encryption.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.id}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                  <Field label="Splitter">
+                    {(id) => (
+                      <Select id={id} value={splitter} onChange={(v) => setSplitter(v)}>
+                        {algorithms.data.splitter.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.id}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                  <Field label="Repository format">
+                    {(id) => (
+                      <Select id={id} value={formatVersion} onChange={(v) => setFormatVersion(v)}>
+                        <option value="2">Latest format</option>
+                        <option value="1">Legacy format compatible with v0.8</option>
+                      </Select>
+                    )}
+                  </Field>
+                </>
+              )}
+            </div>
+          </Collapse>
+        </>
+      )}
+
+      {step === "connect" && (
+        <>
+          {provider !== "_token" && (
             <Field
-              label="Repository password"
-              help="Used to encrypt the repository's contents. Optional -- leave blank to skip password protection."
+              label={provider === "_server" ? "Server password" : "Repository password"}
+              help="This storage already has a repository -- enter its password to connect. Leave blank if it has none."
             >
               {(id) => (
                 <TextInput
@@ -291,135 +414,9 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
                 />
               )}
             </Field>
-            <Field label="Confirm password">
-              {(id) => (
-                <TextInput
-                  id={id}
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(v) => setConfirmPassword(v)}
-                  data-testid="add-target-confirm-password"
-                />
-              )}
-            </Field>
-            {!password && (
-              <Notice kind="warning">
-                No password set -- anyone with access to this storage can read its contents. Only skip this for
-                throwaway or already-otherwise-secured targets.
-              </Notice>
-            )}
-            <Button variant="outline-secondary" size="sm" onClick={() => setShowAdvanced((s) => !s)}>
-              {showAdvanced ? "Hide" : "Show"} Advanced Options
-            </Button>
-            <Collapse in={showAdvanced}>
-              <div className="nx-advanced">
-                {algorithms.data && (
-                  <>
-                    <Field label="Hash algorithm">
-                      {(id) => (
-                        <Select id={id} value={hash} onChange={(v) => setHash(v)}>
-                          {algorithms.data.hash.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.id}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-                    </Field>
-                    <Field label="Encryption algorithm">
-                      {(id) => (
-                        <Select id={id} value={encryption} onChange={(v) => setEncryption(v)}>
-                          {algorithms.data.encryption.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.id}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-                    </Field>
-                    <Field label="Splitter">
-                      {(id) => (
-                        <Select id={id} value={splitter} onChange={(v) => setSplitter(v)}>
-                          {algorithms.data.splitter.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.id}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-                    </Field>
-                    <Field label="Repository format">
-                      {(id) => (
-                        <Select id={id} value={formatVersion} onChange={(v) => setFormatVersion(v)}>
-                          <option value="2">Latest format</option>
-                          <option value="1">Legacy format compatible with v0.8</option>
-                        </Select>
-                      )}
-                    </Field>
-                  </>
-                )}
-              </div>
-            </Collapse>
-          </>
-        )}
-
-        {step === "connect" && (
-          <>
-            {provider !== "_token" && (
-              <Field
-                label={provider === "_server" ? "Server password" : "Repository password"}
-                help="This storage already has a repository -- enter its password to connect. Leave blank if it has none."
-              >
-                {(id) => (
-                  <TextInput
-                    id={id}
-                    autoFocus
-                    type="password"
-                    value={password}
-                    onChange={(v) => setPassword(v)}
-                    data-testid="add-target-password"
-                  />
-                )}
-              </Field>
-            )}
-          </>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        {step === "type" && (
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-        )}
-        {step === "config" && (
-          <Button variant="primary" onClick={handleConfigNext} disabled={verifying} data-testid="add-target-submit">
-            {verifying ? "Checking…" : "Next"}
-          </Button>
-        )}
-        {step === "create" && (
-          <>
-            <Button variant="secondary" onClick={() => setStep("config")}>
-              Back
-            </Button>
-            <Button variant="primary" onClick={submitCreate} disabled={busy} data-testid="add-target-submit">
-              {busy ? "Creating…" : "Create Target"}
-            </Button>
-          </>
-        )}
-        {step === "connect" && (
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setStep(provider === "_token" || provider === "_server" ? "type" : "config")}
-            >
-              Back
-            </Button>
-            <Button variant="primary" onClick={submitConnect} disabled={busy} data-testid="add-target-submit">
-              {busy ? "Adding…" : "Add Target"}
-            </Button>
-          </>
-        )}
-      </Modal.Footer>
-    </Modal>
+          )}
+        </>
+      )}
+    </Dialog>
   );
 }

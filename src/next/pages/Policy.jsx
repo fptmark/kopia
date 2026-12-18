@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Modal from "react-bootstrap/Modal";
 import { useLocation, useNavigate } from "react-router";
 import { policyEditorURL, PolicyTypeName, sourceQueryStringParams } from "../../utils/policyutil";
 import { api } from "../api";
@@ -12,7 +11,7 @@ import { usePolicy } from "../policy/usePolicy";
 import { resolveEffectivePolicy, scheduleState } from "../policy/scheduleState";
 import { repoPath } from "../repository";
 import { loadAllSources, sourceString } from "../snapshots";
-import { CliCommand, ConfirmDialog, Loading, Notice, NoticeBar, Page } from "../ui";
+import { CliCommand, ConfirmDialog, Dialog, Loading, Notice, NoticeBar, Page } from "../ui";
 
 function targetFromSearch(search) {
   const q = new URLSearchParams(search);
@@ -217,45 +216,45 @@ export function Policy() {
         Settings it defines fall back to the policies above it.
       </ConfirmDialog>
 
-      <Modal show={noScheduleWarning} onHide={() => navigate(-1)}>
-        <Modal.Header closeButton>
-          <Modal.Title as="h2" className="fs-5">
-            No snapshot schedule
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          This policy has no snapshot schedule configured -- nothing will back up automatically until one is set (a
-          manual schedule is fine too, if that's the intent).
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="secondary" onClick={() => navigate(-1)}>
-            Not now
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => {
-              setNoScheduleWarning(false);
-              navigate(policyEditorURL(target, "scheduling", repoID), { replace: true });
-            }}
-          >
-            Set a schedule
-          </Button>
-        </Modal.Footer>
-      </Modal>
+      <Dialog
+        title="No snapshot schedule"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => navigate(-1)}>
+              Not now
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setNoScheduleWarning(false);
+                navigate(policyEditorURL(target, "scheduling", repoID), { replace: true });
+              }}
+            >
+              Set a schedule
+            </Button>
+          </>
+        }
+        show={noScheduleWarning}
+        onClose={() => navigate(-1)}
+      >
+        This policy has no snapshot schedule configured -- nothing will back up automatically until one is set (a manual
+        schedule is fine too, if that's the intent).
+      </Dialog>
 
-      <Modal show={switchedToExisting} onHide={() => setSwitchedToExisting(false)}>
-        <Modal.Header closeButton>
-          <Modal.Title as="h2" className="fs-5">
-            Switching to edit mode
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body>Policy exists for this source — switching to edit mode.</Modal.Body>
-        <Modal.Footer>
-          <Button variant="primary" onClick={() => setSwitchedToExisting(false)}>
-            Got it
-          </Button>
-        </Modal.Footer>
-      </Modal>
+      <Dialog
+        title="Switching to edit mode"
+        footer={
+          <>
+            <Button variant="primary" onClick={() => setSwitchedToExisting(false)}>
+              Got it
+            </Button>
+          </>
+        }
+        show={switchedToExisting}
+        onClose={() => setSwitchedToExisting(false)}
+      >
+        Policy exists for this source — switching to edit mode.
+      </Dialog>
     </Page>
   );
 }

@@ -1,6 +1,5 @@
 import React, { use, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
-import Modal from "react-bootstrap/Modal";
 import Spinner from "react-bootstrap/Spinner";
 import { Link, useNavigate } from "react-router";
 import { SnapshotFrequency } from "../../components/SnapshotFrequency";
@@ -28,8 +27,9 @@ import {
 } from "../snapshots";
 import {
   Check,
-  DateTimeText,
   DataTable,
+  DateTimeText,
+  Dialog,
   FailedBadge,
   FailedFilesDialog,
   Field,
@@ -331,61 +331,59 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
   };
 
   return (
-    <Modal show onHide={() => !busy && onClose()}>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
-          Delete source
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <NoticeBar notice={notice} />
-        <p className="nx-muted small">{group.source.path}</p>
-        <p>Removes this source entirely, not just one target.</p>
-        {targets.length === 0 ? (
-          <p className="nx-muted small">
-            This source has no targets assigned. Deleting it just removes the row from the Sources list.
-          </p>
-        ) : (
-          <div className="nx-stack">
-            {targets.map((r) => (
-              <Check
-                key={r.repoId}
-                id={"delete-target-" + r.repoId}
-                label={
-                  <span style={{ display: "flex", flexDirection: "column" }}>
-                    <span>Also delete the snapshot data on {repoLabel(r)}</span>
-                    <span className="nx-muted small">unchecked keeps what is already there</span>
-                  </span>
-                }
-                checked={deleteData.has(r.repoId)}
-                onChange={() => toggle(r.repoId)}
-                data-testid={"delete-target-check-" + r.repoId}
-              />
-            ))}
-          </div>
-        )}
-        <Field label={`Type "${confirmName}" to confirm`}>
-          {(id) => (
-            <TextInput
-              id={id}
-              autoFocus
-              value={confirmText}
-              onChange={(v) => setConfirmText(v)}
-              placeholder={confirmName}
-              data-testid="confirm-delete-source-name"
+    <Dialog
+      title="Delete source"
+      footer={
+        <>
+          <Button variant="secondary" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" disabled={busy || !matched} data-testid="delete-source-confirm" onClick={confirm}>
+            Delete source
+          </Button>
+        </>
+      }
+      onClose={() => !busy && onClose()}
+    >
+      <NoticeBar notice={notice} />
+      <p className="nx-muted small">{group.source.path}</p>
+      <p>Removes this source entirely, not just one target.</p>
+      {targets.length === 0 ? (
+        <p className="nx-muted small">
+          This source has no targets assigned. Deleting it just removes the row from the Sources list.
+        </p>
+      ) : (
+        <div className="nx-stack">
+          {targets.map((r) => (
+            <Check
+              key={r.repoId}
+              id={"delete-target-" + r.repoId}
+              label={
+                <span style={{ display: "flex", flexDirection: "column" }}>
+                  <span>Also delete the snapshot data on {repoLabel(r)}</span>
+                  <span className="nx-muted small">unchecked keeps what is already there</span>
+                </span>
+              }
+              checked={deleteData.has(r.repoId)}
+              onChange={() => toggle(r.repoId)}
+              data-testid={"delete-target-check-" + r.repoId}
             />
-          )}
-        </Field>
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" disabled={busy} onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="danger" disabled={busy || !matched} data-testid="delete-source-confirm" onClick={confirm}>
-          Delete source
-        </Button>
-      </Modal.Footer>
-    </Modal>
+          ))}
+        </div>
+      )}
+      <Field label={`Type "${confirmName}" to confirm`}>
+        {(id) => (
+          <TextInput
+            id={id}
+            autoFocus
+            value={confirmText}
+            onChange={(v) => setConfirmText(v)}
+            placeholder={confirmName}
+            data-testid="confirm-delete-source-name"
+          />
+        )}
+      </Field>
+    </Dialog>
   );
 }
 
@@ -518,134 +516,127 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
 
   if (scheduleWarnings) {
     return (
-      <Modal
-        show
-        onHide={() => {
+      <Dialog
+        title="No snapshot schedule"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                onSaved();
+                onClose();
+              }}
+            >
+              Not now
+            </Button>
+          </>
+        }
+        onClose={() => {
           onSaved();
           onClose();
         }}
       >
-        <Modal.Header closeButton>
-          <Modal.Title as="h2" className="fs-5">
-            No snapshot schedule
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <p>
-            {scheduleWarnings.length === 1 ? "This target has" : "These targets have"} no snapshot schedule configured
-            -- nothing will back up automatically until one is set.
-          </p>
-          <div className="nx-stack">
-            {scheduleWarnings.map((id) => {
-              const name = repoNameIn(repos, id);
-              return (
-                <span key={id} className="nx-inline">
-                  <strong>{name}</strong>
-                  <FromLink
-                    to={policyEditorURL(group.source, "scheduling", id)}
-                    onClick={() => {
-                      onSaved();
-                      onClose();
-                    }}
-                  >
-                    Set schedule
-                  </FromLink>
-                </span>
-              );
-            })}
-          </div>
-        </Modal.Body>
-        <Modal.Footer>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              onSaved();
-              onClose();
-            }}
-          >
-            Not now
-          </Button>
-        </Modal.Footer>
-      </Modal>
+        <p>
+          {scheduleWarnings.length === 1 ? "This target has" : "These targets have"} no snapshot schedule configured --
+          nothing will back up automatically until one is set.
+        </p>
+        <div className="nx-stack">
+          {scheduleWarnings.map((id) => {
+            const name = repoNameIn(repos, id);
+            return (
+              <span key={id} className="nx-inline">
+                <strong>{name}</strong>
+                <FromLink
+                  to={policyEditorURL(group.source, "scheduling", id)}
+                  onClick={() => {
+                    onSaved();
+                    onClose();
+                  }}
+                >
+                  Set schedule
+                </FromLink>
+              </span>
+            );
+          })}
+        </div>
+      </Dialog>
     );
   }
 
   return (
-    <Modal show onHide={onClose}>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
-          Targets for {group.source.path}
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <NoticeBar notice={notice} />
-        <div className="nx-stack">
-          <div>
-            <h3 className="fs-6">Targets</h3>
-            <div className="nx-stack">
-              {repos.map((r) => (
-                <Check
-                  key={r.id}
-                  id={"assign-repo-" + r.id}
-                  label={
-                    <span style={{ display: "flex", flexDirection: "column" }}>
-                      <span>{repoLabel(r)}</span>
-                      {r.description && <span className="nx-muted small">{r.description}</span>}
-                    </span>
-                  }
-                  checked={selected.includes(r.id)}
-                  onChange={() => toggle(r.id)}
-                  data-testid={"assign-repo-check-" + r.id}
-                />
-              ))}
-            </div>
-          </div>
-          {selected.length > 0 && (
-            <div>
-              <h3 className="fs-6">Policy</h3>
-              <DataTable
-                label="policy per target"
-                data={policyRows}
-                getRowId={rowLabel}
-                columns={[
-                  {
-                    id: "choice",
-                    header: "",
-                    cell: (rowId) => <span className="nx-muted small">{rowLabel(rowId)}</span>,
-                  },
-                  ...selected.map((colId) => ({
-                    id: colId,
-                    header: repoNameIn(repos, colId),
-                    align: "center",
-                    // KEEP only means something for a target that already has a policy to keep.
-                    cell: (rowId) =>
-                      rowId === KEEP && !original.includes(colId) ? null : (
-                        <Check
-                          type="radio"
-                          name={"policy-col-" + colId}
-                          checked={effectiveChoice(colId) === rowId}
-                          onChange={() => setPolicyChoice(colId, rowId)}
-                          data-testid={"assign-policy-" + colId + "-" + rowLabel(rowId)}
-                        />
-                      ),
-                  })),
-                ]}
-                paged={false}
-                compact
+    <Dialog
+      title={<>Targets for {group.source.path}</>}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={busy} data-testid="assign-save" onClick={save}>
+            Save
+          </Button>
+        </>
+      }
+      onClose={onClose}
+    >
+      <NoticeBar notice={notice} />
+      <div className="nx-stack">
+        <div>
+          <h3 className="fs-6">Targets</h3>
+          <div className="nx-stack">
+            {repos.map((r) => (
+              <Check
+                key={r.id}
+                id={"assign-repo-" + r.id}
+                label={
+                  <span style={{ display: "flex", flexDirection: "column" }}>
+                    <span>{repoLabel(r)}</span>
+                    {r.description && <span className="nx-muted small">{r.description}</span>}
+                  </span>
+                }
+                checked={selected.includes(r.id)}
+                onChange={() => toggle(r.id)}
+                data-testid={"assign-repo-check-" + r.id}
               />
-            </div>
-          )}
+            ))}
+          </div>
         </div>
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="primary" disabled={busy} data-testid="assign-save" onClick={save}>
-          Save
-        </Button>
-      </Modal.Footer>
-    </Modal>
+        {selected.length > 0 && (
+          <div>
+            <h3 className="fs-6">Policy</h3>
+            <DataTable
+              label="policy per target"
+              data={policyRows}
+              getRowId={rowLabel}
+              columns={[
+                {
+                  id: "choice",
+                  header: "",
+                  cell: (rowId) => <span className="nx-muted small">{rowLabel(rowId)}</span>,
+                },
+                ...selected.map((colId) => ({
+                  id: colId,
+                  header: repoNameIn(repos, colId),
+                  align: "center",
+                  // KEEP only means something for a target that already has a policy to keep.
+                  cell: (rowId) =>
+                    rowId === KEEP && !original.includes(colId) ? null : (
+                      <Check
+                        type="radio"
+                        name={"policy-col-" + colId}
+                        checked={effectiveChoice(colId) === rowId}
+                        onChange={() => setPolicyChoice(colId, rowId)}
+                        data-testid={"assign-policy-" + colId + "-" + rowLabel(rowId)}
+                      />
+                    ),
+                })),
+              ]}
+              paged={false}
+              compact
+            />
+          </div>
+        )}
+      </div>
+    </Dialog>
   );
 }
 

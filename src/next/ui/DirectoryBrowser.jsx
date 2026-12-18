@@ -4,11 +4,11 @@ import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import ListGroup from "react-bootstrap/ListGroup";
-import Modal from "react-bootstrap/Modal";
 import Spinner from "react-bootstrap/Spinner";
 import { listDirectory } from "../paths";
 import { useAction, useNotice } from "../hooks";
 import { NoticeBar } from "./Feedback";
+import { Dialog } from "./Dialog";
 
 /**
  * A folder picker that browses the server's own filesystem via /api/v1/paths/list, for use where
@@ -34,52 +34,51 @@ export function DirectoryBrowseDialog({ show, initialPath, onSelect, onClose }) 
   }, [show]);
 
   return (
-    <Modal show={show} onHide={onClose}>
-      <Modal.Header closeButton>
-        <Modal.Title as="h2" className="fs-5">
-          Choose a directory
-        </Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        <NoticeBar notice={notice} />
-        <div className="nx-dir-path">
-          <Button
-            size="sm"
-            variant="outline-secondary"
-            disabled={!listing?.parent || loading}
-            onClick={() => load(listing.parent)}
-            title="Go to parent directory"
-          >
-            <FontAwesomeIcon icon={faLevelUpAlt} />
+    <Dialog
+      title="Choose a directory"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
           </Button>
-          <code className="text-truncate">{listing?.path ?? ""}</code>
-        </div>
-        {loading ? (
-          <Spinner animation="border" size="sm" />
-        ) : (
-          listing && (
-            <ListGroup style={{ maxHeight: "16rem", overflowY: "auto" }}>
-              {listing.entries.length === 0 && <ListGroup.Item disabled>No subdirectories here</ListGroup.Item>}
-              {listing.entries.map((e) => (
-                <ListGroup.Item key={e.path} action onClick={() => load(e.path)}>
-                  <FontAwesomeIcon icon={faFolder} className="nx-lead-icon" />
-                  {e.name}
-                </ListGroup.Item>
-              ))}
-            </ListGroup>
-          )
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" onClick={onClose}>
-          Cancel
+          <Button variant="primary" disabled={!listing} onClick={() => onSelect(listing.path)}>
+            <FontAwesomeIcon icon={faFolderOpen} className="nx-lead-icon" />
+            Select This Folder
+          </Button>
+        </>
+      }
+      show={show}
+      onClose={onClose}
+    >
+      <NoticeBar notice={notice} />
+      <div className="nx-dir-path">
+        <Button
+          size="sm"
+          variant="outline-secondary"
+          disabled={!listing?.parent || loading}
+          onClick={() => load(listing.parent)}
+          title="Go to parent directory"
+        >
+          <FontAwesomeIcon icon={faLevelUpAlt} />
         </Button>
-        <Button variant="primary" disabled={!listing} onClick={() => onSelect(listing.path)}>
-          <FontAwesomeIcon icon={faFolderOpen} className="nx-lead-icon" />
-          Select This Folder
-        </Button>
-      </Modal.Footer>
-    </Modal>
+        <code className="text-truncate">{listing?.path ?? ""}</code>
+      </div>
+      {loading ? (
+        <Spinner animation="border" size="sm" />
+      ) : (
+        listing && (
+          <ListGroup style={{ maxHeight: "16rem", overflowY: "auto" }}>
+            {listing.entries.length === 0 && <ListGroup.Item disabled>No subdirectories here</ListGroup.Item>}
+            {listing.entries.map((e) => (
+              <ListGroup.Item key={e.path} action onClick={() => load(e.path)}>
+                <FontAwesomeIcon icon={faFolder} className="nx-lead-icon" />
+                {e.name}
+              </ListGroup.Item>
+            ))}
+          </ListGroup>
+        )
+      )}
+    </Dialog>
   );
 }
 
