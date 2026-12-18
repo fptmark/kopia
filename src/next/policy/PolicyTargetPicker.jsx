@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React from "react";
 import { ownerName } from "../snapshots";
-import { Notice } from "../ui";
+import { useNotice } from "../hooks";
+import { Notice, NoticeBar } from "../ui";
 import { SourceCombo } from "./SourceCombo";
 
 const SEP = "/";
@@ -33,18 +34,18 @@ export function sourceRelationship(target, sources) {
  * levels. Picking anything calls onPick with the new {userName, host, path} target.
  */
 export function PolicyTargetPicker({ target, sources, onPick, showCombo = false }) {
-  const [browseError, setBrowseError] = useState("");
+  const notice = useNotice();
   const { owner, isSourceRoot } = sourceRelationship(target, sources);
   const showBrowse = !!owner && !!window.kopiaUI;
 
   const browse = () => {
-    setBrowseError("");
+    notice.clear();
     window.kopiaUI.selectDirectory((picked) => {
       if (!picked) {
         return;
       }
       if (!isUnder(picked, owner.path)) {
-        setBrowseError(`Pick a folder inside ${owner.path}.`);
+        notice.error(`Pick a folder inside ${owner.path}.`);
         return;
       }
       onPick({ userName: owner.userName, host: owner.host, path: picked });
@@ -72,14 +73,14 @@ export function PolicyTargetPicker({ target, sources, onPick, showCombo = false 
           )}
         </div>
       )}
-      {browseError && <Notice kind="error">{browseError}</Notice>}
+      <NoticeBar notice={notice} />
       {target.path &&
         !isSourceRoot &&
         (owner ? (
           <Notice kind="info">
-            This is a subfolder of your source <span className="nx-path">{owner.path}</span>. File-handling
-            settings here override that source&rsquo;s for this folder and everything under it. Scheduling,
-            retention, upload and verify stay controlled by the source itself.
+            This is a subfolder of your source <span className="nx-path">{owner.path}</span>. File-handling settings
+            here override that source&rsquo;s for this folder and everything under it. Scheduling, retention, upload and
+            verify stay controlled by the source itself.
           </Notice>
         ) : (
           <Notice kind="warning">

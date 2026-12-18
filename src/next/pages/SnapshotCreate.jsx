@@ -6,14 +6,14 @@ import InputGroup from "react-bootstrap/InputGroup";
 import Spinner from "react-bootstrap/Spinner";
 import { useNavigate } from "react-router";
 import { api, errorMessage } from "../api";
-import { useDebounced, useLoad } from "../hooks";
+import { useAction, useDebounced, useLoad, useNotice } from "../hooks";
 import { PolicyFields } from "../policy/PolicyFields";
 import { usePolicy } from "../policy/usePolicy";
 import { repoPath } from "../repository";
 import { loadRepos, repoLabel } from "../repos";
 import { createSource } from "../snapshots";
 import { cancelTask, isRunning, loadTask } from "../tasks";
-import { CliCommand, Field, Notice, Page, Panel, SizeText, Stat, Stats } from "../ui";
+import { CliCommand, Field, NoticeBar, Page, Panel, SizeText, Stat, Stats } from "../ui";
 
 /** The result of an estimate: what a snapshot of the folder would hold, with the counts of what is left out. */
 function Estimate({ taskId }) {
@@ -88,7 +88,8 @@ export function SnapshotCreate() {
   const typed = useDebounced(path, 300);
   const [source, setSource] = useState(null);
   const [estimate, setEstimate] = useState(null);
-  const [message, setMessage] = useState(null);
+  const notice = useNotice();
+  const { run } = useAction(notice);
   const [busy, setBusy] = useState(false);
   // Set true right before navigating away on success, so Page's unsaved-changes guard (which would
   // otherwise see a resolved path as still "dirty") doesn't ask to confirm leaving a page that just saved.
@@ -135,21 +136,22 @@ export function SnapshotCreate() {
     try {
       return action(policyState.valid());
     } catch (e) {
-      setMessage({ kind: "error", text: e.message });
+      notice.error(e.message);
       return undefined;
     }
   };
 
   const doEstimate = () =>
     withPolicy((policy) =>
-      api
-        .post(repoPath(connectedRepoId, "/api/v1/estimate"), {
-          root: source.path,
-          maxExamplesPerBucket: 10,
-          policyOverride: policy,
-        })
-        .then((r) => setEstimate({ id: r.data.id, path: source.path }))
-        .catch((e) => setMessage({ kind: "error", text: "Estimate not started: " + errorMessage(e) })),
+      run(
+        () =>
+          api.post(repoPath(connectedRepoId, "/api/v1/estimate"), {
+            root: source.path,
+            maxExamplesPerBucket: 10,
+            policyOverride: policy,
+          }),
+        { fail: "Estimate not started", then: (r) => setEstimate({ id: r.data.id, path: source.path }) },
+      ),
     );
 
   const submit = (createSnapshot) =>
@@ -168,13 +170,11 @@ export function SnapshotCreate() {
         setBusy(false);
         setSubmitted(false);
         const names = targets.filter((_, i) => results[i].status === "rejected");
-        setMessage({
-          kind: "error",
-          text:
-            failed.length === targets.length
-              ? "Not started: " + errorMessage(failed[0].reason)
-              : `Started in ${targets.length - failed.length} of ${targets.length} targets. Failed: ${names.join(", ")} (${errorMessage(failed[0].reason)})`,
-        });
+        notice.error(
+          failed.length === targets.length
+            ? "Not started: " + errorMessage(failed[0].reason)
+            : `Started in ${targets.length - failed.length} of ${targets.length} targets. Failed: ${names.join(", ")} (${errorMessage(failed[0].reason)})`,
+        );
       });
     });
 
@@ -195,11 +195,7 @@ export function SnapshotCreate() {
       onSave={onSave}
       saveDisabledReason={saveDisabledReason}
     >
-      {message && (
-        <Notice kind={message.kind} onClose={() => setMessage(null)}>
-          {message.text}
-        </Notice>
-      )}
+      <NoticeBar notice={notice} />
       <Panel title="Folder">
         <Field
           label="Path to back up"

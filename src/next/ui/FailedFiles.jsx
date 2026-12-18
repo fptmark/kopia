@@ -4,7 +4,8 @@ import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
 import { Link } from "react-router";
 import { FromLink } from "./FromLink";
-import { api, errorMessage } from "../api";
+import { api } from "../api";
+import { useAction, useNotice } from "../hooks";
 import { addExclusions, coveredPaths, escapeLiteral } from "../exclusions";
 import { templateURL } from "../templates";
 import { addIgnoredError, EXPIRY_CHOICES, KIND_LABELS } from "../../utils/ignoredErrors";
@@ -12,7 +13,7 @@ import { groupFailures } from "../failures";
 import { shortTaskError, taskErrorHint } from "../../utils/taskutil";
 import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { Notice } from "./Feedback";
+import { Notice, NoticeBar } from "./Feedback";
 
 /** The anchored, house-syntax pattern for one exact path under a source (folder adds a trailing slash),
  * or "*" (everywhere) when there's no path at all -- the whole-source case. Escapes the path's own text so
@@ -55,18 +56,14 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
   const choices = ignoreChoices(target);
   const [choice, setChoice] = useState(choices[0].id);
   const [days, setDays] = useState(0);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
 
-  const save = () => {
-    setBusy(true);
-    addIgnoredError({ ...choices.find((c) => c.id === choice).rule, source, expiresDays: days })
-      .then(onDone)
-      .catch((e) => {
-        setBusy(false);
-        setError("Not saved: " + errorMessage(e));
-      });
-  };
+  const save = () =>
+    run(() => addIgnoredError({ ...choices.find((c) => c.id === choice).rule, source, expiresDays: days }), {
+      fail: "Not saved",
+      then: onDone,
+    });
 
   return (
     <ConfirmDialog
@@ -114,25 +111,21 @@ function IgnoreDialog({ source, target, onClose, onDone }) {
         Ignored errors stay in the snapshot record, but no longer count as failures or cause alerts. Manage them in the
         source&apos;s template, under Policies.
       </div>
-      {error && <Notice kind="error">{error}</Notice>}
+      <NoticeBar notice={notice} />
     </ConfirmDialog>
   );
 }
 
 function ExcludeDialog({ source, target, onClose, onDone }) {
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
   const pattern = "/" + escapeLiteral(target.path.replace(/^\/+/, ""));
 
-  const save = () => {
-    setBusy(true);
-    addExclusions([{ source, pattern }], "failed")
-      .then((r) => onDone(pattern, r))
-      .catch((e) => {
-        setBusy(false);
-        setError("Not changed: " + errorMessage(e));
-      });
-  };
+  const save = () =>
+    run(() => addExclusions([{ source, pattern }], "failed"), {
+      fail: "Not changed",
+      then: (r) => onDone(pattern, r),
+    });
 
   return (
     <ConfirmDialog
@@ -152,7 +145,7 @@ function ExcludeDialog({ source, target, onClose, onDone }) {
         This adds <PathText>{pattern}</PathText> as a rule for <PathText>{source}</PathText>. The next snapshot skips
         it. Copies already in earlier snapshots stay until retention removes them.
       </p>
-      {error && <Notice kind="error">{error}</Notice>}
+      <NoticeBar notice={notice} />
     </ConfirmDialog>
   );
 }

@@ -3,8 +3,8 @@ import Button from "react-bootstrap/Button";
 import Modal from "react-bootstrap/Modal";
 import { useLocation, useNavigate } from "react-router";
 import { policyEditorURL, PolicyTypeName, sourceQueryStringParams } from "../../utils/policyutil";
-import { api, errorMessage } from "../api";
-import { useLoad } from "../hooks";
+import { api } from "../api";
+import { useAction, useLoad, useNotice } from "../hooks";
 import { cleanPolicy, setPath } from "../policy/helpers";
 import { PolicyFields } from "../policy/PolicyFields";
 import { PolicyTargetPicker, sourceRelationship } from "../policy/PolicyTargetPicker";
@@ -12,7 +12,7 @@ import { usePolicy } from "../policy/usePolicy";
 import { resolveEffectivePolicy, scheduleState } from "../policy/scheduleState";
 import { repoPath } from "../repository";
 import { loadAllSources, sourceString } from "../snapshots";
-import { CliCommand, ConfirmDialog, Loading, Notice, Page } from "../ui";
+import { CliCommand, ConfirmDialog, Loading, Notice, NoticeBar, Page } from "../ui";
 
 function targetFromSearch(search) {
   const q = new URLSearchParams(search);
@@ -76,8 +76,8 @@ export function Policy() {
     }
   }, [draftPolicy]);
 
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState(null);
+  const deleteNotice = useNotice();
+  const { busy: deleting, run: runDelete } = useAction(deleteNotice);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // picked from the blank "Add policy" start, but it turned out this source already has one
   const [switchedToExisting, setSwitchedToExisting] = useState(false);
@@ -135,15 +135,8 @@ export function Policy() {
   };
 
   const doDelete = () => {
-    setDeleting(true);
-    setDeleteError(null);
-    state.remove().then(
-      () => navigate(-1),
-      (e) => {
-        setDeleting(false);
-        setDeleteError("Not deleted: " + errorMessage(e));
-      },
-    );
+    deleteNotice.clear();
+    runDelete(() => state.remove(), { fail: "Not deleted", then: () => navigate(-1) });
   };
 
   return (
@@ -169,11 +162,7 @@ export function Policy() {
         )
       }
     >
-      {deleteError && (
-        <Notice kind="error" onClose={() => setDeleteError(null)}>
-          {deleteError}
-        </Notice>
-      )}
+      <NoticeBar notice={deleteNotice} />
       {(isNewPick || target.path) && !sourcesState.data && <Loading />}
       {(isNewPick || target.path) && sourcesState.data && (
         <PolicyTargetPicker

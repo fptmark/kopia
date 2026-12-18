@@ -2,9 +2,9 @@ import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
-import { errorMessage } from "../api";
+import { useAction, useNotice } from "../hooks";
 import { Field } from "./Form";
-import { Notice } from "./Feedback";
+import { NoticeBar } from "./Feedback";
 
 /** Shared shape for "remove something, and choose whether to also delete its data" -- used both for one
  * source's one target (RemoveTargetDialog in Snapshots.jsx) and for an entire target
@@ -25,20 +25,14 @@ export function TypedKeepDeleteDialog({
   deleteTestId,
 }) {
   const [confirmText, setConfirmText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const notice = useNotice();
+  const { busy, run: runAction } = useAction(notice);
 
   const matched = confirmText === confirmName;
 
-  const run = async (action) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-    } catch (e) {
-      setBusy(false);
-      setError(errorMessage(e));
-    }
+  const run = (action) => {
+    notice.clear();
+    return runAction(action, { fail: "" });
   };
 
   return (
@@ -49,11 +43,7 @@ export function TypedKeepDeleteDialog({
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        {error && (
-          <Notice kind="error" onClose={() => setError(null)}>
-            {error}
-          </Notice>
-        )}
+        <NoticeBar notice={notice} />
         <p>{children}</p>
         <Field label={`Type "${confirmName}" to confirm`}>
           {(id) => (

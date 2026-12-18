@@ -1,11 +1,11 @@
 import React, { useState } from "react";
 import Form from "react-bootstrap/Form";
-import { errorMessage } from "../api";
+import { useAction, useNotice } from "../hooks";
 import { addExclusions, escapeLiteral, removeExclusion } from "../exclusions";
 import { addIgnoredError, EXPIRY_CHOICES, KIND_LABELS, removeIgnoredError } from "../../utils/ignoredErrors";
 import { PathText, StatusBadge } from "./Cells";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { Notice } from "./Feedback";
+import { Notice, NoticeBar } from "./Feedback";
 
 /** path relative to source, no leading or trailing slash. */
 function relativePath(source, path) {
@@ -87,8 +87,8 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
   const [pattern, setPattern] = useState(exactPattern(source, path, isDir));
   const [kind, setKind] = useState("");
   const [days, setDays] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
 
   const trimmed = pattern.trim();
   const broadExcluded = status.excluded && !status.excludeExact;
@@ -124,25 +124,16 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
   };
 
   const save = () => {
-    setBusy(true);
-    setError("");
-
+    notice.clear();
     let action;
     if (choice === "excl") {
-      action = addExclusions([{ source, pattern: trimmed }], "manual");
+      action = () => addExclusions([{ source, pattern: trimmed }], "manual");
     } else if (choice === "ign") {
-      action = addIgnoredError({ source, pattern: trimmed, kind, expiresDays: days });
+      action = () => addIgnoredError({ source, pattern: trimmed, kind, expiresDays: days });
     } else {
-      action = Promise.resolve();
+      action = () => Promise.resolve();
     }
-
-    action
-      .then(cleanupOldExact)
-      .then(onDone)
-      .catch((e) => {
-        setBusy(false);
-        setError("Not saved: " + errorMessage(e));
-      });
+    run(() => action().then(cleanupOldExact), { fail: "Not saved", then: onDone });
   };
 
   return (
@@ -232,7 +223,7 @@ export function HandlingDialog({ source, path, isDir, status, onClose, onDone })
         </Notice>
       )}
       {!blocked && note && <Notice kind="info">{note}</Notice>}
-      {error && <Notice kind="error">{error}</Notice>}
+      <NoticeBar notice={notice} />
     </ConfirmDialog>
   );
 }

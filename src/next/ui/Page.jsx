@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
 import { useBlocker, useLocation } from "react-router";
-import { errorMessage } from "../api";
+import { useAction, useNotice } from "../hooks";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { Notice } from "./Feedback";
+import { NoticeBar } from "./Feedback";
 import { PagerSlotContext } from "./PagerSlot";
 import { TrailContext } from "./TrailContext";
 
@@ -40,8 +40,8 @@ export function Page({
   const location = useLocation();
   const hasSave = typeof onSave === "function";
 
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
+  const notice = useNotice();
+  const { busy: saving, run } = useAction(notice);
   // saving suppresses the blocker too: a page's own onSave often navigates away on success, and that
   // navigation should not trip the very guard the save was supposed to satisfy. Only a change of pathname
   // counts as leaving -- a tab switch or filter that only changes the query string stays on the same page,
@@ -66,25 +66,11 @@ export function Page({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [hasSave, dirty]);
 
-  const fail = (e) => {
-    setSaving(false);
-    setError("Not saved: " + errorMessage(e));
-  };
-
+  // onSave may validate synchronously and throw (rather than return a rejected promise), e.g. a policy that
+  // fails cleanPolicy()'s checks; run catches that too, so it lands in the notice below.
   const save = () => {
-    setError(null);
-    setSaving(true);
-    // onSave may validate synchronously and throw (rather than return a rejected promise) before it gets to
-    // anything async, e.g. a policy that fails cleanPolicy()'s checks -- Promise.resolve(onSave()) alone
-    // would let that throw escape the click handler instead of landing in the error Notice below.
-    let result;
-    try {
-      result = onSave();
-    } catch (e) {
-      fail(e);
-      return;
-    }
-    Promise.resolve(result).then(() => setSaving(false), fail);
+    notice.clear();
+    run(() => onSave(), { fail: "Not saved" });
   };
 
   const own = trail ?? [];
@@ -131,11 +117,7 @@ export function Page({
               )}
             </div>
           )}
-          {error && (
-            <Notice kind="error" onClose={() => setError(null)}>
-              {error}
-            </Notice>
-          )}
+          <NoticeBar notice={notice} />
           {children}
           <ConfirmDialog
             show={blocker.state === "blocked"}

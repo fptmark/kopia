@@ -104,8 +104,15 @@ export function useAction(notice) {
   noticeRef.current = notice;
   const run = useCallback((action, { ok, fail = "Failed", then } = {}) => {
     setBusy(true);
-    return Promise.resolve()
-      .then(action)
+    // started right away (the caller may rely on that, e.g. a navigation guard), but a synchronous throw
+    // is still reported as a failure
+    let started;
+    try {
+      started = Promise.resolve(action());
+    } catch (e) {
+      started = Promise.reject(e);
+    }
+    return started
       .then(
         (result) => {
           const out = typeof ok === "function" ? ok(result) : ok;
