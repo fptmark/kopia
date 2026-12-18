@@ -20,6 +20,7 @@ describe("useAction", () => {
     });
     expect(result.current.action.busy).toBe(true);
     await act(async () => {
+      await Promise.resolve(); // the hook starts the action on the next tick
       release(7);
       await done;
     });
