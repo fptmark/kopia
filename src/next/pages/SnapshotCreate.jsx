@@ -10,7 +10,7 @@ import { useDebounced, useLoad } from "../hooks";
 import { PolicyFields } from "../policy/PolicyFields";
 import { usePolicy } from "../policy/usePolicy";
 import { repoPath } from "../repository";
-import { loadRepos } from "../repos";
+import { loadRepos, repoLabel } from "../repos";
 import { createSource } from "../snapshots";
 import { cancelTask, isRunning, loadTask } from "../tasks";
 import { CliCommand, Field, Notice, Page, Panel, SizeText, Stat, Stats } from "../ui";
@@ -99,7 +99,9 @@ export function SnapshotCreate() {
   const [selectedRepoIds, setSelectedRepoIds] = useState(null);
   useEffect(() => {
     if (repos.data && selectedRepoIds === null) {
-      setSelectedRepoIds(repos.data.some((r) => r.id === "default") ? ["default"] : repos.data.slice(0, 1).map((r) => r.id));
+      setSelectedRepoIds(
+        repos.data.some((r) => r.id === "default") ? ["default"] : repos.data.slice(0, 1).map((r) => r.id),
+      );
     }
   }, [repos.data, selectedRepoIds]);
   const toggleRepo = (id) =>
@@ -141,7 +143,11 @@ export function SnapshotCreate() {
   const doEstimate = () =>
     withPolicy((policy) =>
       api
-        .post(repoPath(connectedRepoId, "/api/v1/estimate"), { root: source.path, maxExamplesPerBucket: 10, policyOverride: policy })
+        .post(repoPath(connectedRepoId, "/api/v1/estimate"), {
+          root: source.path,
+          maxExamplesPerBucket: 10,
+          policyOverride: policy,
+        })
         .then((r) => setEstimate({ id: r.data.id, path: source.path }))
         .catch((e) => setMessage({ kind: "error", text: "Estimate not started: " + errorMessage(e) })),
     );
@@ -240,7 +246,7 @@ export function SnapshotCreate() {
                   <Form.Check
                     key={r.id}
                     id={"repo-" + r.id}
-                    label={r.displayName || r.id}
+                    label={repoLabel(r)}
                     checked={selectedRepoIds.includes(r.id)}
                     onChange={() => toggleRepo(r.id)}
                     data-testid={"repo-check-" + r.id}

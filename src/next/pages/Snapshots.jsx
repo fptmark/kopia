@@ -12,7 +12,7 @@ import { generateSTPolicy } from "../exclusions";
 import { formatLongDateTime } from "../format";
 import { useLoad } from "../hooks";
 import { removePolicy, resolveEffectivePolicy, scheduleState } from "../policy/scheduleState";
-import { loadRepos } from "../repos";
+import { loadRepos, repoLabel, repoNameIn } from "../repos";
 import {
   cancelSnapshot,
   createSource,
@@ -146,7 +146,18 @@ function scheduleHint(s) {
  * repo-status-row below), not a button here, so it isn't a second, conflicting action on the same row.
  * Delete here only ever removes this one target (see RemoveTargetDialog) -- it's a distinct action from
  * deleting the source itself, which removes the source's own record regardless of which targets it has. */
-function SourceActions({ status, source, repoID, repoName, onStart, onCancel, onVerify, onDelete, verifyRunning, base2 }) {
+function SourceActions({
+  status,
+  source,
+  repoID,
+  repoName,
+  onStart,
+  onCancel,
+  onVerify,
+  onDelete,
+  verifyRunning,
+  base2,
+}) {
   switch (status?.status) {
     case "PENDING":
       return (
@@ -265,10 +276,10 @@ function RemoveTargetDialog({ source, repoId, repoName, onClose, onRemoved }) {
       onKeep={() => unassignSource(repoId, source, true).then(onRemoved)}
       onDelete={() => unassignSource(repoId, source, false).then(onRemoved)}
     >
-      Stop backing up this source to {repoName}. This only affects {repoName} -- the source stays assigned to any
-      other target, even if this is the last one. Keep what has already been snapshotted there (no new snapshot
-      will ever be taken there again), or delete its snapshot record now -- the space itself is freed by the next
-      maintenance cleanup, not instantly (a cleanup is nudged to run right away, but a safety delay still applies).
+      Stop backing up this source to {repoName}. This only affects {repoName} -- the source stays assigned to any other
+      target, even if this is the last one. Keep what has already been snapshotted there (no new snapshot will ever be
+      taken there again), or delete its snapshot record now -- the space itself is freed by the next maintenance
+      cleanup, not instantly (a cleanup is nudged to run right away, but a safety delay still applies).
     </TypedKeepDeleteDialog>
   );
 }
@@ -340,7 +351,7 @@ function DeleteSourceDialog({ group, onClose, onSaved }) {
                 id={"delete-target-" + r.repoId}
                 label={
                   <span style={{ display: "flex", flexDirection: "column" }}>
-                    <span>Also delete the snapshot data on {r.displayName || r.repoId}</span>
+                    <span>Also delete the snapshot data on {repoLabel(r)}</span>
                     <span className="nx-muted small">unchecked keeps what is already there</span>
                   </span>
                 }
@@ -479,7 +490,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
 
   if (removeQueue) {
     const id = removeQueue[0];
-    const repoName = repos.find((r) => r.id === id)?.displayName || id;
+    const repoName = repoNameIn(repos, id);
     return (
       <RemoveTargetDialog
         key={id}
@@ -502,7 +513,13 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
 
   if (scheduleWarnings) {
     return (
-      <Modal show onHide={() => { onSaved(); onClose(); }}>
+      <Modal
+        show
+        onHide={() => {
+          onSaved();
+          onClose();
+        }}
+      >
         <Modal.Header closeButton>
           <Modal.Title as="h2" className="fs-5">
             No snapshot schedule
@@ -510,12 +527,12 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
         </Modal.Header>
         <Modal.Body>
           <p>
-            {scheduleWarnings.length === 1 ? "This target has" : "These targets have"} no snapshot schedule
-            configured -- nothing will back up automatically until one is set.
+            {scheduleWarnings.length === 1 ? "This target has" : "These targets have"} no snapshot schedule configured
+            -- nothing will back up automatically until one is set.
           </p>
           <div className="nx-stack">
             {scheduleWarnings.map((id) => {
-              const name = repos.find((r) => r.id === id)?.displayName || id;
+              const name = repoNameIn(repos, id);
               return (
                 <span key={id} className="nx-inline">
                   <strong>{name}</strong>
@@ -571,7 +588,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
                   id={"assign-repo-" + r.id}
                   label={
                     <span style={{ display: "flex", flexDirection: "column" }}>
-                      <span>{r.displayName || r.id}</span>
+                      <span>{repoLabel(r)}</span>
                       {r.description && <span className="nx-muted small">{r.description}</span>}
                     </span>
                   }
@@ -591,7 +608,7 @@ function AssignReposDialog({ group, repos, onClose, onSaved }) {
                     <th />
                     {selected.map((id) => (
                       <th key={id} className="text-center fw-normal">
-                        {repos.find((r) => r.id === id)?.displayName || id}
+                        {repoNameIn(repos, id)}
                       </th>
                     ))}
                   </tr>
@@ -663,8 +680,7 @@ export function Snapshots() {
   const navigate = useNavigate();
 
   const lastSnapshotIds = useMemo(
-    () =>
-      (state.data?.sources ?? []).flatMap((g) => g.repos.map((r) => r.status?.lastSnapshot?.id)).filter(Boolean),
+    () => (state.data?.sources ?? []).flatMap((g) => g.repos.map((r) => r.status?.lastSnapshot?.id)).filter(Boolean),
     [state.data],
   );
   // each (repo, source)'s own latest verification, keyed by its last snapshot's id -- the same data and the
@@ -713,7 +729,7 @@ export function Snapshots() {
       g.repos.map((r) =>
         startSnapshot(g.source, r.repoId).then(
           () => null,
-          (e) => (r.displayName || r.repoId) + ": " + errorMessage(e),
+          (e) => repoLabel(r) + ": " + errorMessage(e),
         ),
       ),
     ).then((results) => {
@@ -854,7 +870,7 @@ export function Snapshots() {
                                 </span>
                               ) : (
                                 g.repos.map((repo) => {
-                                  const name = repo.displayName || repo.repoId;
+                                  const name = repoLabel(repo);
                                   const conn = repoDescriptions[repo.repoId];
                                   const hint = scheduleHint(repo.status);
                                   return (
@@ -883,8 +899,11 @@ export function Snapshots() {
                                     summ={failedSummary({
                                       source: g.source,
                                       lastSnapshot:
-                                        g.repos.find((repo) => repo.status?.lastSnapshot?.rootEntry?.summ?.numFailed || repo.status?.lastSnapshot?.rootEntry?.summ?.ignored)
-                                          ?.status?.lastSnapshot ?? g.repos[0]?.status?.lastSnapshot,
+                                        g.repos.find(
+                                          (repo) =>
+                                            repo.status?.lastSnapshot?.rootEntry?.summ?.numFailed ||
+                                            repo.status?.lastSnapshot?.rootEntry?.summ?.ignored,
+                                        )?.status?.lastSnapshot ?? g.repos[0]?.status?.lastSnapshot,
                                     })}
                                     onOpen={setFailures}
                                   />
@@ -906,7 +925,11 @@ export function Snapshots() {
                               ) : !sourceLastVerify ? (
                                 <span className="nx-muted">never</span>
                               ) : (
-                                <DateTimeText value={sourceLastVerify.finishedAt} ago title={verifyTip(sourceLastVerify)} />
+                                <DateTimeText
+                                  value={sourceLastVerify.finishedAt}
+                                  ago
+                                  title={verifyTip(sourceLastVerify)}
+                                />
                               )}
                             </td>
                             <td className="end" onClick={(e) => e.stopPropagation()}>
@@ -916,8 +939,14 @@ export function Snapshots() {
                                     size="sm"
                                     variant="secondary"
                                     data-testid="snapshot-now-all"
-                                    disabled={g.repos.some((r) => r.status?.status === "PENDING" || r.status?.status === "UPLOADING")}
-                                    title={g.repos.length > 1 ? "Snapshot now on all " + g.repos.length + " targets" : "Snapshot now"}
+                                    disabled={g.repos.some(
+                                      (r) => r.status?.status === "PENDING" || r.status?.status === "UPLOADING",
+                                    )}
+                                    title={
+                                      g.repos.length > 1
+                                        ? "Snapshot now on all " + g.repos.length + " targets"
+                                        : "Snapshot now"
+                                    }
                                     onClick={() => snapAllTargets(g)}
                                   >
                                     {g.repos.length > 1 ? "Snap all" : "Snap"}
@@ -955,7 +984,10 @@ export function Snapshots() {
                             <tr className="nx-expand-row">
                               <td colSpan={showOwner ? 7 : 6}>
                                 <div className="nx-table-scroll">
-                                  <table className="nx-table nx-table-compact nx-table-indent" aria-label={"repos for " + id}>
+                                  <table
+                                    className="nx-table nx-table-compact nx-table-indent"
+                                    aria-label={"repos for " + id}
+                                  >
                                     <thead>
                                       <tr>
                                         <th>Target</th>
@@ -978,15 +1010,25 @@ export function Snapshots() {
                                         const s = repo.status || {};
                                         const paused = s.status === "PAUSED";
                                         const sched = scheduleState(s.schedule);
-                                        const checkedSinceUnchanged = !!(s.lastSnapshot && s.lastRun && s.lastRunUnchanged);
+                                        const checkedSinceUnchanged = !!(
+                                          s.lastSnapshot &&
+                                          s.lastRun &&
+                                          s.lastRunUnchanged
+                                        );
                                         // the latest verify this exact target has ever recorded for this source, whichever
                                         // snapshot it checked -- never a sibling target's (see latestByTarget above)
                                         const v = latestByTarget[sourceString(g.source) + "|" + repo.repoId];
                                         // this target's verify of its CURRENT snapshot specifically, already correctly
                                         // scoped since snapshot ids are unique per target (see loadVerifications above)
                                         const curVerif = verified[s.lastSnapshot?.id]?.latest;
-                                        const autoVerifyOff = !s.schedule?.afterSnapshotVerify || s.schedule.afterSnapshotVerify === "off";
-                                        const scheduledLabel = [sched === "scheduled" && "snap", !autoVerifyOff && "verify"].filter(Boolean).join("+");
+                                        const autoVerifyOff =
+                                          !s.schedule?.afterSnapshotVerify || s.schedule.afterSnapshotVerify === "off";
+                                        const scheduledLabel = [
+                                          sched === "scheduled" && "snap",
+                                          !autoVerifyOff && "verify",
+                                        ]
+                                          .filter(Boolean)
+                                          .join("+");
                                         const verifyInfo = !s.lastSnapshot
                                           ? null
                                           : curVerif
@@ -1023,7 +1065,8 @@ export function Snapshots() {
                                                   }
                                                 : {
                                                     date: null,
-                                                    title: "Not verified yet -- an automatic verify will run after the next check.",
+                                                    title:
+                                                      "Not verified yet -- an automatic verify will run after the next check.",
                                                   };
                                         return (
                                           <tr
@@ -1032,7 +1075,7 @@ export function Snapshots() {
                                             onClick={() => navigate(historyUrl(g.source, repo.repoId))}
                                             data-testid="repo-status-row"
                                           >
-                                            <td>{repo.displayName || repo.repoId}</td>
+                                            <td>{repoLabel(repo)}</td>
                                             <td className="end">
                                               {s.lastSnapshot ? (
                                                 s.lastSnapshot.incomplete ? (
@@ -1058,7 +1101,10 @@ export function Snapshots() {
                                                 )}
                                                 {paused && <StatusBadge kind="warning">paused</StatusBadge>}
                                                 {!paused && !s.lastAttemptFailed && s.lastSnapshot?.incomplete && (
-                                                  <StatusBadge kind="error" title={`Didn't finish (${s.lastSnapshot.incomplete})`}>
+                                                  <StatusBadge
+                                                    kind="error"
+                                                    title={`Didn't finish (${s.lastSnapshot.incomplete})`}
+                                                  >
                                                     incomplete
                                                   </StatusBadge>
                                                 )}
@@ -1067,11 +1113,14 @@ export function Snapshots() {
                                                     failed
                                                   </StatusBadge>
                                                 )}
-                                                {!paused && !s.lastAttemptFailed && !s.lastSnapshot?.incomplete && s.deferredReason && (
-                                                  <StatusBadge kind="warning" title={s.deferredReason}>
-                                                    deferred
-                                                  </StatusBadge>
-                                                )}
+                                                {!paused &&
+                                                  !s.lastAttemptFailed &&
+                                                  !s.lastSnapshot?.incomplete &&
+                                                  s.deferredReason && (
+                                                    <StatusBadge kind="warning" title={s.deferredReason}>
+                                                      deferred
+                                                    </StatusBadge>
+                                                  )}
                                                 {!paused &&
                                                   !s.lastAttemptFailed &&
                                                   !s.lastSnapshot?.incomplete &&
@@ -1093,7 +1142,10 @@ export function Snapshots() {
                                                 {/* independent of the health badges above: whether anything runs on its own at
                                                     all, separate from whether the data itself is fine right now. */}
                                                 {sched === "manual" && (
-                                                  <span className="nx-chip-hint" title="Only snapshots when started by hand">
+                                                  <span
+                                                    className="nx-chip-hint"
+                                                    title="Only snapshots when started by hand"
+                                                  >
                                                     {"⚠"}
                                                   </span>
                                                 )}
@@ -1111,7 +1163,9 @@ export function Snapshots() {
                                                   <DateTimeText
                                                     value={verifyInfo.date.finishedAt}
                                                     ago
-                                                    title={verifyInfo.badge ? verifyTip(verifyInfo.date) : verifyInfo.title}
+                                                    title={
+                                                      verifyInfo.badge ? verifyTip(verifyInfo.date) : verifyInfo.title
+                                                    }
                                                   />
                                                   {verifyInfo.badge && (
                                                     <FromLink
@@ -1132,12 +1186,14 @@ export function Snapshots() {
                                                 status={s}
                                                 source={g.source}
                                                 repoID={repo.repoId}
-                                                repoName={repo.displayName || repo.repoId}
+                                                repoName={repoLabel(repo)}
                                                 base2={base2}
                                                 onStart={(src, id) => act(startSnapshot(src, id), "Not started: ")}
                                                 onCancel={(src, id) => act(cancelSnapshot(src, id), "Not cancelled: ")}
                                                 onVerify={(status, repoID) => setVerifying([{ status, repoID }])}
-                                                onDelete={(source, repoId, repoName) => setRemovingTarget({ source, repoId, repoName })}
+                                                onDelete={(source, repoId, repoName) =>
+                                                  setRemovingTarget({ source, repoId, repoName })
+                                                }
                                                 verifyRunning={(verified[s.lastSnapshot?.id]?.running?.length ?? 0) > 0}
                                               />
                                             </td>
@@ -1177,9 +1233,7 @@ export function Snapshots() {
           onSaved={state.refresh}
         />
       )}
-      {deleting && (
-        <DeleteSourceDialog group={deleting} onClose={() => setDeleting(null)} onSaved={state.refresh} />
-      )}
+      {deleting && <DeleteSourceDialog group={deleting} onClose={() => setDeleting(null)} onSaved={state.refresh} />}
       {removingTarget && (
         <RemoveTargetDialog
           source={removingTarget.source}

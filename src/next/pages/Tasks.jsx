@@ -427,8 +427,8 @@ function TaskHistory({ sources, repos, repoName }) {
           {t.groupCount > 1 && (
             <span className="nx-muted small" data-testid="task-group-subtext">
               {" "}
-              · checked every ~10 min since <DateTimeText value={t.firstStartTime} /> · {t.groupCount} checks
-              collapsed into this row
+              · checked every ~10 min since <DateTimeText value={t.firstStartTime} /> · {t.groupCount} checks collapsed
+              into this row
             </span>
           )}
         </span>

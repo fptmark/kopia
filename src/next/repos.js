@@ -10,8 +10,19 @@ export const loadRepos = () => api.get("/api/v1/repos").then((r) => r.data.repos
 export function useRepoNames() {
   const state = useLoad(loadRepos, [], { refreshMs: 30000 });
   const repos = state.data ?? [];
-  const repoName = (id) => repos.find((r) => r.id === id)?.displayName || id;
+  const repoName = (id) => repoNameIn(repos, id);
   return { repos, repoName };
+}
+
+/** What to call a repo: its display name, else its id. Takes a registry entry ({id, displayName}) or a source's
+ * assignment ({repoId, displayName}). Every place that shows a repo's name goes through this. */
+export const repoLabel = (r) => r.displayName || r.id || r.repoId;
+
+/** The label of the repo with this id in a registry list; the bare id if the list lacks it (not yet loaded,
+ * or since removed). */
+export function repoNameIn(repos, id) {
+  const r = repos?.find((x) => (x.id ?? x.repoId) === id);
+  return r ? repoLabel(r) : id;
 }
 
 /** Registers an already-existing repository.config and connects it. Never creates new storage. */
@@ -33,7 +44,9 @@ export const updateRepo = (id, displayName) =>
  * Azure than for a local disk or LAN NAS -- see loadRepos' effectiveStallTimeoutSeconds).
  */
 export const updateRepoStallTimeout = (id, displayName, seconds) =>
-  api.patch(`/api/v1/repos/${encodeURIComponent(id)}`, { displayName, stallTimeoutSeconds: seconds }).then((r) => r.data);
+  api
+    .patch(`/api/v1/repos/${encodeURIComponent(id)}`, { displayName, stallTimeoutSeconds: seconds })
+    .then((r) => r.data);
 
 /** True if a repository already exists in the given storage, false if it's not yet initialized. */
 export const checkRepoExists = (storage) =>
@@ -54,4 +67,5 @@ export const createTarget = (req) => api.post("/api/v1/repos/create", req).then(
 /** Creates the S3 bucket described by config, so the Add Target dialog can provision brand-new
  * storage without leaving Kopia's UI. Succeeds if the bucket already exists and is owned by these
  * credentials. */
-export const createS3Bucket = (config) => api.post("/api/v1/repo/s3/bucket", { storage: { type: "s3", config } }).then((r) => r.data);
+export const createS3Bucket = (config) =>
+  api.post("/api/v1/repo/s3/bucket", { storage: { type: "s3", config } }).then((r) => r.data);

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { useLoad } from "../hooks";
-import { loadRepos } from "../repos";
+import { loadRepos, repoNameIn } from "../repos";
 import { loadExclusions } from "../exclusions";
 import { SetsBadges } from "../policy/SetsBadges";
 import { rulesBucket, setSections } from "../policy/summary";
@@ -101,9 +101,7 @@ export function TemplateTree() {
                       assigned.map((r) => (
                         <tr key={r.repoId} data-testid="template-pair">
                           <td className="nx-tree-child">
-                            <Link to={policyEditorURL(source, undefined, r.repoId)}>
-                              {repos.find((x) => x.id === r.repoId)?.displayName || r.repoId}
-                            </Link>
+                            <Link to={policyEditorURL(source, undefined, r.repoId)}>{repoNameIn(repos, r.repoId)}</Link>
                           </td>
                           <td className="nx-muted">
                             {generated.has(r.repoId + " " + source.path)

@@ -5,14 +5,12 @@ import { api, errorMessage } from "../api";
 import { useLoad } from "../hooks";
 import { cleanPolicy, setPath } from "../policy/helpers";
 import { PolicyFields } from "../policy/PolicyFields";
-import { loadRepos } from "../repos";
+import { loadRepos, repoNameIn } from "../repos";
 import { repoPath } from "../repository";
 import { loadTemplate, propagateTemplate, saveTemplate } from "../templates";
 import { ConfirmDialog, Loaded, Notice, Page, PathText } from "../ui";
 
 const TITLES = { global: "Global template", source: "Source template", target: "Target template" };
-
-const repoName = (repos, id) => repos?.find((r) => r.id === id)?.displayName || id;
 
 function describe(level, key, repos) {
   const what =
@@ -20,7 +18,7 @@ function describe(level, key, repos) {
       ? "Applies to every source on every target."
       : level === "source"
         ? `Applies to ${key} on every target.`
-        : `Applies to every source on ${repoName(repos, key)}.`;
+        : `Applies to every source on ${repoNameIn(repos, key)}.`;
   return what + " A target template beats a source template, which beats the global one.";
 }
 
@@ -33,7 +31,7 @@ function Results({ results, repos, onClose }) {
         {results.length === 0 && "Nothing to update."}
         {results.map((r) => (
           <div key={r.repoId + " " + r.source}>
-            <PathText>{r.source}</PathText> on {repoName(repos, r.repoId)}:{" "}
+            <PathText>{r.source}</PathText> on {repoNameIn(repos, r.repoId)}:{" "}
             {r.rulesError || r.policyError
               ? "failed -- " + [...new Set([r.rulesError, r.policyError].filter(Boolean))].join("; ")
               : "updated"}
@@ -160,7 +158,7 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
             <ul>
               {targets.map((t) => (
                 <li key={t.repoId + " " + t.source}>
-                  <PathText>{t.source}</PathText> on {repoName(repos, t.repoId)}
+                  <PathText>{t.source}</PathText> on {repoNameIn(repos, t.repoId)}
                 </li>
               ))}
             </ul>

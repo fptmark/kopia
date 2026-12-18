@@ -157,142 +157,142 @@ export function Task({ taskID }) {
         const matrixRows = categories.length > 0 ? ["Files", "Bytes"].map((kind) => ({ kind })) : [];
 
         return (
-        <Page
-          title={`${task.kind}: ${task.description}`}
-          trail={[{ label: "Tasks", to: "/tasks" }]}
-          crumb="Details"
-          actions={
-            <>
-              {made.data && (
-                <Button as={Link} variant="secondary" {...made.data}>
-                  View snapshot
-                </Button>
-              )}
-              {isRunning(task) && (
-                <Button variant="danger" onClick={() => cancelTask(task.id)}>
-                  Stop
-                </Button>
-              )}
-            </>
-          }
-        >
-          <Summary task={task} />
-          {errors.length > 0 && (
-            <Notice kind={unignored.length ? "warning" : "info"}>
-              <span className="nx-inline">
-                <span data-testid="failed-files-summary">
-                  {unignored.length > 0 && (
-                    <>
-                      {formatCount(unignored.length)} {unignored.length === 1 ? "file" : "files"} could not be backed
-                      up.
-                    </>
-                  )}
-                  {errors.length - unignored.length > 0 && (
-                    <span className={unignored.length ? "nx-muted" : undefined}>
-                      {unignored.length > 0 ? " " : ""}
-                      {formatCount(errors.length - unignored.length)} ignored.
-                    </span>
-                  )}
+          <Page
+            title={`${task.kind}: ${task.description}`}
+            trail={[{ label: "Tasks", to: "/tasks" }]}
+            crumb="Details"
+            actions={
+              <>
+                {made.data && (
+                  <Button as={Link} variant="secondary" {...made.data}>
+                    View snapshot
+                  </Button>
+                )}
+                {isRunning(task) && (
+                  <Button variant="danger" onClick={() => cancelTask(task.id)}>
+                    Stop
+                  </Button>
+                )}
+              </>
+            }
+          >
+            <Summary task={task} />
+            {errors.length > 0 && (
+              <Notice kind={unignored.length ? "warning" : "info"}>
+                <span className="nx-inline">
+                  <span data-testid="failed-files-summary">
+                    {unignored.length > 0 && (
+                      <>
+                        {formatCount(unignored.length)} {unignored.length === 1 ? "file" : "files"} could not be backed
+                        up.
+                      </>
+                    )}
+                    {errors.length - unignored.length > 0 && (
+                      <span className={unignored.length ? "nx-muted" : undefined}>
+                        {unignored.length > 0 ? " " : ""}
+                        {formatCount(errors.length - unignored.length)} ignored.
+                      </span>
+                    )}
+                  </span>
+                  <Button size="sm" variant="primary" data-testid="show-failed-files" onClick={() => setOpen(true)}>
+                    Show details
+                  </Button>
                 </span>
-                <Button size="sm" variant="primary" data-testid="show-failed-files" onClick={() => setOpen(true)}>
-                  Show details
-                </Button>
-              </span>
-            </Notice>
-          )}
-          <Panel>
-            <Stats>
-              <Stat label="Started" value={<DateTimeText long value={task.startTime} />} />
-              <Stat
-                label="Finished"
-                value={task.endTime ? <DateTimeText long value={task.endTime} /> : "still running"}
-              />
-              <Stat label="Took" value={taskDuration(task)} />
-              {snapshot && (
-                <>
-                  <Stat label="Size" value={<SizeText bytes={snapshot.summary?.size} />} />
-                  {snapshot.previousId && (
-                    <>
-                      <Stat label="Files Added" value={n(diff.data?.added)} />
-                      <Stat label="Modified" value={n(diff.data?.modified)} />
-                      <Stat label="Deleted" value={n(diff.data?.removed)} />
-                    </>
-                  )}
-                </>
-              )}
-            </Stats>
-          </Panel>
-          {matrixRows.length > 0 && (
-            <DataTable
-              label="counters"
-              data={matrixRows}
-              getRowId={(r) => r.kind}
-              footer={false}
-              columns={[
-                { id: "kind", header: "", accessor: (r) => r.kind },
-                ...categories.map((cat) => ({
-                  id: cat,
-                  header: cat,
-                  align: "end",
-                  accessor: (r) => byCategory.get(cat)?.[r.kind]?.value ?? -1,
-                  cell: (r) => {
-                    const c = byCategory.get(cat)?.[r.kind];
-                    return c ? (
-                      r.kind === "Bytes" ? (
-                        <SizeText bytes={c.value} />
-                      ) : (
-                        formatCount(c.value)
-                      )
-                    ) : (
-                      <span className="nx-muted">—</span>
-                    );
-                  },
-                })),
-              ]}
-            />
-          )}
-          {other.length > 0 && (
-            <DataTable
-              label="other counters"
-              data={other}
-              getRowId={(r) => r.name}
-              footer={false}
-              columns={[
-                { id: "name", header: "Counter", accessor: (r) => r.name },
-                {
-                  id: "value",
-                  header: "Value",
-                  align: "end",
-                  accessor: (r) => r.value,
-                  cell: (r) => (r.units === "bytes" ? <SizeText bytes={r.value} /> : formatCount(r.value)),
-                },
-              ]}
-            />
-          )}
-          {showLog ? (
-            <Panel title="Log">
-              <Loaded state={logs}>{(l) => <LogView logs={l} />}</Loaded>
+              </Notice>
+            )}
+            <Panel>
+              <Stats>
+                <Stat label="Started" value={<DateTimeText long value={task.startTime} />} />
+                <Stat
+                  label="Finished"
+                  value={task.endTime ? <DateTimeText long value={task.endTime} /> : "still running"}
+                />
+                <Stat label="Took" value={taskDuration(task)} />
+                {snapshot && (
+                  <>
+                    <Stat label="Size" value={<SizeText bytes={snapshot.summary?.size} />} />
+                    {snapshot.previousId && (
+                      <>
+                        <Stat label="Files Added" value={n(diff.data?.added)} />
+                        <Stat label="Modified" value={n(diff.data?.modified)} />
+                        <Stat label="Deleted" value={n(diff.data?.removed)} />
+                      </>
+                    )}
+                  </>
+                )}
+              </Stats>
             </Panel>
-          ) : (
-            <Button variant="link" className="nx-link-button" onClick={() => setShowLog(true)}>
-              Show log
-            </Button>
-          )}
-          {open && (
-            <FailedFilesDialog
-              summ={{
-                numFailed: unignored.length,
-                ignored: errors.length - unignored.length,
-                errors,
-                source: failed.source,
-                userName: failed.userName,
-                host: failed.host,
-                taskId: id,
-              }}
-              onClose={() => setOpen(false)}
-            />
-          )}
-        </Page>
+            {matrixRows.length > 0 && (
+              <DataTable
+                label="counters"
+                data={matrixRows}
+                getRowId={(r) => r.kind}
+                footer={false}
+                columns={[
+                  { id: "kind", header: "", accessor: (r) => r.kind },
+                  ...categories.map((cat) => ({
+                    id: cat,
+                    header: cat,
+                    align: "end",
+                    accessor: (r) => byCategory.get(cat)?.[r.kind]?.value ?? -1,
+                    cell: (r) => {
+                      const c = byCategory.get(cat)?.[r.kind];
+                      return c ? (
+                        r.kind === "Bytes" ? (
+                          <SizeText bytes={c.value} />
+                        ) : (
+                          formatCount(c.value)
+                        )
+                      ) : (
+                        <span className="nx-muted">—</span>
+                      );
+                    },
+                  })),
+                ]}
+              />
+            )}
+            {other.length > 0 && (
+              <DataTable
+                label="other counters"
+                data={other}
+                getRowId={(r) => r.name}
+                footer={false}
+                columns={[
+                  { id: "name", header: "Counter", accessor: (r) => r.name },
+                  {
+                    id: "value",
+                    header: "Value",
+                    align: "end",
+                    accessor: (r) => r.value,
+                    cell: (r) => (r.units === "bytes" ? <SizeText bytes={r.value} /> : formatCount(r.value)),
+                  },
+                ]}
+              />
+            )}
+            {showLog ? (
+              <Panel title="Log">
+                <Loaded state={logs}>{(l) => <LogView logs={l} />}</Loaded>
+              </Panel>
+            ) : (
+              <Button variant="link" className="nx-link-button" onClick={() => setShowLog(true)}>
+                Show log
+              </Button>
+            )}
+            {open && (
+              <FailedFilesDialog
+                summ={{
+                  numFailed: unignored.length,
+                  ignored: errors.length - unignored.length,
+                  errors,
+                  source: failed.source,
+                  userName: failed.userName,
+                  host: failed.host,
+                  taskId: id,
+                }}
+                onClose={() => setOpen(false)}
+              />
+            )}
+          </Page>
         );
       }}
     </Loaded>

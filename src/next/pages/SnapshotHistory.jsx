@@ -7,7 +7,7 @@ import { errorMessage } from "../api";
 import { snapshotBrowse } from "../browse";
 import { formatDate, formatSizeChange } from "../format";
 import { useLoad } from "../hooks";
-import { loadRepos } from "../repos";
+import { loadRepos, repoNameIn } from "../repos";
 import {
   deleteSnapshots,
   editSnapshots,
@@ -69,7 +69,7 @@ export function SnapshotHistory() {
   // never ambiguous for a source assigned to more than one.
   const repoID = useMemo(() => new URLSearchParams(location.search).get("repo") || undefined, [location.search]);
   const repos = useLoad(loadRepos, [], { enabled: !!repoID });
-  const targetName = repoID ? repos.data?.find((r) => r.id === repoID)?.displayName || repoID : undefined;
+  const targetName = repoID ? repoNameIn(repos.data, repoID) : undefined;
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState({});
   const [message, setMessage] = useState(null);

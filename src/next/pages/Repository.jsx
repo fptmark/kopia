@@ -21,7 +21,7 @@ import {
   repoFacts,
   setRepoDescription,
 } from "../repository";
-import { loadRepos, removeRepo, updateRepo, updateRepoStallTimeout } from "../repos";
+import { loadRepos, removeRepo, repoLabel, updateRepo, updateRepoStallTimeout } from "../repos";
 import { templateURL } from "../templates";
 import {
   AddTargetDialog,
@@ -256,7 +256,9 @@ function HealthDetail({ health, repoID }) {
 
   return (
     <div data-testid="repo-health-detail">
-      <div className="fw-semibold">{s === "failing" ? "Problems found" : s === "ok" ? "Healthy" : "Not checked yet"}</div>
+      <div className="fw-semibold">
+        {s === "failing" ? "Problems found" : s === "ok" ? "Healthy" : "Not checked yet"}
+      </div>
       {(s === "ok" || s === "failing") && status.since && (
         <div className="nx-muted nx-health-since">since {formatDateTime(status.since)}</div>
       )}
@@ -359,7 +361,10 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
     setStallTimeoutBusy(true);
     updateRepoStallTimeout(repo.id, repo.displayName, seconds)
       .then(() => {
-        setMessage({ kind: "success", text: seconds === 0 ? "Back to the default for this storage type." : "Stall timeout saved." });
+        setMessage({
+          kind: "success",
+          text: seconds === 0 ? "Back to the default for this storage type." : "Stall timeout saved.",
+        });
         setStallTimeoutDraft(null);
         onUpdated();
       })
@@ -379,7 +384,8 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
   // "Pending delete" is kopia's own number: real, verified garbage its last full maintenance run found in
   // storage, held back only by the safety-age window -- not something approximated here from two
   // separately-stale reads. Nothing to show until a full run has actually reported one.
-  const pendingNeverRecorded = !pendingDelete.data?.computedAt || pendingDelete.data.computedAt.startsWith("0001-01-01");
+  const pendingNeverRecorded =
+    !pendingDelete.data?.computedAt || pendingDelete.data.computedAt.startsWith("0001-01-01");
   const pendingBytes = pendingNeverRecorded ? undefined : pendingDelete.data?.bytes;
   // What's left over once live content, content already marked deleted in the index but not yet reclaimed by
   // a blob rewrite (content-stats' own pendingDeletionBytes), and kopia's last-reported, maintenance-verified
@@ -400,7 +406,11 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
   const rescanTitle = "Rescan storage for the real size on disk (lists every blob -- can take a while)";
   // How stale each size is -- shown as plain text under the number itself, the same way for all three; no
   // hover, nothing hidden behind it.
-  const diskAge = storageUsage.data?.running ? "scanning…" : neverScanned ? "not yet scanned" : formatAgo(storageUsage.data.computedAt);
+  const diskAge = storageUsage.data?.running
+    ? "scanning…"
+    : neverScanned
+      ? "not yet scanned"
+      : formatAgo(storageUsage.data.computedAt);
   const snapshotAge = stats.data?.computedAt ? formatAgo(stats.data.computedAt) : "";
   const pendingAge = pendingNeverRecorded ? "no full run yet" : formatAgo(pendingDelete.data.computedAt);
 
@@ -427,7 +437,9 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
       <tr data-testid="repository-row">
         <td>
           <TargetName repo={repo} onUpdated={onUpdated} />
-          <div className="nx-muted" style={{ fontSize: "0.82rem" }}>{repo.configFile}</div>
+          <div className="nx-muted" style={{ fontSize: "0.82rem" }}>
+            {repo.configFile}
+          </div>
         </td>
         <td>
           <span className="nx-badge error" data-testid="repo-health-badge">
@@ -487,15 +499,21 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
             )}
             <SizeText bytes={sizeOnDisk} title={undefined} data-testid="size-on-disk" />
           </div>
-          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{diskAge}</div>
+          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
+            {diskAge}
+          </div>
         </td>
         <td className="end">
           <SizeText bytes={stats.data?.totalBytes} title={undefined} />
-          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{snapshotAge}</div>
+          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
+            {snapshotAge}
+          </div>
         </td>
         <td className="end">
           <SizeText bytes={pendingBytes} title={undefined} />
-          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>{pendingAge}</div>
+          <div className="nx-muted" style={{ fontSize: "0.78rem" }}>
+            {pendingAge}
+          </div>
         </td>
         <td className="end" onClick={(e) => e.stopPropagation()}>
           <div className="nx-actions-row">
@@ -655,7 +673,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
  * same pattern as that dialog. Only offered for a connected target (see TargetRow) -- deleting its data
  * needs a live storage connection, so a disconnected target keeps the plain unregister-only Remove. */
 function DeleteRepoDialog({ repo, onClose, onRemoved }) {
-  const name = repo.displayName || repo.id;
+  const name = repoLabel(repo);
 
   return (
     <TypedKeepDeleteDialog
@@ -670,9 +688,9 @@ function DeleteRepoDialog({ repo, onClose, onRemoved }) {
       onKeep={() => removeRepo(repo.id, false).then(onRemoved)}
       onDelete={() => removeRepo(repo.id, true).then(onRemoved)}
     >
-      Unregisters {name} from this server. Every source assigned to it stops backing up here. Keep what has already
-      been stored there, or delete all of it outright -- this immediately deletes every source's data in {name}, not
-      just one, and can't be undone.
+      Unregisters {name} from this server. Every source assigned to it stops backing up here. Keep what has already been
+      stored there, or delete all of it outright -- this immediately deletes every source's data in {name}, not just
+      one, and can't be undone.
     </TypedKeepDeleteDialog>
   );
 }
@@ -797,7 +815,7 @@ export function Repository() {
         onCancel={() => setRemoveTarget(null)}
         onConfirm={confirmRemove}
       >
-        Unregisters {removeTarget?.displayName || removeTarget?.id} from this server. Nothing stored is deleted.
+        Unregisters {removeTarget && repoLabel(removeTarget)} from this server. Nothing stored is deleted.
       </ConfirmDialog>
 
       {deleteTarget && (
