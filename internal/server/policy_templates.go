@@ -251,6 +251,11 @@ func (s *Server) syncSTPolicyFields(ctx context.Context, rep repo.Repository, so
 	var touched []string
 
 	for path := range affected {
+		// ignore patterns belong to Backup Rules, which have their own generate/propagate
+		if path == "files.ignore" {
+			continue
+		}
+
 		concrete := policyFieldByPath(pol, path)
 		if !concrete.IsValid() {
 			continue

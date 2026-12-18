@@ -449,7 +449,8 @@ func (s *Server) restoreRule(id string) (rules.Rule, bool, error) {
 
 	source, repoID := target.Source, target.RepoID
 
-	if repoID != "" && !s.repoAssignedToSource(repoID, source) {
+	// no source with a repo id is that repo's Target template, which has no assignment to check
+	if repoID != "" && source != "" && !s.repoAssignedToSource(repoID, source) {
 		repoID = ""
 	}
 
