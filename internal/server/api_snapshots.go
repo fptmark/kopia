@@ -34,6 +34,11 @@ func handleListSnapshots(ctx context.Context, rc requestContext) (any, *apiError
 
 	resp := &serverapi.SnapshotsResponse{
 		Snapshots: []*serverapi.Snapshot{},
+		Checks:    []*serverapi.SnapshotCheck{},
+	}
+
+	if srv, ok := rc.srv.(*Server); ok {
+		resp.Checks = srv.snapshotChecks(ctx, rc.repoID, si, manifests)
 	}
 
 	pol, _, _, err := policy.GetEffectivePolicy(ctx, rc.rep, si)

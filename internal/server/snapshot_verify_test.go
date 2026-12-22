@@ -419,7 +419,8 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 		return got
 	}
 
-	// no policy set (inherits "", off): nothing happens, whatever the outcome of the snapshot
+	// explicitly off: nothing happens, whatever the outcome of the snapshot
+	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyOff, 0)
 	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
 	idle()
 	require.Empty(t, recorded())
@@ -578,4 +579,21 @@ func TestVerifiedCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T) {
 	require.Contains(t, c.Detail, "/Users/mark")
 	require.Zero(t, c.VerificationID, "no single source to link to with two failing")
 	require.Len(t, c.Sources, 2)
+}
+
+// With no verify configured at all, a saved snapshot still gets the small automatic spot check -- a sample, not
+// the new-data read-back -- so every source and target is checked without anyone setting anything.
+func TestNothingConfiguredStillSpotChecksTheSnapshot(t *testing.T) {
+	ctx, env, m := manyFilesEnv(t)
+	s, h, _ := newHistoryServer(t)
+	installTestRepo(s, env.Repository)
+
+	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
+	require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+
+	got, err := h.LatestVerifications([]string{string(m.ID)})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, taskstore.VerifyModeSample, got[0].Mode)
+	require.True(t, got[0].OK)
 }

@@ -57,21 +57,21 @@ type PendingDeleteResponse struct {
 }
 
 type StatusResponse struct {
-	Connected                  bool           `json:"connected"`
-	ConfigFile                 string         `json:"configFile,omitempty"`
-	FormatVersion              format.Version `json:"formatVersion,omitempty"`
-	Hash                       string         `json:"hash,omitempty"`
-	Encryption                 string         `json:"encryption,omitempty"`
-	ECC                        string         `json:"ecc,omitempty"`
-	ECCOverheadPercent         int            `json:"eccOverheadPercent,omitempty"`
-	Splitter                   string         `json:"splitter,omitempty"`
-	MaxPackSize                int            `json:"maxPackSize,omitempty"`
-	Storage                    string         `json:"storage,omitempty"`
+	Connected          bool           `json:"connected"`
+	ConfigFile         string         `json:"configFile,omitempty"`
+	FormatVersion      format.Version `json:"formatVersion,omitempty"`
+	Hash               string         `json:"hash,omitempty"`
+	Encryption         string         `json:"encryption,omitempty"`
+	ECC                string         `json:"ecc,omitempty"`
+	ECCOverheadPercent int            `json:"eccOverheadPercent,omitempty"`
+	Splitter           string         `json:"splitter,omitempty"`
+	MaxPackSize        int            `json:"maxPackSize,omitempty"`
+	Storage            string         `json:"storage,omitempty"`
 	// StorageLocation is a short, human-readable rendering of where Storage actually points -- a
 	// filesystem path, a bucket, an sftp/webdav address -- for display, never parsed back.
-	StorageLocation            string         `json:"storageLocation,omitempty"`
-	APIServerURL               string         `json:"apiServerURL,omitempty"`
-	SupportsContentCompression bool           `json:"supportsContentCompression"`
+	StorageLocation            string `json:"storageLocation,omitempty"`
+	APIServerURL               string `json:"apiServerURL,omitempty"`
+	SupportsContentCompression bool   `json:"supportsContentCompression"`
 
 	repo.ClientOptions
 
@@ -353,11 +353,23 @@ type Snapshot struct {
 	Pins             []string             `json:"pins"`
 }
 
+// SnapshotCheck says a snapshot was found still identical to its source: how many times, and when.
+type SnapshotCheck struct {
+	SnapshotID   manifest.ID `json:"snapshotId"`
+	RootID       string      `json:"rootId"`
+	FirstChecked time.Time   `json:"firstChecked"`
+	LastChecked  time.Time   `json:"lastChecked"`
+	Checks       int         `json:"checks"`
+}
+
 // SnapshotsResponse contains a list of snapshots.
 type SnapshotsResponse struct {
-	Snapshots       []*Snapshot `json:"snapshots"`
-	UnfilteredCount int         `json:"unfilteredCount"`
-	UniqueCount     int         `json:"uniqueCount"`
+	Snapshots []*Snapshot `json:"snapshots"`
+	// Checks are runs that found the source unchanged since a listed snapshot: nothing new was saved, so each
+	// is kept against the snapshot it vouches for.
+	Checks          []*SnapshotCheck `json:"checks"`
+	UnfilteredCount int              `json:"unfilteredCount"`
+	UniqueCount     int              `json:"uniqueCount"`
 }
 
 // SnapshotStorageStat describes how much data one snapshot added to the repository.

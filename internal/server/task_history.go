@@ -5,7 +5,10 @@ import (
 	"time"
 
 	"github.com/kopia/kopia/internal/clock"
+	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/taskstore"
+	"github.com/kopia/kopia/notification/notifydata"
+	"github.com/kopia/kopia/repo/manifest"
 	"github.com/kopia/kopia/snapshot"
 )
 
@@ -37,6 +40,19 @@ func (s *Server) recordSnapshotResult(ctx context.Context, taskID string, src sn
 
 	if err := h.RecordSnapshotResult(taskID, res); err != nil {
 		userLog(ctx).Errorf("unable to record the result of snapshot task %v: %v", taskID, err)
+	}
+}
+
+// recordUnchangedCheck notes, against the snapshot a run proved identical, that it was checked again and found
+// unchanged -- one row per snapshot however many runs repeat it (see taskstore.RecordUnchangedCheck).
+func (s *Server) recordUnchangedCheck(ctx context.Context, repoID string, src snapshot.SourceInfo, r *notifydata.ManifestWithError) {
+	h := s.options.TaskHistory
+	if h == nil || !r.Unchanged || r.Previous == nil || r.Error != "" {
+		return
+	}
+
+	if err := h.RecordUnchangedCheck(repoID, src.String(), string(r.Previous.ID), r.Previous.RootObjectID().String(), clock.Now()); err != nil {
+		userLog(ctx).Errorf("unable to record the unchanged check of %v in %v: %v", src, repoID, err)
 	}
 }
 
@@ -88,4 +104,47 @@ func (s *Server) maintainTaskHistory(ctx context.Context) {
 			run()
 		}
 	}
+}
+
+// snapshotChecks returns the unchanged checks recorded for src whose snapshot is among manifests, and forgets
+// the rest (their snapshots were removed by retention or by hand).
+func (s *Server) snapshotChecks(ctx context.Context, repoID string, src snapshot.SourceInfo, manifests []*snapshot.Manifest) []*serverapi.SnapshotCheck {
+	out := []*serverapi.SnapshotCheck{}
+
+	h := s.options.TaskHistory
+	if h == nil {
+		return out
+	}
+
+	if repoID == "" {
+		repoID = LegacyRepoID
+	}
+
+	checks, err := h.SnapshotChecks(repoID, src.String())
+	if err != nil {
+		userLog(ctx).Errorf("unable to read the unchanged checks of %v: %v", src, err)
+		return out
+	}
+
+	keep := map[string]bool{}
+	for _, m := range manifests {
+		keep[string(m.ID)] = true
+	}
+
+	for _, c := range checks {
+		if keep[c.SnapshotID] {
+			out = append(out, &serverapi.SnapshotCheck{
+				SnapshotID: manifest.ID(c.SnapshotID), RootID: c.RootID,
+				FirstChecked: c.FirstChecked, LastChecked: c.LastChecked, Checks: c.Checks,
+			})
+		}
+	}
+
+	if len(out) != len(checks) {
+		if err := h.KeepSnapshotChecks(repoID, src.String(), keep); err != nil {
+			userLog(ctx).Errorf("unable to forget the checks of removed snapshots of %v: %v", src, err)
+		}
+	}
+
+	return out
 }

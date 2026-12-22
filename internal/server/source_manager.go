@@ -371,19 +371,22 @@ func (s *sourceManager) snapshotInternal(ctx context.Context, ctrl uitask.Contro
 
 		result.Manifest = *manifest
 
-		ignoreIdenticalSnapshot := policyTree.EffectivePolicy().RetentionPolicy.IgnoreIdenticalSnapshots.OrDefault(false)
-		if ignoreIdenticalSnapshot && len(manifestsSinceLastCompleteSnapshot) > 0 {
-			if manifestsSinceLastCompleteSnapshot[0].RootObjectID() == manifest.RootObjectID() {
-				userLog(ctx).Debug("Not saving snapshot because no files have been changed since previous snapshot")
+		// A run that finds the same root hash as the previous complete snapshot has nothing new to keep: saving it
+		// would only add an identical snapshot (and use up a retention slot). The run is still recorded, as an
+		// unchanged check of that snapshot (see Server.recordUnchangedCheck).
+		if manifest.IncompleteReason == "" && len(manifestsSinceLastCompleteSnapshot) > 0 &&
+			manifestsSinceLastCompleteSnapshot[0].RootObjectID() == manifest.RootObjectID() {
+			userLog(ctx).Debug("Not saving snapshot because no files have been changed since previous snapshot")
 
-				// flag this for the UI -- without it, a skipped snapshot looks identical to a saved one in
-				// the task history (see splitCounters/taskWhat on the GUI side).
-				counters := prog.p.UITaskCounters(true)
-				counters["No changes"] = uitask.NoticeCounter(1)
-				ctrl.ReportCounters(counters)
+			// flag this for the UI -- without it, a skipped snapshot looks identical to a saved one in
+			// the task history (see splitCounters/taskWhat on the GUI side).
+			counters := prog.p.UITaskCounters(true)
+			counters["No changes"] = uitask.NoticeCounter(1)
+			ctrl.ReportCounters(counters)
 
-				return nil
-			}
+			result.Unchanged = true
+
+			return nil
 		}
 
 		snapshotID, err := snapshot.SaveSnapshot(ctx, w, manifest)

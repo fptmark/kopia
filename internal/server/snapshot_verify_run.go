@@ -412,7 +412,12 @@ func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Reposito
 		mode = taskstore.VerifyModeFull
 	case policy.AfterSnapshotVerifySample:
 		mode, percent = taskstore.VerifyModeSample, sp.EffectiveAfterSnapshotVerifyPercent()
-	default: // "" (inherited default is off) or AfterSnapshotVerifyOff
+	case "":
+		// Nothing configured: spot-check a small fixed amount of the snapshot's data -- the same few MB however
+		// big the source is -- so every source gets a continuous integrity check without a setting to tune. A
+		// scheduled Verify is how someone wants more.
+		mode, percent = taskstore.VerifyModeSample, spotCheckPercent(m)
+	default: // AfterSnapshotVerifyOff: explicitly opted out
 		return
 	}
 
@@ -420,4 +425,18 @@ func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Reposito
 	cp := *m
 
 	s.startSnapshotVerify(ctx, id, rep, &cp, mode, percent)
+}
+
+// spotCheckBytes is how much of a snapshot's data the automatic spot check reads back per run.
+const spotCheckBytes = 5 << 20
+
+// spotCheckPercent is the sample percent whose expected read is about spotCheckBytes of m's data: the sample
+// picks files at random, so the expected bytes read is that share of the snapshot's total size. A snapshot
+// smaller than the budget is read in full.
+func spotCheckPercent(m *snapshot.Manifest) float64 {
+	if m == nil || m.RootEntry == nil || m.RootEntry.DirSummary == nil || m.RootEntry.DirSummary.TotalFileSize <= spotCheckBytes {
+		return 100
+	}
+
+	return 100 * float64(spotCheckBytes) / float64(m.RootEntry.DirSummary.TotalFileSize)
 }

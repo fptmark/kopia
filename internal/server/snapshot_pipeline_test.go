@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"github.com/kopia/kopia/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -64,7 +66,8 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testi
 		return ids
 	}
 
-	// no policy set: the snapshot is saved, nothing is verified
+	// explicitly off: the snapshot is saved, nothing is verified
+	setAfterSnapshotVerify(t, env, src, policy.AfterSnapshotVerifyOff, 0)
 	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
 	idle()
 
@@ -118,8 +121,8 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testi
 	require.Equal(t, taskstore.VerifyModeSample, got[len(got)-1].Mode)
 }
 
-// A snapshot that finds nothing changed, with the "skip identical snapshots" policy on, must not save a new
-// manifest -- and the task recording that run must say so, or the Tasks page shows it exactly like a snapshot
+// A snapshot that finds nothing changed must not save a new manifest (whatever the policy says -- the old
+// "skip identical snapshots" setting is gone and ignored) -- and the task recording that run must say so, or the Tasks page shows it exactly like a snapshot
 // that really did save one.
 func TestIdenticalSnapshotIsSkippedAndFlaggedNoChanges(t *testing.T) {
 	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
@@ -134,8 +137,9 @@ func TestIdenticalSnapshotIsSkippedAndFlaggedNoChanges(t *testing.T) {
 	src := snapshot.SourceInfo{Host: env.Repository.ClientOptions().Hostname, UserName: env.Repository.ClientOptions().Username, Path: dir}
 	sm := newSourceManager(src, s, LegacyRepoID, env.Repository)
 
+	// a stored policy that still says "keep identical snapshots" must make no difference
 	require.NoError(t, policy.SetPolicy(ctx, env.RepositoryWriter, src, &policy.Policy{
-		RetentionPolicy: policy.RetentionPolicy{IgnoreIdenticalSnapshots: policy.NewOptionalBool(true)},
+		RetentionPolicy: policy.RetentionPolicy{IgnoreIdenticalSnapshots: policy.NewOptionalBool(false)},
 	}))
 	require.NoError(t, env.RepositoryWriter.Flush(ctx))
 
@@ -176,6 +180,35 @@ func TestIdenticalSnapshotIsSkippedAndFlaggedNoChanges(t *testing.T) {
 	task := lastSnapshotTask()
 	require.Contains(t, task.Counters, "No changes")
 	require.Equal(t, int64(1), task.Counters["No changes"].Value)
+
+	// ...and the run is kept against the snapshot it proved identical, once however often it repeats.
+	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
+	require.Len(t, snapshotIDs(), 1)
+
+	checks := s.snapshotChecks(ctx, LegacyRepoID, src, mustLoad(t, ctx, env, src))
+	require.Len(t, checks, 1)
+	require.Equal(t, snapshotIDs()[0], string(checks[0].SnapshotID))
+	require.Equal(t, 2, checks[0].Checks)
+}
+
+func mustLoad(t *testing.T, ctx context.Context, env *repotesting.Environment, src snapshot.SourceInfo) []*snapshot.Manifest {
+	t.Helper()
+
+	ms, err := snapshot.ListSnapshots(ctx, env.Repository, src)
+	require.NoError(t, err)
+
+	return ms
+}
+
+// A source too small for the spot-check budget is read in full; a big one gets the same few MB however large.
+func TestSpotCheckPercentKeepsTheReadAboutTheSameSize(t *testing.T) {
+	sized := func(n int64) *snapshot.Manifest {
+		return &snapshot.Manifest{RootEntry: &snapshot.DirEntry{DirSummary: &fs.DirectorySummary{TotalFileSize: n}}}
+	}
+
+	require.InDelta(t, 100, spotCheckPercent(sized(1<<20)), 0)
+	require.InDelta(t, 100, spotCheckPercent(nil), 0)
+	require.InDelta(t, 100*float64(spotCheckBytes)/float64(100<<30), spotCheckPercent(sized(100<<30)), 1e-9)
 }
 
 func TestAFailedVerifiedCheckClearsOnceTheNewestSnapshotsAreVerified(t *testing.T) {

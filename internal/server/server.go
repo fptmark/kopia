@@ -1415,6 +1415,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 	}
 
 	s.recordSnapshotResult(ctx, taskID, src, &result.Manifest)
+	s.recordUnchangedCheck(ctx, id, src, &result)
 
 	// nothing changed, so nothing was saved (result.Manifest.ID is empty) -- a sample/full AfterSnapshotVerify
 	// still has real, existing data worth re-checking, so verify the previous (unchanged) snapshot instead;

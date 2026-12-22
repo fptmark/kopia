@@ -20,6 +20,10 @@ type ManifestWithError struct {
 
 	Saved bool `json:"-"` // the snapshot manifest was written to the repository, so Manifest.ID must be set
 
+	// Unchanged is true when the run finished and its root hash equals the previous complete snapshot's, so
+	// nothing was saved: Previous is the snapshot it is identical to.
+	Unchanged bool `json:"-"`
+
 	// RetryInProgress is true when Error is set but the source's automatic retry-tier cycle (see
 	// docs/retry-tiers.md) has not yet been exhausted -- another attempt is already queued soon, so this
 	// failure alone should not escalate notification severity (see OverallStatusCode). Not serialized: it

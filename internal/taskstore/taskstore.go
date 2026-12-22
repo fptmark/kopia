@@ -489,6 +489,22 @@ CREATE TABLE st_policy_field_source (
 // before this table, no record of its status anywhere. See schemaConfigSources for the separate, more
 // fundamental fix: the assignment itself (which repo a source belongs to) is no longer reconstructed live
 // at all, it's real config.
+// schemaV19 keeps, for each snapshot, how many times a later run found its source unchanged and when
+// (ops database). A run that finds nothing new saves nothing, so this is the only record that the check
+// happened besides the task itself, and it lives as long as the snapshot it vouches for.
+const schemaV19 = `
+CREATE TABLE snapshot_checks (
+	repo_id       TEXT    NOT NULL,
+	source        TEXT    NOT NULL,
+	snapshot_id   TEXT    NOT NULL,
+	root_id       TEXT    NOT NULL,
+	first_checked INTEGER NOT NULL, -- unix nanoseconds, UTC
+	last_checked  INTEGER NOT NULL,
+	checks        INTEGER NOT NULL,
+	PRIMARY KEY (repo_id, source, snapshot_id)
+);
+`
+
 const schemaV16 = `
 CREATE TABLE source_status_cache (
 	repo_id     TEXT NOT NULL,
@@ -541,7 +557,7 @@ CREATE TABLE known_sources (
 // see the Store doc comment for which tables belong in which.
 var configMigrations = []string{schemaV12, schemaV13, schemaV14, schemaV15, schemaConfigSources, schemaConfigKnownSources, schemaV17, schemaV18} //nolint:gochecknoglobals
 
-var opsMigrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV16} //nolint:gochecknoglobals
+var opsMigrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6, schemaV7, schemaV8, schemaV9, schemaV10, schemaV11, schemaV16, schemaV19} //nolint:gochecknoglobals
 
 // runMigrations applies list's entries, in order, to db -- starting from whatever PRAGMA user_version
 // says is already applied -- and leaves user_version at len(list).
