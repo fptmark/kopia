@@ -942,3 +942,37 @@ func TestSnapshotAndItsTaskFindEachOther(t *testing.T) {
 		require.Empty(t, task, "snapshot %q", unknown)
 	}
 }
+
+func TestLastSnapshotRunReadsHowTheLatestSuccessfulRunEnded(t *testing.T) {
+	s, _, _ := openStore(t)
+
+	task := func(seq int, repo string, status uitask.Status, start time.Time, source, snapID string) {
+		i := info(seq, "Snapshot", "snap", status, start)
+		i.RepoID = repo
+		record(t, s, i)
+		require.NoError(t, s.RecordSnapshotResult(uitask.FormatTaskID(seq), taskstore.SnapshotResult{Source: source, SnapshotID: snapID}))
+	}
+
+	const src = "u@h:/Users/u"
+
+	_, _, ok, err := s.LastSnapshotRun("nas", src)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	task(1, "nas", uitask.StatusSuccess, t0, src, "abc")                        // saved
+	task(2, "nas", uitask.StatusSuccess, t0.Add(time.Hour), src, "")            // found nothing new
+	task(3, "nas", uitask.StatusFailed, t0.Add(2*time.Hour), src, "")           // failures never count
+	task(4, "s3", uitask.StatusSuccess, t0.Add(3*time.Hour), src, "def")        // another target
+	task(5, "nas", uitask.StatusSuccess, t0.Add(4*time.Hour), "u@h:/other", "") // another source
+
+	finished, unchanged, ok, err := s.LastSnapshotRun("nas", src)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.True(t, unchanged)
+	require.True(t, finished.Equal(t0.Add(time.Hour+90*time.Second)), finished)
+
+	_, unchanged, ok, err = s.LastSnapshotRun("s3", src)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.False(t, unchanged, "the s3 run saved a snapshot")
+}

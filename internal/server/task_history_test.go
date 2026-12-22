@@ -308,3 +308,34 @@ func TestMaintenancePrunesAndBacksUp(t *testing.T) {
 	require.Equal(t, "recent", got.Description)
 	require.Equal(t, "1", id)
 }
+
+// TestSourceManagerRestoresHowItsLastSnapshotRunEnded proves "checked, unchanged" survives a restart: a new
+// source manager reads it from the task history, whichever way that run was started.
+func TestSourceManagerRestoresHowItsLastSnapshotRunEnded(t *testing.T) {
+	s, h, _ := newHistoryServer(t)
+	src := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/data"}
+
+	finished := time.Date(2026, 12, 22, 13, 1, 0, 0, time.UTC)
+	end := finished
+
+	i := uitask.Info{
+		TaskID: uitask.FormatTaskID(1), RepoID: "nas", Kind: "Snapshot", Description: "x",
+		Status: uitask.StatusSuccess, StartTime: finished.Add(-time.Minute), EndTime: &end,
+		Counters: map[string]uitask.CounterValue{},
+	}
+	running := i
+	running.Status, running.EndTime = uitask.StatusRunning, nil
+	require.NoError(t, h.TaskStarted(running))
+	require.NoError(t, h.TaskFinished(i, nil))
+	require.NoError(t, h.RecordSnapshotResult("1", taskstore.SnapshotResult{Source: src.String()})) // saved nothing
+
+	sm := newSourceManager(src, s, "nas", nil)
+	at, unchanged := sm.lastRun()
+	require.True(t, at.Equal(finished))
+	require.True(t, unchanged)
+
+	// a target with no history starts blank
+	at, unchanged = newSourceManager(src, s, "s3", nil).lastRun()
+	require.True(t, at.IsZero())
+	require.False(t, unchanged)
+}

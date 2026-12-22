@@ -608,5 +608,22 @@ func newSourceManager(src snapshot.SourceInfo, server *Server, id string, rep re
 		progress: &upload.CountingUploadProgress{},
 	}
 
+	m.restoreLastRun(server)
+
 	return m
+}
+
+// restoreLastRun picks up, from the task history, how this source's last snapshot task ended, so "checked,
+// unchanged" survives a restart.
+func (s *sourceManager) restoreLastRun(server *Server) {
+	if server == nil || server.options.TaskHistory == nil {
+		return
+	}
+
+	finished, unchanged, ok, err := server.options.TaskHistory.LastSnapshotRun(s.id, s.src.String())
+	if err != nil || !ok {
+		return
+	}
+
+	s.setLastRunAt(finished, unchanged)
 }
