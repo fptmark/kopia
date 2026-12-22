@@ -61,12 +61,6 @@ export const SECTIONS = [
         help: "The last snapshot of each calendar year.",
         type: "number",
       },
-      {
-        path: "retention.ignoreIdenticalSnapshots",
-        label: "Skip identical snapshots",
-        help: "Do not save a snapshot when no file has changed.",
-        type: "bool",
-      },
     ],
   },
   {

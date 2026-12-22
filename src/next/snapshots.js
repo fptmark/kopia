@@ -103,6 +103,27 @@ export function newestFirst(snapshots) {
   return [...(snapshots ?? [])].sort((a, b) => new Date(b.startTime) - new Date(a.startTime));
 }
 
+/**
+ * The history table's rows: the real snapshots, plus one row per snapshot a later run found unchanged ("checked,
+ * unchanged"). Such a run saves nothing, so the server keeps it against the snapshot it proved identical; the row sits
+ * at the time of the last check, and its checks count says how many runs it stands for.
+ */
+export function withChecks(snapshots, checks) {
+  const byId = Object.fromEntries((snapshots ?? []).map((s) => [s.id, s]));
+  const rows = (checks ?? [])
+    .filter((c) => byId[c.snapshotId])
+    .map((c) => ({
+      id: "check:" + c.snapshotId,
+      check: true,
+      of: byId[c.snapshotId],
+      startTime: c.lastChecked,
+      endTime: c.lastChecked,
+      firstChecked: c.firstChecked,
+      checks: c.checks,
+    }));
+  return newestFirst([...(snapshots ?? []), ...rows]);
+}
+
 export function loadHistory(source, all, repoID) {
   return api
     .get(repoPath(repoID, "/api/v1/snapshots") + "?" + sourceQueryStringParams(source) + (all ? "&all=1" : ""))

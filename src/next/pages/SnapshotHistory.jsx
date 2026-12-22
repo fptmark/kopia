@@ -3,7 +3,7 @@ import Button from "react-bootstrap/Button";
 import { Link, useLocation, useNavigate } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { snapshotBrowse } from "../browse";
-import { formatDate, formatSizeChange } from "../format";
+import { formatDate, formatDateTime, formatSizeChange } from "../format";
 import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { loadRepos, repoNameIn } from "../repos";
 import {
@@ -14,6 +14,7 @@ import {
   newestFirst,
   sizeJump,
   sourceFromSearch,
+  withChecks,
 } from "../snapshots";
 import { taskDuration } from "../tasks";
 import {
@@ -61,6 +62,20 @@ function Retention({ snap, onPin }) {
   );
 }
 
+function CheckedCell({ row }) {
+  const first = formatDateTime(row.firstChecked);
+  const same = formatDateTime(row.of.startTime);
+  return (
+    <span
+      className="nx-inline"
+      title={`Nothing had changed since the snapshot of ${same} (first found ${first}), so nothing new was saved.`}
+    >
+      <DateTimeText value={row.startTime} />
+      <StatusBadge kind="info">checked, unchanged{row.checks > 1 ? ` ×${row.checks}` : ""}</StatusBadge>
+    </span>
+  );
+}
+
 export function SnapshotHistory() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -87,6 +102,7 @@ export function SnapshotHistory() {
   const stats = useLoad(() => loadStorageStats(source, repoID), [source, repoID, state.data]);
 
   const snapshots = useMemo(() => newestFirst(state.data?.snapshots), [state.data]);
+  const rows = useMemo(() => withChecks(snapshots, state.data?.checks), [snapshots, state.data]);
   const ids = useMemo(() => snapshots.map((s) => s.id), [snapshots]);
   // checked every two seconds so a verification that is running shows its progress and its result
   const verif = useLoad(() => loadVerifications(ids, repoID), [ids.join(","), repoID], {
@@ -159,7 +175,7 @@ export function SnapshotHistory() {
     navigate("/snapshots/diff?from=" + a.id + "&to=" + b.id);
   };
 
-  const columns = [
+  const realColumns = [
     {
       id: "start",
       header: "Snapshot",
@@ -271,22 +287,33 @@ export function SnapshotHistory() {
       id: "actions",
       header: "",
       align: "end",
-      cell: (s) => (
-        <Button
-          size="sm"
-          variant={s.description ? "primary" : "secondary"}
-          aria-label={"Note for " + s.id}
-          title={s.description || "Add a note"}
-          onClick={() => {
-            setText(s.description || "");
-            setEdit({ type: "note", snap: s });
-          }}
-        >
-          {"✎"}
-        </Button>
-      ),
+      cell: (s) =>
+        s.check ? null : (
+          <Button
+            size="sm"
+            variant={s.description ? "primary" : "secondary"}
+            aria-label={"Note for " + s.id}
+            title={s.description || "Add a note"}
+            onClick={() => {
+              setText(s.description || "");
+              setEdit({ type: "note", snap: s });
+            }}
+          >
+            {"✎"}
+          </Button>
+        ),
     },
   ];
+
+  // a "checked, unchanged" row stands for runs that saved nothing: it says so in the first column and leaves
+  // the rest blank, since its data is the snapshot it points at
+  const columns = realColumns.map((c) =>
+    c.id === "start"
+      ? { ...c, cell: (s) => (s.check ? <CheckedCell row={s} /> : c.cell(s)) }
+      : c.id === "actions"
+        ? c
+        : { ...c, cell: (s) => (s.check ? <Muted /> : c.cell(s)) },
+  );
 
   return (
     <Page trail={[{ label: "Sources", to: "/snapshots" }, { label: source.path }]}>
@@ -369,10 +396,11 @@ export function SnapshotHistory() {
             <DataTable
               label="snapshots"
               oneLine
-              data={snapshots}
+              data={rows}
               columns={columns}
               getRowId={(s) => s.id}
-              selection={{ selected, onChange: setSelected }}
+              selection={{ selected, onChange: setSelected, isSelectable: (s) => !s.check }}
+              rowProps={(s) => (s.check ? { className: "nx-muted", "data-testid": "check-row" } : {})}
               initialSort={{ id: "start", desc: true }}
               emptyText="This folder has no snapshots."
             />

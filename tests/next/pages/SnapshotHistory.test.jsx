@@ -207,6 +207,47 @@ describe("SnapshotHistory", () => {
     );
   });
 
+  it("lists a run that found nothing new as a checked, unchanged row against its snapshot", async () => {
+    serve({
+      list: history(THREE, {
+        checks: [
+          {
+            snapshotId: "s3",
+            rootId: "ks3",
+            firstChecked: "2026-10-23T18:00:00Z",
+            lastChecked: "2026-10-24T09:00:00Z",
+            checks: 17,
+          },
+        ],
+      }),
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("check-row")).toBeInTheDocument());
+
+    const row = screen.getByTestId("check-row");
+    expect(row).toHaveTextContent("checked, unchanged ×17");
+    expect(screen.getByTestId("history-summary")).toHaveTextContent("Snapshots3"); // it is not a snapshot
+    expect(within(row).queryByRole("checkbox")).not.toBeInTheDocument(); // nothing to compare, verify or delete
+    // newest first: the check, then the snapshot it vouches for
+    const rows = screen.getAllByRole("row").map((r) => r.textContent);
+    expect(rows.findIndex((t) => t.includes("checked, unchanged"))).toBeLessThan(
+      rows.findIndex((t) => t.includes("1.3M")),
+    );
+  });
+
+  it("shows no checked row for a snapshot that was removed", async () => {
+    serve({
+      list: history(THREE, {
+        checks: [
+          { snapshotId: "gone", firstChecked: "2026-10-23T18:00:00Z", lastChecked: "2026-10-24T09:00:00Z", checks: 2 },
+        ],
+      }),
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("history-summary")).toBeInTheDocument());
+    expect(screen.queryByTestId("check-row")).not.toBeInTheDocument();
+  });
+
   it("offers duplicate snapshots when there are some", async () => {
     serve({ list: history(THREE, { unfilteredCount: 41, uniqueCount: 3 }) });
     renderPage();
@@ -432,7 +473,9 @@ describe("SnapshotHistory", () => {
       await waitFor(() => expect(screen.getByTestId("history-target")).toHaveTextContent("Offsite S3"));
       expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/offsite/snapshots?"));
       await waitFor(() =>
-        expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/offsite/snapshots/storage-stats?")),
+        expect(axios.get).toHaveBeenCalledWith(
+          expect.stringContaining("/api/v1/repos/offsite/snapshots/storage-stats?"),
+        ),
       );
     });
 
