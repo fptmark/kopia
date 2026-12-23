@@ -36,6 +36,13 @@ type runningVerify struct {
 	Errors     int64     `json:"errors"`
 	Phase      string    `json:"phase"`      // listing (the blobs in storage) or reading
 	ProgressAt time.Time `json:"progressAt"` // when the counters last moved, or the phase last changed
+
+	// SnapshotTime is when the snapshot being checked was taken.
+	SnapshotTime time.Time `json:"snapshotTime"`
+
+	// cancel is closed to take a queued verification out of the line (see cancelQueued); canceled says it was.
+	cancel   chan struct{}
+	canceled bool
 }
 
 // key identifies this exact check: two requests collide (the second is skipped, see add) only when they'd
@@ -83,7 +90,27 @@ func (g *snapVerifyRegistry) add(r *runningVerify) bool {
 		return false
 	}
 
+	r.cancel = make(chan struct{})
 	g.running[r.key()] = r
+
+	return true
+}
+
+// cancelQueued takes a verification that is still waiting for its turn out of the line. It reports false when
+// there is none like that: it has already started (stop it from the Tasks list), or finished.
+func (g *snapVerifyRegistry) cancelQueued(snapshotID, mode string, percent float64) bool {
+	probe := runningVerify{SnapshotID: snapshotID, Mode: mode, Percent: percent}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	r, ok := g.running[probe.key()]
+	if !ok || r.State != "queued" || r.canceled {
+		return false
+	}
+
+	r.canceled = true
+	close(r.cancel)
 
 	return true
 }
@@ -128,6 +155,7 @@ func (g *snapVerifyRegistry) list(ids []string) []runningVerify {
 func (s *Server) startSnapshotVerify(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) bool {
 	rv := &runningVerify{
 		SnapshotID: string(m.ID), Source: m.Source.String(), Mode: mode, Percent: percent, State: "queued", StartedAt: clock.Now(),
+		SnapshotTime: m.StartTime.ToTime(),
 	}
 
 	reg := s.snapVerifsFor(id)
@@ -154,6 +182,7 @@ func (s *Server) startSnapshotVerify(ctx context.Context, id string, rep repo.Re
 func (s *Server) runQueuedVerifyOnce(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) error {
 	rv := &runningVerify{
 		SnapshotID: string(m.ID), Source: m.Source.String(), Mode: mode, Percent: percent, State: "queued", StartedAt: clock.Now(),
+		SnapshotTime: m.StartTime.ToTime(),
 	}
 
 	reg := s.snapVerifsFor(id)
@@ -195,7 +224,14 @@ func (s *Server) runQueuedVerify(ctx context.Context, id string, rep repo.Reposi
 	reg := s.snapVerifsFor(id)
 
 	gate := reg.turn()
-	gate <- struct{}{}
+
+	select {
+	case gate <- struct{}{}:
+	case <-rv.cancel: // nil (never taken) for a verification that was not registered through add
+		return errors.New("canceled while waiting for its turn")
+	case <-ctx.Done():
+		return errors.Wrap(ctx.Err(), "canceled while waiting for its turn")
+	}
 
 	defer func() { <-gate }()
 

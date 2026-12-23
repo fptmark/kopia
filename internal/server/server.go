@@ -275,6 +275,8 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/snapshots/task", s.handleUI(handleSnapshotTask), http.MethodGet)
 	registerAPI(m, "/api/v1/snapshots/diff", s.handleUI(handleSnapshotDiff), http.MethodGet)
 	registerAPI(m, "/api/v1/snapshots/verify", s.handleUI(handleSnapshotsVerify), http.MethodPost)
+	registerAPI(m, "/api/v1/verifies/queued", s.handleUI(handleQueuedVerifies), http.MethodGet)
+	registerAPI(m, "/api/v1/verifies/queued/cancel", s.handleUI(handleCancelQueuedVerify), http.MethodPost)
 	registerAPI(m, "/api/v1/snapshots/verifications", s.handleUI(handleSnapshotVerifications), http.MethodPost)
 	registerAPI(m, "/api/v1/snapshots/verifications/{id}/failures", s.handleUI(handleVerificationFailures), http.MethodGet)
 	registerAPI(m, "/api/v1/snapshots/delete", s.handleUI(handleDeleteSnapshots), http.MethodPost)
