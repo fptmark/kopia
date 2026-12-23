@@ -330,10 +330,10 @@ func TestVerifierReportsEveryFailingRunAndTheRecoveryOnce(t *testing.T) {
 	v.finish(ctx, bad, true)
 	require.Len(t, n.got, 3, "reported while it lasts; the hub sends it once per repeat period")
 	require.Contains(t, n.got[0], "Backup problem")
-	require.Contains(t, n.got[0], "snapshots are out of date")
+	require.Contains(t, n.got[0], "Snapshots are out of date")
 
 	v.finish(ctx, []verifyCheck{failed(checkRecent, "broken"), failed(checkVerified, "also broken")}, true)
-	require.Contains(t, n.got[3], "stored data failed verification", "a different set of failing checks is reported as it is")
+	require.Contains(t, n.got[3], "Stored data failed verification", "a different set of failing checks is reported as it is")
 
 	allGood := []verifyCheck{passed(checkRecent, "ok"), passed(checkVerified, "ok")}
 	v.finish(ctx, allGood, true)
@@ -443,7 +443,7 @@ func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
 	// repeat state (tested there) keeps the destinations from being told twice
 	v2.finish(ctx, []verifyCheck{passed(checkReadable, "48 snapshots")}, false)
 	require.Len(t, n2.got, 1)
-	require.Contains(t, n2.got[0], "stored data failed verification")
+	require.Contains(t, n2.got[0], "Stored data failed verification")
 
 	// damaged stored state is ignored
 	require.NoError(t, db.SetState(verifierStateKey, []byte("{broken")))
@@ -581,4 +581,29 @@ func TestProblemFoundTaskCountersNameTheFailingSource(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, tasks)
 	require.Contains(t, tasks[0].Counters, "Source: mark@host:/Applications")
+}
+
+// An alert about a stale source has to say which folder and why: how old, what the limit was, and the last
+// attempt's own error when that is what went wrong.
+func TestStaleSourceItemsSayHowOldAndWhyTheLastAttemptFailed(t *testing.T) {
+	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	docs := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/docs"}
+	pics := snapshot.SourceInfo{Host: "h", UserName: "u", Path: "/pics"}
+
+	by := newestFirst([]*snapshot.Manifest{manifestAt(docs, now.Add(-5*time.Hour), 0), manifestAt(pics, now.Add(-6*time.Hour), 0)})
+	failures := []taskstore.TaskFailure{{Source: docs.String(), Status: "FAILED", Error: "no response from storage"}}
+
+	c := checkFreshness(now, by, defaultLimit, noRun, failures)
+	require.False(t, c.OK)
+	require.Len(t, c.Items, 2)
+
+	byPath := map[string]string{}
+	for _, it := range c.Items {
+		byPath[it.Source] = it.Reason
+	}
+
+	require.Contains(t, byPath["/docs"], "newest snapshot is 5 h old")
+	require.Contains(t, byPath["/docs"], "the last attempt failed: no response from storage")
+	require.Contains(t, byPath["/pics"], "newest snapshot is 6 h old")
+	require.NotContains(t, byPath["/pics"], "last attempt failed")
 }

@@ -223,6 +223,8 @@ func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manife
 
 	var badSources []snapshot.SourceInfo
 
+	var items []serverapi.VerifyItem
+
 	for _, src := range sortedSources(by) {
 		basis := by[src][0].StartTime.ToTime()
 		if lr := lastRun(src); lr.After(basis) {
@@ -233,12 +235,20 @@ func checkFreshness(now time.Time, by map[snapshot.SourceInfo][]*snapshot.Manife
 		if age > limit(src) {
 			bad = append(bad, fmt.Sprintf("%v: newest snapshot is %v old", src.Path, humanizeDuration(age)))
 			badSources = append(badSources, src)
+
+			reason := fmt.Sprintf("newest snapshot is %v old, expected within %v", humanizeDuration(age), humanizeDuration(limit(src)))
+			if why := lastFailureOf(recentFailures, src); why != "" {
+				reason += "; the last attempt failed: " + why
+			}
+
+			items = append(items, serverapi.VerifyItem{Source: src.Path, Reason: reason})
 		}
 	}
 
 	if len(bad) > 0 {
 		c := failed(name, strings.Join(bad, "; "))
 		c.Sources = badSources
+		c.Items = items
 
 		return c
 	}
@@ -278,6 +288,8 @@ func checkFailedFiles(by map[snapshot.SourceInfo][]*snapshot.Manifest, ignored *
 
 	var badSources []snapshot.SourceInfo
 
+	var items []serverapi.VerifyItem
+
 	for _, src := range sortedSources(by) {
 		l := by[src]
 		newest := failedFiles(l[0], ignored)
@@ -291,15 +303,18 @@ func checkFailedFiles(by map[snapshot.SourceInfo][]*snapshot.Manifest, ignored *
 		case newest > verifyMaxFailedFiles:
 			bad = append(bad, fmt.Sprintf("%v: %d files could not be backed up (limit %d)", src.Path, newest, verifyMaxFailedFiles))
 			badSources = append(badSources, src)
+			items = append(items, serverapi.VerifyItem{Source: src.Path, Reason: fmt.Sprintf("%d files could not be backed up (limit %d)", newest, verifyMaxFailedFiles)})
 		case newest > prev+verifyFailedFilesJump:
 			bad = append(bad, fmt.Sprintf("%v: failed files went from %d to %d", src.Path, prev, newest))
 			badSources = append(badSources, src)
+			items = append(items, serverapi.VerifyItem{Source: src.Path, Reason: fmt.Sprintf("failed files went from %d to %d", prev, newest)})
 		}
 	}
 
 	if len(bad) > 0 {
 		c := failed(name, strings.Join(bad, "; "))
 		c.Sources = badSources
+		c.Items = items
 
 		return c
 	}
@@ -352,6 +367,17 @@ func dropRetryingSources(failures []taskstore.TaskFailure, managers map[snapshot
 // taskFailureReason is f's error, prefixed to say so when it was a cancellation (the stall watchdog, or a
 // user Stop) rather than the attempt simply erroring out on its own -- shared by taskFailureCheck and
 // handleSourcesList's own per-source LastAttemptError.
+// lastFailureOf is why the newest snapshot attempt of src failed, or "" when it didn't (or there is no record).
+func lastFailureOf(failures []taskstore.TaskFailure, src snapshot.SourceInfo) string {
+	for _, f := range failures {
+		if parseSource(f.Source).Path == src.Path {
+			return taskFailureReason(f)
+		}
+	}
+
+	return ""
+}
+
 func taskFailureReason(f taskstore.TaskFailure) string {
 	if f.Status == "CANCELED" {
 		return "canceled: " + f.Error
@@ -373,10 +399,13 @@ func taskFailureCheck(failures []taskstore.TaskFailure, available bool) (verifyC
 
 	var badSources []snapshot.SourceInfo
 
+	var items []serverapi.VerifyItem
+
 	for _, f := range failures {
 		src := parseSource(f.Source)
 		bad = append(bad, fmt.Sprintf("%v: %v", src.Path, taskFailureReason(f)))
 		badSources = append(badSources, src)
+		items = append(items, serverapi.VerifyItem{Source: src.Path, Reason: "the last attempt failed: " + taskFailureReason(f)})
 	}
 
 	if len(bad) == 0 {
@@ -387,6 +416,7 @@ func taskFailureCheck(failures []taskstore.TaskFailure, available bool) (verifyC
 
 	c := failed(checkNoTaskFailure, strings.Join(bad, "; "))
 	c.Sources = badSources
+	c.Items = items
 
 	return c, true
 }
@@ -1138,9 +1168,13 @@ func (v *verifier) finish(ctx context.Context, checks []verifyCheck, deep bool) 
 
 	ev := notifyhub.Event{ID: notifyhub.EventHealth, RepoID: v.id, Since: since, Recovered: bad == ""}
 
+	ev.TargetName = v.srv.repoDisplayName(v.id)
+
 	for _, c := range checks {
 		if !c.OK {
-			ev.Checks = append(ev.Checks, healthCheckCode(c.Name))
+			code := healthCheckCode(c.Name)
+			ev.Checks = append(ev.Checks, code)
+			ev.Problems = append(ev.Problems, healthProblemOf(code, c))
 		}
 	}
 
@@ -1198,6 +1232,22 @@ func (v *verifier) finish(ctx context.Context, checks []verifyCheck, deep bool) 
 	v.srv.emit(ctx, ev)
 }
 
+// healthProblemOf is what an alert says about a failing check: which sources, and why for each, or the check's
+// own one-line detail when it isn't about particular sources.
+func healthProblemOf(code notifyhub.HealthCheck, c verifyCheck) notifyhub.HealthProblem {
+	p := notifyhub.HealthProblem{Check: code}
+
+	for _, it := range c.Items {
+		p.Items = append(p.Items, notifyhub.HealthItem{Source: it.Source, Reason: it.Reason})
+	}
+
+	if len(p.Items) == 0 && c.Detail != "" {
+		p.Items = []notifyhub.HealthItem{{Reason: c.Detail}}
+	}
+
+	return p
+}
+
 // healthCheckCode maps a check to the code notifications use, so no detail text can reach a message.
 func healthCheckCode(name string) notifyhub.HealthCheck {
 	switch name {
@@ -1209,6 +1259,8 @@ func healthCheckCode(name string) notifyhub.HealthCheck {
 		return notifyhub.CheckSkips
 	case checkVerified:
 		return notifyhub.CheckSample
+	case checkNoTaskFailure:
+		return notifyhub.CheckFailing
 	}
 
 	return notifyhub.CheckReadable

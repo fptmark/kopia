@@ -181,7 +181,21 @@ func failureDetail(e Event) string {
 
 		sort.Strings(checks)
 
-		return strings.Join(checks, ",")
+		// the sources a check is about count too, so a newly failing folder is sent at once; the reasons do
+		// not, since an age or a count drifts between reports
+		var sources []string
+
+		for _, p := range e.Problems {
+			for _, it := range p.Items {
+				if it.Source != "" {
+					sources = append(sources, fmt.Sprint(int(p.Check))+":"+it.Source)
+				}
+			}
+		}
+
+		sort.Strings(sources)
+
+		return strings.Join(checks, ",") + "|" + strings.Join(sources, ",")
 	}
 
 	return string(e.Problem)

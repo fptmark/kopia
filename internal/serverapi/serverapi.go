@@ -644,12 +644,21 @@ type VerifyCheck struct {
 	// Sources are the sources this check's failure is about, when it has one (not every check does); the
 	// banner uses it to show a chip and pick a useful action, e.g. "Snapshot now" for that exact source.
 	Sources []snapshot.SourceInfo `json:"sources,omitempty"`
+	// Items say, for each of Sources, why it is failing this check -- what an alert lists so it names the
+	// folder and the reason, not only the check.
+	Items []VerifyItem `json:"items,omitempty"`
 	// ExclusionDrift is the "Exclusion rules match the policies" check's own per-target pattern breakdown,
 	// when it has one -- see ExclusionDriftDetail. Detail's "N missing, M extra" count is a summary of this.
 	ExclusionDrift []ExclusionDriftDetail `json:"exclusionDrift,omitempty"`
 	// Dismissed is computed, not stored on the check: true once the user has dismissed this check while it
 	// was failing for this same reason, until it changes or clears.
 	Dismissed bool `json:"dismissed,omitempty"`
+}
+
+// VerifyItem is one source's reason for failing a health check.
+type VerifyItem struct {
+	Source string `json:"source"`
+	Reason string `json:"reason"`
 }
 
 // ExclusionDriftDetail is one target's (a source path, or "global") worth of exclusion-rule drift: the

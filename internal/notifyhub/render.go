@@ -11,7 +11,11 @@ var checkLabels = map[HealthCheck]string{ //nolint:gochecknoglobals
 	CheckRecent:   "snapshots are out of date",
 	CheckSkips:    "too many files were skipped",
 	CheckSample:   "stored data failed verification",
+	CheckFailing:  "snapshots are failing",
 }
+
+// maxProblemLines caps how many sources one check lists, so one bad day does not become a very long message.
+const maxProblemLines = 10
 
 // Render returns the title and text of an event. It is the single place messages are written.
 func Render(e Event) (title, body string) {
@@ -70,7 +74,53 @@ func renderHealth(e Event) (title, body string) {
 		text = strings.Join(parts, "; ")
 	}
 
-	return "Backup problem", fmt.Sprintf("Problem%v: %v.", since(e.Since), text)
+	// without per-source detail (an older event, or checks that are not about folders) the one-line form stays
+	var lines []string
+
+	for _, p := range e.Problems {
+		label, ok := checkLabels[p.Check]
+		if !ok || len(p.Items) == 0 {
+			continue
+		}
+
+		lines = append(lines, "", capitalize(label)+":")
+
+		for i, it := range p.Items {
+			if i == maxProblemLines {
+				lines = append(lines, fmt.Sprintf("  …and %d more", len(p.Items)-maxProblemLines))
+				break
+			}
+
+			if it.Source == "" {
+				lines = append(lines, "  - "+it.Reason)
+			} else {
+				lines = append(lines, "  - "+it.Source+": "+it.Reason)
+			}
+		}
+	}
+
+	if len(lines) == 0 {
+		return "Backup problem", fmt.Sprintf("Problem%v%v: %v.", since(e.Since), targetOn(e), text)
+	}
+
+	return "Backup problem", fmt.Sprintf("Problem%v%v.", since(e.Since), targetOn(e)) + strings.Join(append([]string{""}, lines...), "\n")
+}
+
+// targetOn is " on NAS" for an event that carries a target name, "" otherwise.
+func targetOn(e Event) string {
+	if e.TargetName == "" {
+		return ""
+	}
+
+	return " on " + e.TargetName
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func renderMaint(e Event) (title, body string) {
@@ -157,7 +207,10 @@ func SampleImmediate(d Destination, source string) []Message {
 
 	samples := map[EventID][]Event{
 		EventHealth: {
-			{ID: EventHealth, Checks: []HealthCheck{CheckSkips}, Since: at(10, 12)},
+			{ID: EventHealth, Checks: []HealthCheck{CheckRecent}, TargetName: "NAS", Since: at(10, 12), Problems: []HealthProblem{{
+				Check: CheckRecent,
+				Items: []HealthItem{{Source: source, Reason: "newest snapshot is 3 h old, expected within 2 h; the last attempt failed: no response from storage for 30s"}},
+			}}},
 			{ID: EventHealth, Recovered: true},
 		},
 		EventFailed: {

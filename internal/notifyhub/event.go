@@ -34,7 +34,20 @@ const (
 	CheckRecent
 	CheckSkips
 	CheckSample
+	CheckFailing
 )
+
+// HealthProblem is one failing health check with the sources it is about and why each fails it.
+type HealthProblem struct {
+	Check HealthCheck
+	Items []HealthItem
+}
+
+// HealthItem is one source's reason; Source is empty when the failure isn't about a particular folder.
+type HealthItem struct {
+	Source string
+	Reason string
+}
 
 // Problem is a fixed code for a failure of the backup system itself.
 type Problem string
@@ -75,6 +88,8 @@ type Event struct {
 	Elapsed time.Duration
 	// Checks are the failing health checks (health).
 	Checks []HealthCheck
+	// Problems say, for each failing check, which sources and why (health). The message lists them.
+	Problems []HealthProblem
 	// Problem is the failure (maint, watchdog).
 	Problem Problem
 	// Since is when the problem started (health, maint, watchdog, and failed or skipped once the problem is over).
