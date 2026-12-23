@@ -9,12 +9,14 @@ import { POLL, useAction, useDebounced, useLoad, useNotice } from "../hooks";
 import { useRepoNames } from "../repos";
 import { historyUrl, lastPathSegment, loadAllSources, sourceString } from "../snapshots";
 import {
+  cancelQueuedVerify,
   cancelTask,
   failedWithMessage,
   groupHealthCheckRuns,
   healthCheckSources,
   isRunning,
   isSuccess,
+  loadQueuedVerifies,
   loadTaskErrors,
   loadTasksAll,
   loadUpcomingTasks,
@@ -25,6 +27,7 @@ import {
   taskSource,
   taskStatus,
   taskWhat,
+  verifyModeText,
   verifyTaskPercent,
 } from "../tasks";
 import {
@@ -37,6 +40,7 @@ import {
   Muted,
   NoticeBar,
   Page,
+  Panel,
   ProgressBit,
   SearchBox,
   Select,
@@ -156,6 +160,85 @@ function SrcCell({ task, sources }) {
     );
   }
   return <SourceChip source={r.source} to={historyUrl(r.source)} title={"Open " + r.source.path} />;
+}
+
+/**
+ * Verifications waiting for their turn. A target runs one verify at a time, so a second one sits in line and has
+ * no task until it starts; this is the only place it shows. Nothing is rendered when none are waiting.
+ */
+function WaitingVerifies({ repoName, notice }) {
+  const state = useLoad(loadQueuedVerifies, [], { refreshMs: POLL.live });
+  const { busy, run } = useAction(notice);
+  const queued = state.data ?? [];
+
+  if (queued.length === 0) {
+    return null;
+  }
+
+  const columns = [
+    {
+      id: "queued",
+      header: "Waiting since",
+      accessor: (q) => q.queuedAt,
+      cell: (q) => <DateTimeText value={q.queuedAt} />,
+    },
+    {
+      id: "status",
+      header: "Status",
+      cell: (q) => (
+        <span className="nx-inline">
+          <StatusBadge kind="neutral">Waiting</StatusBadge>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            data-testid="cancel-queued-verify"
+            onClick={() => run(() => cancelQueuedVerify(q), { fail: "Not canceled", then: state.reload })}
+          >
+            Cancel
+          </Button>
+        </span>
+      ),
+    },
+    {
+      id: "target",
+      header: "Target",
+      accessor: (q) => repoName(q.repoId),
+      cell: (q) => repoName(q.repoId),
+    },
+    {
+      id: "src",
+      header: "Src",
+      accessor: (q) => q.path,
+      cell: (q) => <SourceChip source={q} to={historyUrl(q)} title={"Open " + q.path} />,
+    },
+    {
+      id: "what",
+      header: "What",
+      cell: (q) => (
+        <span>
+          Verify snapshot of {q.path} from <DateTimeText value={q.snapshotTime} /> ({verifyModeText(q.mode, q.percent)})
+          {q.waitingFor && <span className="nx-muted"> · waiting for the verify of {q.waitingFor}</span>}
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <Panel title="Waiting verifies" note="A target runs one verify at a time. These start when the one ahead finishes.">
+      <div data-testid="waiting-verifies">
+        <DataTable
+          label="waiting verifies"
+          data={queued}
+          columns={columns}
+          getRowId={(q) => q.repoId + "/" + q.snapshotId + "/" + q.mode + "/" + q.percent}
+          initialSort={{ id: "queued", desc: false }}
+          paged={false}
+          compact
+        />
+      </div>
+    </Panel>
+  );
 }
 
 const UPCOMING_LIMITS = [10, 25, 50, 100];
@@ -438,6 +521,7 @@ function TaskHistory({ sources, repos, repoName }) {
   return (
     <>
       <NoticeBar notice={notice} />
+      <WaitingVerifies repoName={repoName} notice={notice} />
       <Toolbar>
         <Toolbar.Group label="Filter" grow>
           <Select size="sm" aria-label="Status" value={status} onChange={(v) => setStatus(v)}>

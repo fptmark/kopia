@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
@@ -457,5 +457,66 @@ describe("Task page", () => {
     await waitFor(() => expect(screen.getByText(/Running for/)).toBeInTheDocument());
     fireEvent.click(screen.getAllByText("Stop")[0]);
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/tasks/t1/cancel", {}));
+  });
+
+  describe("waiting verifies", () => {
+    const queued = {
+      repoId: "nas",
+      snapshotId: "s2",
+      mode: "sample",
+      percent: 35,
+      userName: "me",
+      host: "mac",
+      path: "/Users/me",
+      snapshotTime: "2026-10-23T16:00:00Z",
+      queuedAt: "2026-10-23T17:10:00Z",
+      waitingFor: "/Users/me/Downloads",
+    };
+
+    const serve = (queuedList) =>
+      axios.get.mockImplementation((url) => {
+        if (url === "/api/v1/verifies/queued") {
+          return Promise.resolve({ data: { queued: queuedList } });
+        }
+        if (url.startsWith("/api/v1/repos")) {
+          return Promise.resolve({ data: { repos: [{ id: "nas", displayName: "NAS" }] } });
+        }
+        return Promise.resolve({ data: { history: true, total: 1, tasks: [task("a")] } });
+      });
+
+    it("lists a verify that is waiting for its turn, and what it waits for", async () => {
+      serve([queued]);
+      renderTasks();
+      await waitFor(() => expect(screen.getByTestId("waiting-verifies")).toBeInTheDocument());
+
+      const panel = within(screen.getByTestId("waiting-verifies"));
+      expect(panel.getByText("Waiting")).toBeInTheDocument();
+      expect(panel.getByText(/35% of files/)).toBeInTheDocument();
+      expect(panel.getByText(/waiting for the verify of \/Users\/me\/Downloads/)).toBeInTheDocument();
+      expect(panel.getByText("NAS")).toBeInTheDocument();
+    });
+
+    it("takes it out of the line when canceled", async () => {
+      serve([queued]);
+      renderTasks();
+      await waitFor(() => expect(screen.getByTestId("cancel-queued-verify")).toBeInTheDocument());
+
+      fireEvent.click(screen.getByTestId("cancel-queued-verify"));
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith("/api/v1/verifies/queued/cancel", {
+          repoId: "nas",
+          snapshotId: "s2",
+          mode: "sample",
+          percent: 35,
+        }),
+      );
+    });
+
+    it("shows nothing when no verify is waiting", async () => {
+      serve([]);
+      renderTasks();
+      await waitFor(() => expect(screen.getAllByTestId("task-started")).toHaveLength(1));
+      expect(screen.queryByTestId("waiting-verifies")).not.toBeInTheDocument();
+    });
   });
 });

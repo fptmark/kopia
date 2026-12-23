@@ -73,6 +73,27 @@ export function loadTaskLogs(id) {
   return api.get("/api/v1/tasks/" + encodeURIComponent(id) + "/logs").then((r) => r.data.logs || []);
 }
 
+/** Verifications accepted but waiting for the one ahead on their target (one runs at a time per target); they have
+ * no task yet. [{repoId, snapshotId, mode, percent, userName, host, path, snapshotTime, queuedAt, waitingFor?}] */
+export const loadQueuedVerifies = () => api.get("/api/v1/verifies/queued").then((r) => r.data.queued ?? []);
+
+/** Takes a waiting verification out of the line. */
+export const cancelQueuedVerify = (q) =>
+  api.post("/api/v1/verifies/queued/cancel", {
+    repoId: q.repoId,
+    snapshotId: q.snapshotId,
+    mode: q.mode,
+    percent: q.percent,
+  });
+
+/** What a verification checks, in the words the Tasks list uses for a verify task. */
+export function verifyModeText(mode, percent) {
+  if (mode === "new") {
+    return "data it added";
+  }
+  return mode === "sample" ? `${percent}% of files` : "every file";
+}
+
 export function cancelTask(id) {
   return api.post("/api/v1/tasks/" + encodeURIComponent(id) + "/cancel", {});
 }
