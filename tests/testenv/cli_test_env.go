@@ -107,6 +107,9 @@ func NewCLITest(tb testing.TB, repoCreateFlags []string, runner CLIRunner) *CLIT
 		DefaultRepositoryCreateFlags: formatFlags,
 		Environment: map[string]string{
 			"KOPIA_PASSWORD": TestRepoPassword,
+			// a connection without an explicit cache folder makes one under the user's real cache directory
+			// (named from the config file's path), and nothing removes it: every test run left its own behind.
+			"KOPIA_CACHE_DIRECTORY": testutil.TempDirectory(tb),
 		},
 		Runner: runner,
 	}
