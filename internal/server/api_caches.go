@@ -5,8 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
-	"time"
 
 	"github.com/pkg/errors"
 
@@ -20,10 +18,6 @@ import (
 const (
 	cacheContents = "contents"
 	cacheMetadata = "metadata"
-
-	// recentCacheDir is how old an unreferenced cache folder must be before it counts as unused, so one that a
-	// connection is creating right now is never taken for leftovers.
-	recentCacheDir = 10 * time.Minute
 )
 
 // cacheParts are the folders inside a cache folder, in the order they are listed; Clearable ones can be emptied.
@@ -59,22 +53,12 @@ type cacheEntry struct {
 	MetadataLimitBytes int64 `json:"metadataLimitBytes"`
 }
 
-type unusedCaches struct {
-	Directory string `json:"directory"`
-	Count     int    `json:"count"`
-	Bytes     int64  `json:"bytes"`
-}
-
 type cachesResponse struct {
 	Caches []cacheEntry `json:"caches"`
-	// Unused are cache folders under the same parent that no connected target refers to (left behind by
-	// connections that have since gone, such as test runs).
-	Unused unusedCaches `json:"unused"`
 }
 
 type cacheActionResponse struct {
 	FreedBytes int64 `json:"freedBytes"`
-	Removed    int   `json:"removed,omitempty"`
 }
 
 // dirSize adds up the files below dir.
@@ -149,41 +133,6 @@ func clearCachePart(dir, part string) (int64, error) {
 	return before - after, nil
 }
 
-// unusedCacheDirs lists the folders directly under root that look like repository caches, are not one of used,
-// and were not touched within recentCacheDir of now.
-func unusedCacheDirs(root string, used map[string]bool, now time.Time) []string {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil
-	}
-
-	var out []string
-
-	for _, e := range entries {
-		dir := filepath.Join(root, e.Name())
-		if !e.IsDir() || used[dir] {
-			continue
-		}
-
-		// only what a repository's cache looks like: a stray folder that is not one is left alone
-		if _, err := os.Stat(filepath.Join(dir, "kopia.repository")); err != nil {
-			if _, err := os.Stat(filepath.Join(dir, "CACHEDIR.TAG")); err != nil {
-				continue
-			}
-		}
-
-		if info, err := e.Info(); err != nil || now.Sub(info.ModTime()) < recentCacheDir {
-			continue
-		}
-
-		out = append(out, dir)
-	}
-
-	sort.Strings(out)
-
-	return out
-}
-
 // cacheDirOf is the cache folder named in a repository's config file, or "" when it has none.
 func cacheDirOf(configFile string) (string, error) {
 	lc, err := repo.LoadConfigFromFile(configFile)
@@ -231,33 +180,7 @@ func (s *Server) cacheTargets() ([]cacheEntry, error) {
 	return out, nil
 }
 
-func (s *Server) unusedCaches(targets []cacheEntry) ([]string, string) {
-	used := map[string]bool{}
-	roots := map[string]bool{}
-
-	for _, t := range targets {
-		if t.Directory == "" {
-			continue
-		}
-
-		used[t.Directory] = true
-		roots[filepath.Dir(t.Directory)] = true
-	}
-
-	// only ever look beside a cache folder a target really has, never at a path guessed from elsewhere
-	if len(roots) != 1 {
-		return nil, ""
-	}
-
-	var root string
-	for r := range roots {
-		root = r
-	}
-
-	return unusedCacheDirs(root, used, time.Now()), root
-}
-
-// handleCachesList describes each target's cache folder and the cache folders no target uses.
+// handleCachesList describes each target's cache folder.
 func handleCachesList(_ context.Context, rc requestContext) (any, *apiError) {
 	srv, ok := rc.srv.(*Server)
 	if !ok {
@@ -277,15 +200,6 @@ func handleCachesList(_ context.Context, rc requestContext) (any, *apiError) {
 		}
 
 		out.Caches = append(out.Caches, t)
-	}
-
-	unused, root := srv.unusedCaches(targets)
-	out.Unused.Directory = root
-	out.Unused.Count = len(unused)
-
-	for _, d := range unused {
-		b, _ := dirSize(d)
-		out.Unused.Bytes += b
 	}
 
 	return out, nil
@@ -319,34 +233,4 @@ func handleCacheClear(_ context.Context, rc requestContext) (any, *apiError) {
 	}
 
 	return nil, requestError(serverapi.ErrorMalformedRequest, "no such target")
-}
-
-// handleCacheClearUnused removes the cache folders no target uses.
-func handleCacheClearUnused(_ context.Context, rc requestContext) (any, *apiError) {
-	srv, ok := rc.srv.(*Server)
-	if !ok {
-		return nil, requestError(serverapi.ErrorNotConnected, "there is no server")
-	}
-
-	targets, err := srv.cacheTargets()
-	if err != nil {
-		return nil, internalServerError(err)
-	}
-
-	unused, _ := srv.unusedCaches(targets)
-
-	var out cacheActionResponse
-
-	for _, d := range unused {
-		b, _ := dirSize(d)
-
-		if err := os.RemoveAll(d); err != nil {
-			return nil, internalServerError(errors.Wrap(err, "unable to remove an unused cache"))
-		}
-
-		out.FreedBytes += b
-		out.Removed++
-	}
-
-	return out, nil
 }

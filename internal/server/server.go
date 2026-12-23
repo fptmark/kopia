@@ -319,7 +319,6 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/databases", s.handleUI(handleDatabasesList), http.MethodGet)
 	registerAPI(m, "/api/v1/caches", s.handleUI(handleCachesList), http.MethodGet)
 	registerAPI(m, "/api/v1/caches/clear", s.handleUI(handleCacheClear), http.MethodPost)
-	registerAPI(m, "/api/v1/caches/clear-unused", s.handleUI(handleCacheClearUnused), http.MethodPost)
 	registerAPI(m, "/api/v1/databases/compact", s.handleUI(handleDatabaseCompact), http.MethodPost)
 	registerAPI(m, "/api/v1/databases/check", s.handleUI(handleDatabaseCheck), http.MethodPost)
 	registerAPI(m, "/api/v1/policy-templates/list", s.handleUI(handlePolicyTemplatesList), http.MethodGet)
