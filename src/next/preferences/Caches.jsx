@@ -1,8 +1,8 @@
 import React, { use, useState } from "react";
 import Button from "react-bootstrap/Button";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
-import { CACHE_PART_ABOUT, clearCache, clearUnusedCaches, loadCaches } from "../caches";
-import { copyText, plural, sizeDisplayName } from "../format";
+import { CACHE_PART_ABOUT, clearCache, loadCaches } from "../caches";
+import { copyText, sizeDisplayName } from "../format";
 import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import {
   ConfirmDialog,
@@ -115,64 +115,6 @@ function TargetCache({ cache, onChanged, notice }) {
   );
 }
 
-/** Cache folders no target refers to: leftovers of connections that no longer exist. */
-function UnusedCaches({ unused, onChanged, notice }) {
-  const { busy, run } = useAction(notice);
-  const [confirming, setConfirming] = useState(false);
-  const base2 = !!use(UIPreferencesContext).bytesStringBase2;
-
-  const remove = () =>
-    run(() => clearUnusedCaches(), {
-      ok: (r) => `Removed ${plural(r.removed, "unused cache")}: ${sizeDisplayName(r.freedBytes, base2)} freed.`,
-      fail: "Not removed",
-      then: onChanged,
-    }).then(() => setConfirming(false));
-
-  if (!unused.count) {
-    return null;
-  }
-
-  return (
-    <Panel
-      title="Unused caches"
-      note="Cache folders that no target refers to, left behind by connections that no longer exist."
-      actions={
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={busy}
-          onClick={() => setConfirming(true)}
-          data-testid="clear-unused"
-        >
-          Delete
-        </Button>
-      }
-    >
-      <div className="nx-stack" data-testid="unused-caches">
-        <PathText>{unused.directory}</PathText>
-        <Stats>
-          <Stat label="Folders" value={<CountText n={unused.count} />} />
-          <Stat label="Size" value={<SizeText bytes={unused.bytes} />} />
-        </Stats>
-      </div>
-      <ConfirmDialog
-        show={confirming}
-        title="Delete the unused caches?"
-        confirmLabel="Delete"
-        danger
-        busy={busy}
-        onCancel={() => setConfirming(false)}
-        onConfirm={remove}
-      >
-        <p>
-          This deletes {plural(unused.count, "cache folder")} (<SizeText bytes={unused.bytes} />) that no target uses.
-          Nothing on any target changes, and the caches of your targets are not touched.
-        </p>
-      </ConfirmDialog>
-    </Panel>
-  );
-}
-
 /** The Preferences tab for the local caches. */
 export function Caches() {
   const state = useLoad(loadCaches, [], { refreshMs: POLL.lazy });
@@ -187,7 +129,6 @@ export function Caches() {
             {d.caches.map((c) => (
               <TargetCache key={c.repoId} cache={c} notice={notice} onChanged={state.reload} />
             ))}
-            <UnusedCaches unused={d.unused} notice={notice} onChanged={state.reload} />
           </>
         )}
       </Loaded>

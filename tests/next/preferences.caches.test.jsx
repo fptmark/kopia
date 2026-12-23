@@ -27,7 +27,6 @@ const data = {
     },
     { repoId: "s3", name: "S3", directory: "", bytes: 0, folders: [] },
   ],
-  unused: { directory: "/Users/me/Library/Caches/kopia", count: 8619, bytes: 850000000 },
 };
 
 function renderTab() {
@@ -71,25 +70,5 @@ describe("Preferences: Caches", () => {
     fireEvent.click(screen.getByTestId("confirm"));
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/caches/clear?repo=default&part=contents", {}));
     await waitFor(() => expect(screen.getByText(/5.2 GB freed/)).toBeInTheDocument());
-  });
-
-  it("deletes the unused cache folders after confirming", async () => {
-    axios.post.mockResolvedValue({ data: { freedBytes: 850000000, removed: 8619 } });
-    renderTab();
-    await waitFor(() => expect(screen.getByTestId("unused-caches")).toBeInTheDocument());
-    expect(screen.getByTestId("unused-caches")).toHaveTextContent("8.6K");
-
-    fireEvent.click(screen.getByTestId("clear-unused"));
-    await waitFor(() => expect(screen.getByText(/the caches of your targets are not touched/)).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("confirm"));
-
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/caches/clear-unused", {}));
-  });
-
-  it("shows no unused section when there is nothing left over", async () => {
-    axios.get.mockResolvedValue({ data: { ...data, unused: { directory: "/x", count: 0, bytes: 0 } } });
-    renderTab();
-    await waitFor(() => expect(screen.getByTestId("cache-default")).toBeInTheDocument());
-    expect(screen.queryByTestId("unused-caches")).not.toBeInTheDocument();
   });
 });

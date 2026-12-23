@@ -2,7 +2,7 @@
 import { api } from "./api";
 
 /** {caches: [{repoId, name, directory, bytes, contentLimitBytes, metadataLimitBytes,
- *   folders: [{name, label, bytes, files, clearable}]}], unused: {directory, count, bytes}} */
+ *   folders: [{name, label, bytes, files, clearable}]}]} */
 export const loadCaches = () => api.get("/api/v1/caches").then((r) => r.data);
 
 /** Empties one target's "contents" (file data) or "metadata" (folder listings) cache; resolves to {freedBytes}. */
@@ -10,9 +10,6 @@ export const clearCache = (repoId, part) =>
   api
     .post("/api/v1/caches/clear?repo=" + encodeURIComponent(repoId) + "&part=" + encodeURIComponent(part), {})
     .then((r) => r.data);
-
-/** Removes the cache folders no target uses; resolves to {freedBytes, removed}. */
-export const clearUnusedCaches = () => api.post("/api/v1/caches/clear-unused", {}).then((r) => r.data);
 
 export const CACHE_PART_ABOUT = {
   contents: "File data read from the target. Rebuilt as files are read again.",
