@@ -448,7 +448,7 @@ func verifyNewContents(ctx context.Context, dr repo.DirectRepository, from, to t
 					continue
 				}
 
-				data, err := cr.GetContent(ctx, ci.ContentID)
+				data, err := cr.GetContent(cache.WithBypass(ctx), ci.ContentID) // from the target itself, not the cache
 				if err != nil {
 					v.fail(ctx, "content "+ci.ContentID.String()+" in pack "+string(ci.PackBlobID), errors.Wrap(err, "unable to read the stored data back"))
 					v.report()

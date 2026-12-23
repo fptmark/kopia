@@ -643,3 +643,35 @@ func TestVerifyReadsTheTargetNotTheCache(t *testing.T) {
 	second := verifyTrees(ctx, rep, roots, opts())
 	require.Positive(t, second.Errors, "damaged data on the target must fail the verify even though it was read before")
 }
+
+// The "data it added" read-back asks the target too: damaged data fails it even after a first pass cached it.
+func TestVerifyNewContentsReadsTheTargetNotTheCache(t *testing.T) {
+	ctx, env, _ := manyFilesEnvWith(t, repotesting.Options{ConnectOptions: func(o *repo.ConnectOptions) {
+		o.CachingOptions = content.CachingOptions{
+			CacheDirectory:         testutil.TempDirectory(t),
+			ContentCacheSizeBytes:  100 << 20,
+			MetadataCacheSizeBytes: 100 << 20,
+		}
+	}})
+	dr := env.Repository.(repo.DirectRepository)
+	now := time.Now()
+
+	first, err := verifyNewContents(ctx, dr, now.Add(-time.Hour), now.Add(time.Hour), nil)
+	require.NoError(t, err)
+	require.Zero(t, first.Errors, "%v", first.Failures)
+
+	for _, id := range packIDs(ctx, t, env) {
+		var data gather.WriteBuffer
+
+		require.NoError(t, env.RootStorage().GetBlob(ctx, id, 0, -1, &data))
+
+		damaged := bytes.Repeat([]byte{0xAB}, data.Length())
+		data.Close()
+
+		require.NoError(t, env.RootStorage().PutBlob(ctx, id, gather.FromSlice(damaged), blob.PutOptions{}))
+	}
+
+	second, err := verifyNewContents(ctx, dr, now.Add(-time.Hour), now.Add(time.Hour), nil)
+	require.NoError(t, err)
+	require.Positive(t, second.Errors)
+}
