@@ -1,6 +1,7 @@
 import React from "react";
 import { useLocation, useNavigate } from "react-router";
 import { queryState } from "../hooks";
+import { Caches } from "../preferences/Caches";
 import { Databases } from "../preferences/Databases";
 import { Notifications } from "../preferences/Notifications";
 import { Settings } from "../preferences/Settings";
@@ -11,6 +12,7 @@ const TABS = [
   { id: "settings", label: "Settings" },
   { id: "notifications", label: "Notifications" },
   { id: "databases", label: "Databases" },
+  { id: "caches", label: "Caches" },
 ];
 
 export function Preferences() {
@@ -28,6 +30,7 @@ export function Preferences() {
       {active.id === "settings" && <Settings draft={settings.draft} change={settings.change} />}
       {active.id === "notifications" && <Notifications />}
       {active.id === "databases" && <Databases />}
+      {active.id === "caches" && <Caches />}
     </Page>
   );
 }
