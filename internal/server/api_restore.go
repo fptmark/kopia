@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"github.com/kopia/kopia/internal/cache"
 	"os"
 
 	"github.com/pkg/errors"
@@ -106,7 +107,8 @@ func handleRestore(ctx context.Context, rc requestContext) (any, *apiError) {
 			close(opt.Cancel)
 		})
 
-		st, err := restore.Entry(ctx, rep, out, rootEntry, opt)
+		// a restore reads each piece once: it must not fill the cache with data nobody will ask for again
+		st, err := restore.Entry(cache.WithBypass(ctx), rep, out, rootEntry, opt)
 		if err == nil {
 			ctrl.ReportCounters(restoreCounters(st))
 		}

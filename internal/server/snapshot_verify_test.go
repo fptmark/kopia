@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"github.com/kopia/kopia/internal/testutil"
+	"github.com/kopia/kopia/repo/content"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -32,7 +35,13 @@ const manyFiles = 20
 func manyFilesEnv(t *testing.T) (context.Context, *repotesting.Environment, *snapshot.Manifest) {
 	t.Helper()
 
-	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	return manyFilesEnvWith(t)
+}
+
+func manyFilesEnvWith(t *testing.T, opts ...repotesting.Options) (context.Context, *repotesting.Environment, *snapshot.Manifest) {
+	t.Helper()
+
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant, opts...)
 
 	live := mockfs.NewDirectory()
 	d := live.AddDir("docs", 0o755)
@@ -596,4 +605,41 @@ func TestNothingConfiguredStillSpotChecksTheSnapshot(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, taskstore.VerifyModeSample, got[0].Mode)
 	require.True(t, got[0].OK)
+}
+
+// A read-back must ask the target, not a copy of the data this machine already holds: after a first verify has
+// read (and so cached) every file, damaging the stored data must still make the next one fail.
+func TestVerifyReadsTheTargetNotTheCache(t *testing.T) {
+	// the test repository has no data cache unless asked for one
+	ctx, env, m := manyFilesEnvWith(t, repotesting.Options{ConnectOptions: func(o *repo.ConnectOptions) {
+		o.CachingOptions = content.CachingOptions{
+			CacheDirectory:         testutil.TempDirectory(t),
+			ContentCacheSizeBytes:  100 << 20,
+			MetadataCacheSizeBytes: 100 << 20,
+		}
+	}})
+	rep := env.Repository
+
+	root, err := snapshotfs.SnapshotRoot(rep, m)
+	require.NoError(t, err)
+
+	roots := []treeRoot{{Path: m.Source.Path, Entry: root}}
+	opts := func() snapVerifyOptions { return snapVerifyOptions{Percent: 100, BlobMap: blobMapOf(ctx, t, env)} }
+
+	first := verifyTrees(ctx, rep, roots, opts())
+	require.Zero(t, first.Errors, "%v", first.Failures)
+
+	for _, id := range packIDs(ctx, t, env) {
+		var data gather.WriteBuffer
+
+		require.NoError(t, env.RootStorage().GetBlob(ctx, id, 0, -1, &data))
+
+		damaged := bytes.Repeat([]byte{0xAB}, data.Length()) // same size, so the blob listing still looks right
+		data.Close()
+
+		require.NoError(t, env.RootStorage().PutBlob(ctx, id, gather.FromSlice(damaged), blob.PutOptions{}))
+	}
+
+	second := verifyTrees(ctx, rep, roots, opts())
+	require.Positive(t, second.Errors, "damaged data on the target must fail the verify even though it was read before")
 }

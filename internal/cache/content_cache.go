@@ -54,6 +54,12 @@ func BlobIDCacheKey(id blob.ID) string {
 }
 
 func (c *contentCacheImpl) GetContent(ctx context.Context, contentID string, blobID blob.ID, offset, length int64, output *gather.WriteBuffer) error {
+	if Bypassed(ctx) {
+		output.Reset()
+
+		return errors.Wrapf(c.st.GetBlob(ctx, blobID, offset, length, output), "failed to get blob with ID %s", blobID)
+	}
+
 	if c.fetchFullBlobs {
 		return c.getContentFromFullBlob(ctx, blobID, offset, length, output)
 	}
@@ -148,6 +154,10 @@ func (c *contentCacheImpl) Close(ctx context.Context) {
 }
 
 func (c *contentCacheImpl) PrefetchBlob(ctx context.Context, blobID blob.ID) error {
+	if Bypassed(ctx) {
+		return nil
+	}
+
 	var blobData gather.WriteBuffer
 	defer blobData.Close()
 

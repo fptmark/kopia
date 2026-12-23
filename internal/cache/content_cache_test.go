@@ -356,3 +356,56 @@ type withoutTouchBlob struct {
 func (c withoutTouchBlob) TouchBlob(ctx context.Context, blobID blob.ID, threshold time.Duration) (time.Time, error) {
 	return time.Time{}, errors.New("TouchBlob not implemented")
 }
+
+// A bypassed read asks the storage itself: it ignores what the cache holds and leaves nothing behind.
+func TestBypassedReadsSkipTheCacheBothWays(t *testing.T) {
+	ctx := testlogging.Context(t)
+
+	underlying := newUnderlyingStorageForContentCacheTesting(t)
+
+	cacheStorage, err := cache.NewStorageOrNil(ctx, testutil.TempDirectory(t), 10000, "contents")
+	require.NoError(t, err)
+
+	cc, err := cache.NewContentCache(ctx, underlying, cache.Options{
+		Storage: cacheStorage,
+		Sweep:   cache.SweepSettings{MaxSizeBytes: 10000},
+	}, nil)
+	require.NoError(t, err)
+
+	defer cc.Close(ctx)
+
+	read := func(ctx context.Context, id string) []byte {
+		t.Helper()
+
+		var out gather.WriteBuffer
+		defer out.Close()
+
+		require.NoError(t, cc.GetContent(ctx, id, "content-1", 0, -1, &out))
+
+		return out.ToByteSlice()
+	}
+
+	cachedCount := func() int {
+		n := 0
+
+		require.NoError(t, cacheStorage.ListBlobs(ctx, "", func(blob.Metadata) error { n++; return nil }))
+
+		return n
+	}
+
+	bypass := cache.WithBypass(ctx)
+
+	// a bypassed read of something never cached returns the data and caches nothing
+	require.Equal(t, []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, read(bypass, "xf0f0f1"))
+	require.Zero(t, cachedCount())
+
+	// an ordinary read caches it
+	require.Equal(t, []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, read(ctx, "xf0f0f1"))
+	require.Positive(t, cachedCount())
+
+	// the target's data changes (is damaged): an ordinary read still answers from the cache, a bypassed
+	// read sees what the target really holds
+	require.NoError(t, underlying.PutBlob(ctx, "content-1", gather.FromSlice([]byte{9, 9, 9}), blob.PutOptions{}))
+	require.Equal(t, []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, read(ctx, "xf0f0f1"))
+	require.Equal(t, []byte{9, 9, 9}, read(bypass, "xf0f0f1"))
+}

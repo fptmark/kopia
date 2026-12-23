@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"github.com/kopia/kopia/internal/cache"
 	"hash"
 	"io"
 	"math/rand/v2"
@@ -260,7 +261,9 @@ func (v *snapVerify) checkFile(ctx context.Context, j verifyJob) {
 		return
 	}
 
-	r, err := v.rep.OpenObject(ctx, oid)
+	// read the data from the target itself: a copy in this machine's cache would pass without the target
+	// being asked, and the read would leave its own copy behind
+	r, err := v.rep.OpenObject(cache.WithBypass(ctx), oid)
 	if err != nil {
 		v.fail(ctx, j.path, errors.Wrap(err, "unable to open the stored data"))
 
