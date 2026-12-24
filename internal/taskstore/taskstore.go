@@ -98,6 +98,12 @@ func Open(configPath, opsPath, legacyCombinedPath string) (*Store, error) {
 		return nil, err
 	}
 
+	if err := s.backfillVerifyTaskSources(); err != nil {
+		_ = s.Close()
+
+		return nil, err
+	}
+
 	return s, nil
 }
 

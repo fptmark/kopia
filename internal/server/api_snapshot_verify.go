@@ -142,6 +142,9 @@ type sourceVerificationsResponse struct {
 	// latest snapshot (see LatestVerificationOfSources). The same source can back up to several repos, each
 	// with its own history, so callers must key by (Source, RepoID), not Source alone.
 	Verifications []taskstore.Verification `json:"verifications"`
+	// Attempts are the (source, repo) pairs whose latest verify task did not succeed -- failed, or canceled
+	// before it read everything, which records no verification at all. Empty when every latest one worked.
+	Attempts []taskstore.VerifyAttempt `json:"attempts"`
 }
 
 // handleSourceVerifications reports, for the given sources, when each one was last verified at all, on
@@ -159,12 +162,17 @@ func handleSourceVerifications(_ context.Context, rc requestContext) (any, *apiE
 		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
 	}
 
-	out := &sourceVerificationsResponse{Verifications: []taskstore.Verification{}}
+	out := &sourceVerificationsResponse{Verifications: []taskstore.Verification{}, Attempts: []taskstore.VerifyAttempt{}}
 
 	if h := srv.getOptions().TaskHistory; h != nil && len(req.Sources) > 0 {
 		var err error
 
 		out.Verifications, err = h.LatestVerificationOfSources(req.Sources)
+		if err != nil {
+			return nil, internalServerError(err)
+		}
+
+		out.Attempts, err = h.LatestVerifyAttempts(req.Sources)
 		if err != nil {
 			return nil, internalServerError(err)
 		}

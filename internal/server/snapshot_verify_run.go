@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -265,7 +266,8 @@ func describeVerifyMode(mode string, percent float64) string {
 	case taskstore.VerifyModeNew:
 		return "data it added"
 	case taskstore.VerifyModeSample:
-		return fmt.Sprintf("%g%% of files", percent)
+		// a whole number: a sample of 2.427924735444617% reads as 2%, and never as 0%
+		return fmt.Sprintf("%d%% of files", max(1, int(math.Round(percent))))
 	default:
 		return "every file"
 	}
@@ -286,6 +288,14 @@ func (s *Server) runSnapshotVerify(ctx context.Context, id string, ctrl uitask.C
 
 func (s *Server) runSnapshotVerifyInner(ctx context.Context, id string, ctrl uitask.Controller, rep repo.Repository, m *snapshot.Manifest, rv *runningVerify) error {
 	started := clock.Now()
+
+	// note the source on the task itself, so a verify that is canceled or fails before it records a result
+	// can still be found by source (see taskstore.LatestVerifyAttempts)
+	if h := s.options.TaskHistory; h != nil && ctrl.CurrentTaskID() != "" {
+		if err := h.SetTaskSource(ctrl.CurrentTaskID(), m.Source.String(), string(m.ID)); err != nil {
+			userLog(ctx).Errorf("unable to record the source of verify task %v: %v", ctrl.CurrentTaskID(), err)
+		}
+	}
 
 	reg := s.snapVerifsFor(id)
 
