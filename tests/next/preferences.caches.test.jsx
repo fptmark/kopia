@@ -43,19 +43,62 @@ describe("Preferences: Caches", () => {
     axios.post.mockReset();
   });
 
-  it("shows each target's cache, its parts and its limits", async () => {
+  it("shows one summary row per target with its sizes, path and Clear buttons", async () => {
     renderTab();
     await waitFor(() => expect(screen.getByTestId("cache-default")).toBeInTheDocument());
 
     const nas = within(screen.getByTestId("cache-default"));
+    expect(nas.getByText("NAS")).toBeInTheDocument();
     expect(nas.getByText("/Users/me/Library/Caches/kopia/26575c")).toBeInTheDocument();
-    expect(nas.getByText("File data")).toBeInTheDocument();
-    expect(nas.getByText("Folder listings")).toBeInTheDocument();
-    expect(nas.getByText("Index")).toBeInTheDocument();
+    expect(nas.getByTitle("7,340,000,000 bytes")).toBeInTheDocument(); // total
+    expect(nas.getByTitle("5,200,000,000 bytes")).toBeInTheDocument(); // file data
+    expect(nas.getByTitle("2,000,000,000 bytes")).toBeInTheDocument(); // folder listings
     expect(nas.getByTestId("clear-default-contents")).toBeEnabled();
+    expect(nas.getByTestId("clear-default-metadata")).toBeEnabled();
     expect(nas.queryByTestId("clear-default-indexes")).not.toBeInTheDocument(); // the repository opens against it
 
-    expect(screen.getByText("This target keeps no cache.")).toBeInTheDocument();
+    const s3 = within(screen.getByTestId("cache-s3"));
+    expect(s3.getByText("keeps no cache")).toBeInTheDocument();
+    expect(s3.getByTestId("clear-s3-contents")).toBeDisabled();
+  });
+
+  it("drills into a target for its parts, limits and path, and back out", async () => {
+    renderTab();
+    await waitFor(() => expect(screen.getByTestId("details-default")).toBeInTheDocument());
+    expect(screen.queryByTestId("cache-details-default")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("details-default"));
+    const details = within(screen.getByTestId("cache-details-default"));
+    expect(details.getByText("Index")).toBeInTheDocument(); // every part, not only the ones that can be cleared
+    expect(details.getByText(/only for a mounted snapshot|kept only for a mounted snapshot/i)).toBeInTheDocument();
+    expect(details.getByText("File data limit")).toBeInTheDocument();
+    expect(details.getByText("Copy path")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("details-default"));
+    expect(screen.queryByTestId("cache-details-default")).not.toBeInTheDocument();
+
+    // a click on the row opens it too, but Clear does not
+    fireEvent.click(screen.getByTestId("cache-default"));
+    expect(screen.getByTestId("cache-details-default")).toBeInTheDocument();
+  });
+
+  it("says a target with no cache keeps none when drilled into", async () => {
+    renderTab();
+    await waitFor(() => expect(screen.getByTestId("details-s3")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("details-s3"));
+    expect(screen.getAllByText("This target keeps no cache.").length).toBeGreaterThan(0);
+  });
+
+  it("clears the folder listings of one target after confirming", async () => {
+    axios.post.mockResolvedValue({ data: { freedBytes: 2000000000 } });
+    renderTab();
+    await waitFor(() => expect(screen.getByTestId("clear-default-metadata")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("clear-default-metadata"));
+    expect(screen.queryByTestId("cache-details-default")).not.toBeInTheDocument(); // Clear does not also open the row
+    await waitFor(() => expect(screen.getByText(/Nothing on the target changes/)).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("confirm"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/caches/clear?repo=default&part=metadata", {}));
   });
 
   it("clears the file data of one target only after confirming, and says what was freed", async () => {

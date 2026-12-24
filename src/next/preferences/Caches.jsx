@@ -20,100 +20,7 @@ import {
 
 const PART_TITLES = { contents: "file data", metadata: "folder listings" };
 
-/** One target's cache: where it is, how big each part is, and Clear for the parts that can be emptied. */
-function TargetCache({ cache, onChanged, notice }) {
-  const { busy, run } = useAction(notice);
-  const [clearing, setClearing] = useState(null); // the part being confirmed
-  const base2 = !!use(UIPreferencesContext).bytesStringBase2;
-
-  const clear = () =>
-    run(() => clearCache(cache.repoId, clearing), {
-      ok: (r) =>
-        `Cleared the ${PART_TITLES[clearing]} cache of ${cache.name}: ${sizeDisplayName(r.freedBytes, base2)} freed.`,
-      fail: "Not cleared",
-      then: onChanged,
-    }).then(() => setClearing(null));
-
-  const columns = [
-    {
-      id: "part",
-      header: "Part",
-      accessor: (f) => f.label,
-      cell: (f) => <span title={CACHE_PART_ABOUT[f.name]}>{f.label}</span>,
-    },
-    { id: "size", header: "Size", align: "end", accessor: (f) => f.bytes, cell: (f) => <SizeText bytes={f.bytes} /> },
-    { id: "files", header: "Files", align: "end", accessor: (f) => f.files, cell: (f) => <CountText n={f.files} /> },
-    {
-      id: "actions",
-      header: "",
-      align: "end",
-      cell: (f) =>
-        f.clearable ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy || f.bytes === 0}
-            onClick={() => setClearing(f.name)}
-            data-testid={`clear-${cache.repoId}-${f.name}`}
-          >
-            Clear
-          </Button>
-        ) : null,
-    },
-  ];
-
-  return (
-    <Panel title={cache.name} note="Local copies of data from this target.">
-      <div className="nx-stack" data-testid={"cache-" + cache.repoId}>
-        {cache.directory ? (
-          <div className="nx-row">
-            <PathText>{cache.directory}</PathText>
-            <Button size="sm" variant="secondary" onClick={() => copyText(cache.directory)}>
-              Copy
-            </Button>
-          </div>
-        ) : (
-          <Muted>This target keeps no cache.</Muted>
-        )}
-        {cache.directory && (
-          <>
-            <Stats>
-              <Stat label="Size" value={<SizeText bytes={cache.bytes} />} />
-              <Stat
-                label="File data limit"
-                value={<SizeText bytes={cache.contentLimitBytes} />}
-                note="oldest removed past this"
-              />
-              <Stat label="Listings limit" value={<SizeText bytes={cache.metadataLimitBytes} />} />
-            </Stats>
-            <DataTable
-              label={cache.name + " cache"}
-              data={cache.folders}
-              columns={columns}
-              getRowId={(f) => f.name}
-              paged={false}
-              compact
-            />
-          </>
-        )}
-      </div>
-      <ConfirmDialog
-        show={!!clearing}
-        title={`Clear the ${PART_TITLES[clearing] ?? ""} cache of ${cache.name}?`}
-        confirmLabel="Clear"
-        busy={busy}
-        onCancel={() => setClearing(null)}
-        onConfirm={clear}
-      >
-        <p>
-          This removes the local copies of {PART_TITLES[clearing]} (
-          <SizeText bytes={cache.folders.find((f) => f.name === clearing)?.bytes ?? 0} />
-          ). Nothing on the target changes. The next read of that data is slower while it is fetched again.
-        </p>
-      </ConfirmDialog>
-    </Panel>
-  );
-}
+const partBytes = (cache, name) => cache.folders?.find((f) => f.name === name)?.bytes ?? 0;
 
 /** What every target's cache adds up to, so the disk it takes is visible at a glance. */
 function CacheTotals({ caches }) {
@@ -132,10 +39,136 @@ function CacheTotals({ caches }) {
   );
 }
 
-/** The Preferences tab for the local caches. */
+/** Everything about one target's cache: where it is, its limits, and what each part is for. */
+function CacheDetails({ cache }) {
+  if (!cache.directory) {
+    return <Muted>This target keeps no cache.</Muted>;
+  }
+  const columns = [
+    { id: "part", header: "Part", accessor: (f) => f.label },
+    { id: "size", header: "Size", align: "end", accessor: (f) => f.bytes, cell: (f) => <SizeText bytes={f.bytes} /> },
+    { id: "files", header: "Files", align: "end", accessor: (f) => f.files, cell: (f) => <CountText n={f.files} /> },
+    { id: "about", header: "What it is", cell: (f) => <span className="nx-muted">{CACHE_PART_ABOUT[f.name]}</span> },
+  ];
+  return (
+    <div className="nx-stack" data-testid={"cache-details-" + cache.repoId}>
+      <div className="nx-row">
+        <PathText>{cache.directory}</PathText>
+        <Button size="sm" variant="secondary" onClick={() => copyText(cache.directory)}>
+          Copy path
+        </Button>
+      </div>
+      <Stats>
+        <Stat
+          label="File data limit"
+          value={<SizeText bytes={cache.contentLimitBytes} />}
+          note="oldest removed past this"
+        />
+        <Stat label="Folder listings limit" value={<SizeText bytes={cache.metadataLimitBytes} />} />
+      </Stats>
+      <DataTable
+        label={cache.name + " cache parts"}
+        data={cache.folders}
+        columns={columns}
+        getRowId={(f) => f.name}
+        paged={false}
+        compact
+      />
+    </div>
+  );
+}
+
+/** The Preferences tab for the local caches: one row per target, Clear for what can be emptied, and a click to drill in. */
 export function Caches() {
   const state = useLoad(loadCaches, [], { refreshMs: POLL.lazy });
   const notice = useNotice();
+  const { busy, run } = useAction(notice);
+  const [expanded, setExpanded] = useState(() => new Set());
+  const [clearing, setClearing] = useState(null); // { cache, part } being confirmed
+  const base2 = !!use(UIPreferencesContext).bytesStringBase2;
+
+  const toggle = (id) =>
+    setExpanded((set) => {
+      const next = new Set(set);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+
+  const clear = () =>
+    run(() => clearCache(clearing.cache.repoId, clearing.part), {
+      ok: (r) =>
+        `Cleared the ${PART_TITLES[clearing.part]} cache of ${clearing.cache.name}: ${sizeDisplayName(r.freedBytes, base2)} freed.`,
+      fail: "Not cleared",
+      then: state.reload,
+    }).then(() => setClearing(null));
+
+  const clearButton = (c, part, label) => (
+    <Button
+      size="sm"
+      variant="secondary"
+      disabled={busy || !c.directory || partBytes(c, part) === 0}
+      onClick={() => setClearing({ cache: c, part })}
+      data-testid={`clear-${c.repoId}-${part}`}
+    >
+      {label}
+    </Button>
+  );
+
+  const columns = [
+    { id: "target", header: "Target", accessor: (c) => c.name },
+    {
+      id: "path",
+      header: "Folder",
+      accessor: (c) => c.directory,
+      cell: (c) => (c.directory ? <PathText>{c.directory}</PathText> : <Muted>keeps no cache</Muted>),
+    },
+    {
+      id: "size",
+      header: "Size",
+      align: "end",
+      accessor: (c) => c.bytes,
+      cell: (c) => <SizeText bytes={c.bytes} />,
+    },
+    {
+      id: "fileData",
+      header: "File data",
+      align: "end",
+      accessor: (c) => partBytes(c, "contents"),
+      cell: (c) => <SizeText bytes={partBytes(c, "contents")} />,
+    },
+    {
+      id: "listings",
+      header: "Folder listings",
+      align: "end",
+      accessor: (c) => partBytes(c, "metadata"),
+      cell: (c) => <SizeText bytes={partBytes(c, "metadata")} />,
+    },
+    {
+      id: "actions",
+      header: "",
+      align: "end",
+      interactive: true,
+      cell: (c) => (
+        <span className="nx-inline">
+          {clearButton(c, "contents", "Clear file data")}
+          {clearButton(c, "metadata", "Clear folder listings")}
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-expanded={expanded.has(c.repoId)}
+            onClick={() => toggle(c.repoId)}
+            data-testid={"details-" + c.repoId}
+          >
+            {expanded.has(c.repoId) ? "Hide details" : "Details"}
+          </Button>
+        </span>
+      ),
+    },
+  ];
 
   return (
     <div className="nx-stack">
@@ -144,12 +177,37 @@ export function Caches() {
         {(d) => (
           <>
             <CacheTotals caches={d.caches} />
-            {d.caches.map((c) => (
-              <TargetCache key={c.repoId} cache={c} notice={notice} onChanged={state.reload} />
-            ))}
+            <DataTable
+              label="caches"
+              data={d.caches}
+              columns={columns}
+              getRowId={(c) => c.repoId}
+              paged={false}
+              emptyText="No target is connected."
+              rowProps={(c) => ({
+                className: "nx-clickable",
+                onClick: () => toggle(c.repoId),
+                "data-testid": "cache-" + c.repoId,
+              })}
+              rowDetail={(c) => expanded.has(c.repoId) && <CacheDetails cache={c} />}
+            />
           </>
         )}
       </Loaded>
+      <ConfirmDialog
+        show={!!clearing}
+        title={`Clear the ${PART_TITLES[clearing?.part] ?? ""} cache of ${clearing?.cache.name ?? ""}?`}
+        confirmLabel="Clear"
+        busy={busy}
+        onCancel={() => setClearing(null)}
+        onConfirm={clear}
+      >
+        <p>
+          This removes the local copies of {PART_TITLES[clearing?.part]} (
+          <SizeText bytes={clearing ? partBytes(clearing.cache, clearing.part) : 0} />
+          ). Nothing on the target changes. The next read of that data is slower while it is fetched again.
+        </p>
+      </ConfirmDialog>
     </div>
   );
 }
