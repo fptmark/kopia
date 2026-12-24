@@ -40,6 +40,12 @@ type runningVerify struct {
 	// SnapshotTime is when the snapshot being checked was taken.
 	SnapshotTime time.Time `json:"snapshotTime"`
 
+	// cachedListings lets the folder walk use the folder-listing cache. Only the automatic spot check after a
+	// snapshot sets it: it runs after every snapshot and reads folders that snapshot just wrote, so asking the
+	// target for each folder again would add many requests for no extra assurance. Every other verify asks the
+	// target for its folders, as it does for the file data.
+	cachedListings bool
+
 	// cancel is closed to take a queued verification out of the line (see cancelQueued); canceled says it was.
 	cancel   chan struct{}
 	canceled bool
@@ -153,9 +159,14 @@ func (g *snapVerifyRegistry) list(ids []string) []runningVerify {
 // startSnapshotVerify queues the verification of one snapshot as a Verify task and returns at once. It reports
 // false when that verification is already queued or running.
 func (s *Server) startSnapshotVerify(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64) bool {
+	return s.startSnapshotVerifyWith(ctx, id, rep, m, mode, percent, false)
+}
+
+// startSnapshotVerifyWith is startSnapshotVerify that says whether the folder walk may use the listing cache.
+func (s *Server) startSnapshotVerifyWith(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64, cachedListings bool) bool {
 	rv := &runningVerify{
 		SnapshotID: string(m.ID), Source: m.Source.String(), Mode: mode, Percent: percent, State: "queued", StartedAt: clock.Now(),
-		SnapshotTime: m.StartTime.ToTime(),
+		SnapshotTime: m.StartTime.ToTime(), cachedListings: cachedListings,
 	}
 
 	reg := s.snapVerifsFor(id)
@@ -345,6 +356,7 @@ func (s *Server) runSnapshotVerifyInner(ctx context.Context, id string, ctrl uit
 		// machine can't resolve locally (a different host's source, or one that's moved) just gets no live
 		// comparison, same as if nothing had changed since the snapshot.
 		opts.RootPath = m.Source.Path
+		opts.CachedListings = rv.cachedListings
 
 		if live, err := localfs.NewEntry(m.Source.Path); err == nil {
 			if liveDir, ok := live.(fs.Directory); ok {
@@ -437,8 +449,9 @@ func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Reposito
 	sp := tree.EffectivePolicy().SchedulingPolicy
 
 	var (
-		mode    string
-		percent = 100.0
+		mode           string
+		percent        = 100.0
+		cachedListings bool
 	)
 
 	switch sp.AfterSnapshotVerify {
@@ -453,6 +466,7 @@ func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Reposito
 		// big the source is -- so every source gets a continuous integrity check without a setting to tune. A
 		// scheduled Verify is how someone wants more.
 		mode, percent = taskstore.VerifyModeSample, spotCheckPercent(m)
+		cachedListings = true
 	default: // AfterSnapshotVerifyOff: explicitly opted out
 		return
 	}
@@ -460,7 +474,7 @@ func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Reposito
 	// the manifest is shared with the notification code after this returns
 	cp := *m
 
-	s.startSnapshotVerify(ctx, id, rep, &cp, mode, percent)
+	s.startSnapshotVerifyWith(ctx, id, rep, &cp, mode, percent, cachedListings)
 }
 
 // spotCheckBytes is how much of a snapshot's data the automatic spot check reads back per run.

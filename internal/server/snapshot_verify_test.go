@@ -675,3 +675,50 @@ func TestVerifyNewContentsReadsTheTargetNotTheCache(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, second.Errors)
 }
+
+// A verify asks the target for the folders as well as the files, so damage to a folder's stored data is found even
+// after the folder was read once; only the automatic spot check after a snapshot uses the listing cache.
+func TestVerifyReadsFolderListingsFromTheTargetUnlessToldNotTo(t *testing.T) {
+	ctx, env, m := manyFilesEnvWith(t, repotesting.Options{ConnectOptions: func(o *repo.ConnectOptions) {
+		o.CachingOptions = content.CachingOptions{
+			CacheDirectory:         testutil.TempDirectory(t),
+			ContentCacheSizeBytes:  100 << 20,
+			MetadataCacheSizeBytes: 100 << 20,
+		}
+	}})
+	rep := env.Repository
+
+	root, err := snapshotfs.SnapshotRoot(rep, m)
+	require.NoError(t, err)
+
+	roots := []treeRoot{{Path: m.Source.Path, Entry: root}}
+	opts := func(cached bool) snapVerifyOptions {
+		return snapVerifyOptions{Percent: 100, CachedListings: cached, BlobMap: blobMapOf(ctx, t, env)}
+	}
+
+	// reading the folders once leaves them in the listing cache
+	warm := verifyTrees(ctx, rep, roots, opts(true))
+	require.Zero(t, warm.Errors, "%v", warm.Failures)
+
+	// damage only the packs that hold folder listings
+	damaged := 0
+
+	require.NoError(t, env.RootStorage().ListBlobs(ctx, "q", func(bm blob.Metadata) error {
+		var data gather.WriteBuffer
+		defer data.Close()
+
+		require.NoError(t, env.RootStorage().GetBlob(ctx, bm.BlobID, 0, -1, &data))
+		require.NoError(t, env.RootStorage().PutBlob(ctx, bm.BlobID, gather.FromSlice(bytes.Repeat([]byte{0xAB}, data.Length())), blob.PutOptions{}))
+
+		damaged++
+
+		return nil
+	}))
+	require.Positive(t, damaged, "the snapshot has folder listings stored in their own packs")
+
+	cached := verifyTrees(ctx, rep, roots, opts(true))
+	require.Zero(t, cached.Errors, "the listing cache answered, as it is allowed to for the automatic spot check")
+
+	fresh := verifyTrees(ctx, rep, roots, opts(false))
+	require.Positive(t, fresh.Errors, "damaged folder data on the target must fail a verify even though the folders were read before")
+}

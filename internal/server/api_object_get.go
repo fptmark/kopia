@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kopia/kopia/internal/cache"
 	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/repo/object"
@@ -30,7 +31,9 @@ func handleObjectGet(ctx context.Context, rc requestContext) {
 		return
 	}
 
-	obj, err := rc.rep.OpenObject(ctx, oid)
+	// a download or preview reads the data once: a copy kept on this machine's disk would rarely be asked for
+	// again. A folder listing opened here (a directory object) still goes through the folder-listing cache.
+	obj, err := rc.rep.OpenObject(cache.WithBypassFileData(ctx), oid)
 	if errors.Is(err, object.ErrObjectNotFound) {
 		http.Error(rc.w, "object not found", http.StatusNotFound)
 		return

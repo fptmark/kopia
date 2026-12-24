@@ -107,8 +107,9 @@ func handleRestore(ctx context.Context, rc requestContext) (any, *apiError) {
 			close(opt.Cancel)
 		})
 
-		// a restore reads each piece once: it must not fill the cache with data nobody will ask for again
-		st, err := restore.Entry(cache.WithBypass(ctx), rep, out, rootEntry, opt)
+		// a restore reads each piece once: it must not fill the cache with file data nobody will ask for again.
+		// Walking the folders still uses the folder-listing cache.
+		st, err := restore.Entry(cache.WithBypassFileData(ctx), rep, out, rootEntry, opt)
 		if err == nil {
 			ctrl.ReportCounters(restoreCounters(st))
 		}

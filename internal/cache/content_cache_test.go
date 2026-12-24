@@ -409,3 +409,49 @@ func TestBypassedReadsSkipTheCacheBothWays(t *testing.T) {
 	require.Equal(t, []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, read(ctx, "xf0f0f1"))
 	require.Equal(t, []byte{9, 9, 9}, read(bypass, "xf0f0f1"))
 }
+
+// A file-data bypass skips the cache that holds ranges of file data but still uses the one that fetches whole
+// blobs (folder listings); a full bypass skips both.
+func TestFileDataBypassKeepsTheFolderListingCache(t *testing.T) {
+	ctx := testlogging.Context(t)
+
+	for _, tc := range []struct {
+		name        string
+		wholeBlobs  bool
+		bypass      func(context.Context) context.Context
+		wantCaching bool
+	}{
+		{"file data cache, file data bypass", false, cache.WithBypassFileData, false},
+		{"folder listing cache, file data bypass", true, cache.WithBypassFileData, true},
+		{"file data cache, full bypass", false, cache.WithBypass, false},
+		{"folder listing cache, full bypass", true, cache.WithBypass, false},
+		{"file data cache, no bypass", false, func(ctx context.Context) context.Context { return ctx }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			underlying := newUnderlyingStorageForContentCacheTesting(t)
+
+			cacheStorage, err := cache.NewStorageOrNil(ctx, testutil.TempDirectory(t), 10000, "contents")
+			require.NoError(t, err)
+
+			cc, err := cache.NewContentCache(ctx, underlying, cache.Options{
+				Storage:        cacheStorage,
+				FetchFullBlobs: tc.wholeBlobs,
+				Sweep:          cache.SweepSettings{MaxSizeBytes: 10000},
+			}, nil)
+			require.NoError(t, err)
+
+			defer cc.Close(ctx)
+
+			var out gather.WriteBuffer
+			defer out.Close()
+
+			require.NoError(t, cc.GetContent(tc.bypass(ctx), "xf0f0f1", "content-1", 0, -1, &out))
+			require.Equal(t, []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, out.ToByteSlice())
+
+			n := 0
+
+			require.NoError(t, cacheStorage.ListBlobs(ctx, "", func(blob.Metadata) error { n++; return nil }))
+			require.Equal(t, tc.wantCaching, n > 0)
+		})
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kopia/kopia/internal/auth"
+	"github.com/kopia/kopia/internal/cache"
 	"github.com/kopia/kopia/internal/clock"
 	"github.com/kopia/kopia/internal/mount"
 	"github.com/kopia/kopia/internal/notifyhub"
@@ -1465,7 +1466,10 @@ func (s *Server) runMaintenanceTask(ctx context.Context, id string, dr repo.Dire
 					runErr := repo.DirectWriteSession(ctx, dr, repo.WriteSessionOptions{
 						Purpose: "periodicMaintenance",
 					}, func(ctx context.Context, w repo.DirectRepositoryWriter) error {
-						return snapshotmaintenance.Run(ctx, w, maintenance.ModeAuto, false, maintenance.SafetyFull)
+						// rewriting packs reads each piece of file data once, then deletes the pack it came from: a copy
+						// in the cache would only fill the disk. The garbage-collection walk over every folder is what the
+						// folder-listing cache is for, so that stays.
+						return snapshotmaintenance.Run(cache.WithBypassFileData(ctx), w, maintenance.ModeAuto, false, maintenance.SafetyFull)
 					})
 
 					// whatever subtasks actually ran (GC, pack/content rewrite, index compaction, log cleanup, ...)
@@ -2093,6 +2097,9 @@ func New(ctx context.Context, options *Options) (*Server, error) {
 
 	s.setupRules(ctx)
 	s.setupNotifications(ctx)
+
+	// mounts do not survive a restart, so file data left in a cache from before it has no one to serve
+	s.clearFileDataCaches(ctx, "")
 
 	if s.notifyHub != nil {
 		go s.notifyHub.RunSummaries(ctx)

@@ -180,6 +180,28 @@ func (s *Server) cacheTargets() ([]cacheEntry, error) {
 	return out, nil
 }
 
+// clearFileDataCaches empties the file-data cache of target id, or of every target when id is "". Nothing in the
+// app asks for file data to be kept, except a mounted snapshot, which reads the same pieces over and over; once
+// nothing is mounted a copy is only leftover. A failure is logged and otherwise ignored: the cache is a copy, and
+// the size limit still bounds it.
+func (s *Server) clearFileDataCaches(ctx context.Context, id string) {
+	targets, err := s.cacheTargets()
+	if err != nil {
+		userLog(ctx).Errorf("unable to find the file data caches: %v", err)
+		return
+	}
+
+	for _, t := range targets {
+		if t.Directory == "" || (id != "" && t.RepoID != id) {
+			continue
+		}
+
+		if _, err := clearCachePart(t.Directory, cacheContents); err != nil {
+			userLog(ctx).Errorf("unable to clear the file data cache of %v: %v", t.Name, err)
+		}
+	}
+}
+
 // handleCachesList describes each target's cache folder.
 func handleCachesList(_ context.Context, rc requestContext) (any, *apiError) {
 	srv, ok := rc.srv.(*Server)

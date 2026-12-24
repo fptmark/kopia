@@ -78,6 +78,9 @@ type snapVerifyOptions struct {
 	// live re-check, so a BlobMap miss is reported as missing immediately.
 	BlobReader blob.Reader
 	Progress   func(snapVerifyStats)
+	// CachedListings lets the folder walk use the folder-listing cache. By default the folders are read from the
+	// target too, so damage to a folder's stored data is found like damage to a file's.
+	CachedListings bool
 	// LiveRoot, when set, is the live filesystem corresponding to RootPath (the single tree root being
 	// verified): every file this run already reads back from the repository (the Percent gate below) is also
 	// compared against its live copy at the same relative path, instead of the old once-a-day, one-random-
@@ -112,6 +115,10 @@ type verifyJob struct {
 // verifyTrees reads back the given snapshot trees. Directories are walked once each, however often they
 // occur; files that share stored data are checked once.
 func verifyTrees(ctx context.Context, rep repo.Repository, roots []treeRoot, opts snapVerifyOptions) snapVerifyResult {
+	if !opts.CachedListings {
+		ctx = cache.WithBypass(ctx)
+	}
+
 	v := &snapVerify{rep: rep, opts: opts, progressThrottle: throttle{interval: verifyProgressEvery}}
 	v.total.Store(opts.ExpectedFiles)
 

@@ -11,7 +11,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kopia/kopia/internal/mount"
 	"github.com/kopia/kopia/internal/taskstore"
+	"github.com/kopia/kopia/repo"
+	"github.com/kopia/kopia/repo/content"
+	"github.com/kopia/kopia/repo/object"
 )
 
 func writeFile(t *testing.T, path string, n int) {
@@ -98,4 +102,73 @@ func TestCachesListAndClearThroughTheAPI(t *testing.T) {
 	rc.req = httptest.NewRequest(http.MethodPost, "/api/v1/caches/clear?repo=nope&part=metadata", nil)
 	_, apiErr = handleCacheClear(context.Background(), rc)
 	require.NotNil(t, apiErr)
+}
+
+// File data is kept for the mount that reads the same pieces repeatedly; when the last mount is gone it is cleared,
+// and the folder listings stay.
+func TestUnmountingTheLastMountClearsTheFileDataCache(t *testing.T) {
+	s, h, dir := newHistoryServer(t)
+	s.options.LocalDB = h
+
+	nas := filepath.Join(dir, "Caches", "kopia", "nas")
+	fakeCache(t, nas, 1000, 400)
+
+	cfg := filepath.Join(dir, "nas.config")
+	raw, err := json.Marshal(map[string]any{"caching": map[string]any{"cacheDirectory": nas, "maxCacheSize": 5000}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfg, raw, 0o600))
+	require.NoError(t, h.AddRepo(taskstore.RegisteredRepo{ID: "nas", DisplayName: "NAS", ConfigFile: cfg}))
+
+	cr := &connectedRepo{mounts: map[object.ID]mount.Controller{}}
+	s.repos["nas"] = cr
+
+	first, err := object.ParseID("k0123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
+
+	second, err := object.ParseID("k1123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
+
+	cr.mounts[first] = &fakeMountController{}
+	cr.mounts[second] = &fakeMountController{}
+
+	s.deleteMount("nas", first)
+
+	data, _ := dirSize(filepath.Join(nas, "contents"))
+	require.Positive(t, data, "another mount is still reading, so its file data stays")
+
+	s.deleteMount("nas", second)
+
+	data, _ = dirSize(filepath.Join(nas, "contents"))
+	require.Zero(t, data-3, "only the layout file is left") // .shards is 3 bytes
+
+	meta, _ := dirSize(filepath.Join(nas, "metadata"))
+	require.EqualValues(t, 400, meta, "folder listings stay")
+
+	// a restart clears what a crash or an earlier run left
+	fakeCache(t, nas, 1000, 400)
+	s.clearFileDataCaches(context.Background(), "")
+
+	data, _ = dirSize(filepath.Join(nas, "contents"))
+	require.EqualValues(t, 3, data)
+}
+
+func TestNewTargetsGetASmallFileDataCacheAndKeepTheFolderListingSize(t *testing.T) {
+	s, _, _ := newHistoryServer(t)
+
+	for _, tc := range []struct {
+		name                                 string
+		content, meta, wantContent, wantMeta int64
+	}{
+		{"both at the old default", 5000 << 20, 5000 << 20, fileDataCacheBytes, 5000 << 20},
+		{"metadata unset follows the old content size", 5000 << 20, 0, fileDataCacheBytes, 5000 << 20},
+		{"already smaller stays", 100 << 20, 2000 << 20, 100 << 20, 2000 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.options.ConnectOptions = &repo.ConnectOptions{CachingOptions: content.CachingOptions{ContentCacheSizeBytes: tc.content, MetadataCacheSizeBytes: tc.meta}}
+
+			got := s.getConnectOptions(repo.ClientOptions{})
+			require.EqualValues(t, tc.wantContent, got.ContentCacheSizeBytes)
+			require.EqualValues(t, tc.wantMeta, got.MetadataCacheSizeBytes)
+		})
+	}
 }

@@ -58,12 +58,25 @@ func (s *Server) listMounts(id string) map[object.ID]mount.Controller {
 }
 
 func (s *Server) deleteMount(id string, oid object.ID) {
+	if s.removeMount(id, oid) {
+		// a mount is the one thing that keeps file data in the cache (see clearFileDataCaches); the last one is gone
+		s.clearFileDataCaches(s.rootctx, id)
+	}
+}
+
+// removeMount forgets a mount and reports whether it was the target's last one.
+func (s *Server) removeMount(id string, oid object.ID) bool {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()
 
-	if cr := s.repos[id]; cr != nil {
-		delete(cr.mounts, oid)
+	cr := s.repos[id]
+	if cr == nil {
+		return false
 	}
+
+	delete(cr.mounts, oid)
+
+	return len(cr.mounts) == 0
 }
 
 // +checklocks:s.serverMutex

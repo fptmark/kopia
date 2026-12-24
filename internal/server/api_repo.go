@@ -378,9 +378,24 @@ func handleRepoSetThrottle(_ context.Context, rc requestContext) (any, *apiError
 	return &serverapi.Empty{}, nil
 }
 
+// fileDataCacheBytes is how much file data a target's cache may hold. Nothing in the app asks for file data to be
+// kept (verify, maintenance, restore and downloads skip the cache); only a mounted snapshot reads the same pieces
+// repeatedly, and its copies are cleared when the last mount goes. The limit is just a bound on that.
+const fileDataCacheBytes = 500 << 20
+
 func (s *Server) getConnectOptions(cliOpts repo.ClientOptions) *repo.ConnectOptions {
 	o := *s.options.ConnectOptions
 	o.ClientOptions = o.Override(cliOpts)
+
+	// an unset metadata size falls back to the file data size, so it is set first: the folder-listing cache keeps
+	// the size it had
+	if o.MetadataCacheSizeBytes == 0 {
+		o.MetadataCacheSizeBytes = o.ContentCacheSizeBytes
+	}
+
+	if o.ContentCacheSizeBytes > fileDataCacheBytes {
+		o.ContentCacheSizeBytes = fileDataCacheBytes
+	}
 
 	return &o
 }
