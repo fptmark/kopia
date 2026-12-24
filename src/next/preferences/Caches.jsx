@@ -119,12 +119,18 @@ export function Caches() {
   );
 
   const columns = [
-    { id: "target", header: "Target", accessor: (c) => c.name },
     {
-      id: "path",
-      header: "Folder",
-      accessor: (c) => c.directory,
-      cell: (c) => (c.directory ? <PathText wrap>{c.directory}</PathText> : <Muted>keeps no cache</Muted>),
+      id: "target",
+      header: "Target",
+      accessor: (c) => c.name,
+      cell: (c) => (
+        <div>
+          <div>{c.name}</div>
+          <div className="small">
+            {c.directory ? <PathText wrap>{c.directory}</PathText> : <Muted>keeps no cache</Muted>}
+          </div>
+        </div>
+      ),
     },
     {
       id: "size",
