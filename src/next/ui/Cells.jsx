@@ -93,11 +93,15 @@ export function DateTimeText({ value, ago = false, long = false, ...rest }) {
   );
 }
 
-/** A file path or pattern, in the code font. */
-export function PathText({ children, dir = false, ...rest }) {
+/** A file path or pattern, in the code font. wrap lets a long path break after a "/", for a table cell that must shrink. */
+export function PathText({ children, dir = false, wrap = false, ...rest }) {
+  const text =
+    wrap && typeof children === "string"
+      ? children.split("/").flatMap((part, i, all) => [part, i < all.length - 1 ? "/" : "", <wbr key={i} />])
+      : children;
   return (
     <span className="nx-path" {...rest}>
-      {children}
+      {text}
       {dir ? "/" : ""}
     </span>
   );

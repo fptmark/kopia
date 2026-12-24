@@ -466,6 +466,9 @@
   font-size: 0.85em;
   overflow-wrap: break-word;
 }
+.nx-nowrap {
+  white-space: nowrap;
+}
 .nx-date {
   white-space: nowrap;
 }

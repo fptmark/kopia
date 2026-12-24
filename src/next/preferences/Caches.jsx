@@ -124,7 +124,7 @@ export function Caches() {
       id: "path",
       header: "Folder",
       accessor: (c) => c.directory,
-      cell: (c) => (c.directory ? <PathText>{c.directory}</PathText> : <Muted>keeps no cache</Muted>),
+      cell: (c) => (c.directory ? <PathText wrap>{c.directory}</PathText> : <Muted>keeps no cache</Muted>),
     },
     {
       id: "size",
@@ -153,7 +153,7 @@ export function Caches() {
       align: "end",
       interactive: true,
       cell: (c) => (
-        <span className="nx-inline">
+        <span className="nx-inline nx-nowrap">
           {clearButton(c, "contents", "Clear file data")}
           {clearButton(c, "metadata", "Clear folder listings")}
           <Button
