@@ -1,7 +1,7 @@
 import React, { use, useState } from "react";
 import Button from "react-bootstrap/Button";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
-import { CACHE_PART_ABOUT, clearCache, loadCaches } from "../caches";
+import { CACHE_PART_ABOUT, cacheTotals, clearCache, loadCaches } from "../caches";
 import { copyText, sizeDisplayName } from "../format";
 import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import {
@@ -115,6 +115,23 @@ function TargetCache({ cache, onChanged, notice }) {
   );
 }
 
+/** What every target's cache adds up to, so the disk it takes is visible at a glance. */
+function CacheTotals({ caches }) {
+  const t = cacheTotals(caches);
+  return (
+    <Panel title="All targets" note="Local copies of data from the targets, on this computer.">
+      <div data-testid="cache-totals">
+        <Stats>
+          <Stat label="Total" value={<SizeText bytes={t.total} />} />
+          <Stat label="File data" value={<SizeText bytes={t.fileData} />} note="only while a snapshot is mounted" />
+          <Stat label="Folder listings" value={<SizeText bytes={t.listings} />} />
+          <Stat label="Index and other" value={<SizeText bytes={t.other} />} />
+        </Stats>
+      </div>
+    </Panel>
+  );
+}
+
 /** The Preferences tab for the local caches. */
 export function Caches() {
   const state = useLoad(loadCaches, [], { refreshMs: POLL.lazy });
@@ -126,6 +143,7 @@ export function Caches() {
       <Loaded state={state}>
         {(d) => (
           <>
+            <CacheTotals caches={d.caches} />
             {d.caches.map((c) => (
               <TargetCache key={c.repoId} cache={c} notice={notice} onChanged={state.reload} />
             ))}
