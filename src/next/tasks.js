@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { formatSpan } from "./format";
+import { formatPercent, formatSpan } from "./format";
 
 export { shortTaskError, taskDescription, taskErrorHint } from "../utils/taskutil";
 
@@ -91,7 +91,7 @@ export function verifyModeText(mode, percent) {
   if (mode === "new") {
     return "data it added";
   }
-  return mode === "sample" ? `${percent}% of files` : "every file";
+  return mode === "sample" ? `${formatPercent(percent)} of files` : "every file";
 }
 
 export function cancelTask(id) {

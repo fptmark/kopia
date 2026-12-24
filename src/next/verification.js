@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { formatPercent } from "./format";
 import { repoPath } from "./repository";
 
 /** Queues a read-back of each snapshot. mode: "new" (the data each added), "sample" (percent of the files) or "full".
@@ -61,7 +62,7 @@ export function describeCovered(v) {
     return "the data this snapshot added";
   }
   if (v.mode === "sample") {
-    return v.percent + "% of the files";
+    return formatPercent(v.percent) + " of the files";
   }
   return "every file";
 }

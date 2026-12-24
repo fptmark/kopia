@@ -134,6 +134,11 @@ export function copyText(text) {
   return navigator.clipboard?.writeText(text).catch(() => {});
 }
 
+/** A share as a whole number, 2.43 -> "2%" (never "0%" for something above zero). */
+export function formatPercent(p) {
+  return Math.max(Math.round(p), p > 0 ? 1 : 0) + "%";
+}
+
 /** A whole count with thousands separators, the same everywhere. */
 export function formatCount(n) {
   return Number(n).toLocaleString("en-US");

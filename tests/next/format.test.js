@@ -81,3 +81,13 @@ describe("includesText", () => {
     expect(includesText("anything", undefined)).toBe(true);
   });
 });
+
+describe("formatPercent", () => {
+  it("shows a whole number, and never 0% for something above zero", async () => {
+    const { formatPercent } = await import("../../src/next/format");
+    expect(formatPercent(2.427924735444617)).toBe("2%");
+    expect(formatPercent(0.2)).toBe("1%");
+    expect(formatPercent(100)).toBe("100%");
+    expect(formatPercent(0)).toBe("0%");
+  });
+});

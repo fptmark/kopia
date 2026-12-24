@@ -625,6 +625,11 @@ a.nx-chip:hover {
   text-decoration: none;
 }
 
+/* an asterisk note: the same place as the warning triangle, but no color -- it is information, not a problem */
+.nx-chip-note {
+  color: inherit;
+}
+
 /* an icon-only hint that's also a link (e.g. wrapped in FromLink) -- just the glyph and its hover
  * tooltip, not a styled link: no link color, no underline even on hover. */
 .nx-icon-link,

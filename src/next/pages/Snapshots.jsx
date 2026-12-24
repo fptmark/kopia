@@ -18,6 +18,7 @@ import {
 } from "../snapshots";
 import {
   Chip,
+  ChipHint,
   DataTable,
   DateTimeText,
   FailedBadge,
@@ -33,7 +34,7 @@ import {
 } from "../ui";
 import { AssignReposDialog, DeleteSourceDialog, RemoveTargetDialog } from "../sources/SourceDialogs";
 import { SourceTargets } from "../sources/SourceTargets";
-import { chipKind, chipStatusDetail, rollup, scheduleHint, verifyTip } from "../sources/status";
+import { chipKind, chipStatusDetail, rollup, scheduleHint, verifyProblem, verifyTip } from "../sources/status";
 import { groupVerifications, loadSourceVerifications, loadVerifications, verifySnapshots } from "../verification";
 
 const LOCAL = "local";
@@ -86,6 +87,16 @@ export function Snapshots() {
     () => Object.fromEntries((srcVerif.data?.verifications ?? []).map((v) => [v.source + "|" + v.repoId, v])),
     [srcVerif.data],
   );
+  // the latest verify task of a target when it didn't succeed -- same key as latestByTarget
+  const attemptByTarget = useMemo(
+    () => Object.fromEntries((srcVerif.data?.attempts ?? []).map((a) => [a.source + "|" + a.repoId, a])),
+    [srcVerif.data],
+  );
+  /** why a target's verify may need attention, or null (see verifyProblem) */
+  const verifyIssue = (source, repoId) => {
+    const key = sourceString(source) + "|" + repoId;
+    return verifyProblem(latestByTarget[key], attemptByTarget[key]);
+  };
   // the collapsed row has no single target to key by -- it shows whichever target's verify is most recent,
   // same spirit as rollup()'s "newest across every target."
   const latestBySource = useMemo(() => {
@@ -183,6 +194,7 @@ export function Snapshots() {
             srcVerif,
             verified,
             latestByTarget,
+            attemptByTarget,
             act,
             setVerifying,
             setRemovingTarget,
@@ -235,14 +247,16 @@ export function Snapshots() {
                           g.repos.map((repo) => {
                             const name = repoLabel(repo);
                             const conn = repoDescriptions[repo.repoId];
-                            const hint = scheduleHint(repo.status);
+                            const note = scheduleHint(repo.status);
+                            const issue = verifyIssue(g.source, repo.repoId);
                             return (
                               <Chip
                                 key={repo.repoId}
                                 kind={chipKind(repo.status)}
                                 dot
-                                hint={!!hint}
-                                title={`${name}${conn ? " — " + conn : ""}\n${chipStatusDetail(repo.status)}${hint ? "\n" + hint : ""}`}
+                                note={!!note}
+                                hint={!!issue}
+                                title={`${name}${conn ? " — " + conn : ""}\n${chipStatusDetail(repo.status)}${note ? "\n* " + note : ""}${issue ? "\n⚠ " + issue : ""}`}
                               >
                                 {name}
                               </Chip>
@@ -296,8 +310,11 @@ export function Snapshots() {
                     header: "Last verify",
                     cell: (g) => {
                       const sourceLastVerify = latestBySource[sourceString(g.source)];
+                      const issues = g.repos
+                        .map((r) => [repoLabel(r), verifyIssue(g.source, r.repoId)])
+                        .filter(([, issue]) => issue);
                       return (
-                        <>
+                        <span className="nx-inline">
                           {!srcVerif.data ? (
                             <Muted />
                           ) : !sourceLastVerify ? (
@@ -305,7 +322,10 @@ export function Snapshots() {
                           ) : (
                             <DateTimeText value={sourceLastVerify.finishedAt} ago title={verifyTip(sourceLastVerify)} />
                           )}
-                        </>
+                          {issues.length > 0 && (
+                            <ChipHint title={issues.map(([name, issue]) => `${name}: ${issue}`).join("\n")} />
+                          )}
+                        </span>
                       );
                     },
                   },

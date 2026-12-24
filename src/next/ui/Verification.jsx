@@ -3,7 +3,7 @@ import ProgressBar from "react-bootstrap/ProgressBar";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { FromLink } from "./FromLink";
-import { formatLongDateTime, formatCount } from "../format";
+import { formatCount, formatLongDateTime, formatPercent } from "../format";
 import { useLoad } from "../hooks";
 import { describeCovered, loadVerificationFailures } from "../verification";
 import { CountText, DateTimeText, Muted, PathText, SizeText, StatusBadge } from "./Cells";
@@ -86,7 +86,7 @@ export function ProgressBit({ percent, ariaLabel }) {
 }
 
 const whatIsRead = (r) =>
-  r.mode === "new" ? "added data" : r.mode === "sample" ? r.percent + "% sample" : "every file";
+  r.mode === "new" ? "added data" : r.mode === "sample" ? formatPercent(r.percent) + " sample" : "every file";
 
 const idleSeconds = (r) => (r.progressAt ? Math.floor((Date.now() - new Date(r.progressAt).getTime()) / 1000) : 0);
 const idleMinutes = (r) => (idleSeconds(r) >= 60 ? Math.floor(idleSeconds(r) / 60) || 1 : 0);
@@ -117,7 +117,8 @@ export function VerifyProgress({ r }) {
       <span className="nx-muted small">
         {r.phase === "listing"
           ? "Listing stored data · " + elapsedText(r)
-          : "Verifying" + (r.mode === "sample" ? " " + r.percent + "%" : r.mode === "new" ? " added data" : "")}
+          : "Verifying" +
+            (r.mode === "sample" ? " " + formatPercent(r.percent) : r.mode === "new" ? " added data" : "")}
         {idleMinutes(r) >= (r.phase === "listing" ? 5 : 1) && (
           <span className="text-warning-emphasis">
             {" "}
@@ -136,7 +137,7 @@ export function VerifyProgress({ r }) {
 }
 
 const badgeLabel = (v) =>
-  v.mode === "new" ? "Added data ok" : v.mode === "sample" ? v.percent + "% verified" : "Verified";
+  v.mode === "new" ? "Added data ok" : v.mode === "sample" ? formatPercent(v.percent) + " verified" : "Verified";
 
 /**
  * What is known about one snapshot's health: a badge for its latest verification (automatic or manual) with when

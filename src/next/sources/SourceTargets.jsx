@@ -7,8 +7,8 @@ import { formatLongDateTime } from "../format";
 import { scheduleState } from "../policy/scheduleState";
 import { repoLabel } from "../repos";
 import { cancelSnapshot, historyUrl, sourceString, startSnapshot, uploadProgress } from "../snapshots";
-import { Busy, ChipHint, DataTable, DateTimeText, FromLink, Muted, SizeText, StatusBadge } from "../ui";
-import { verifyTip } from "./status";
+import { Busy, ChipHint, ChipNote, DataTable, DateTimeText, FromLink, Muted, SizeText, StatusBadge } from "../ui";
+import { scheduleHint, verifyProblem, verifyTip } from "./status";
 
 /** Policy/Verify/Snap/Delete for one target -- history for this target is the row's own click (see
  * repo-status-row below), not a button here, so it isn't a second, conflicting action on the same row.
@@ -120,7 +120,16 @@ function SourceActions({
 
 /** The targets of one source, shown under its row: each target's own size, last snapshot, verify, schedule and
  * actions. */
-export function SourceTargets({ group: g, srcVerif, verified, latestByTarget, act, setVerifying, setRemovingTarget }) {
+export function SourceTargets({
+  group: g,
+  srcVerif,
+  verified,
+  latestByTarget,
+  attemptByTarget = {},
+  act,
+  setVerifying,
+  setRemovingTarget,
+}) {
   const id = sourceString(g.source);
   const navigate = useNavigate();
   const base2 = !!use(UIPreferencesContext).bytesStringBase2;
@@ -137,27 +146,30 @@ export function SourceTargets({ group: g, srcVerif, verified, latestByTarget, ac
     const curVerif = verified[s.lastSnapshot?.id]?.latest;
     const autoVerifyOff = !s.schedule?.afterSnapshotVerify || s.schedule.afterSnapshotVerify === "off";
     const scheduledLabel = [sched === "scheduled" && "snap", !autoVerifyOff && "verify"].filter(Boolean).join("+");
-    const verifyInfo = !s.lastSnapshot
+    // problems (a triangle, may need attention) and notes (an asterisk, just worth knowing) -- see verifyProblem
+    const key = sourceString(g.source) + "|" + repo.repoId;
+    const problem = verifyProblem(v, attemptByTarget[key]);
+    const baseInfo = !s.lastSnapshot
       ? null
       : curVerif
         ? curVerif.ok
           ? { date: curVerif, title: "Verified, no issues." }
           : {
               date: curVerif,
-              badge: "error",
+              badge: "problem",
               title: `The last verify, on this snapshot from ${formatLongDateTime(curVerif.finishedAt)}, found problems -- see Verify history.`,
             }
         : v
           ? !v.ok
             ? {
                 date: v,
-                badge: "error",
+                badge: "problem",
                 title: `The last verify, on the snapshot from ${formatLongDateTime(v.finishedAt)}, found problems -- see Verify history.`,
               }
             : autoVerifyOff
               ? {
                   date: v,
-                  badge: "warning",
+                  badge: "note",
                   title: `Passed its last check on ${formatLongDateTime(v.finishedAt)}, but a newer snapshot has been taken since -- nothing will verify it automatically.`,
                 }
               : {
@@ -167,7 +179,7 @@ export function SourceTargets({ group: g, srcVerif, verified, latestByTarget, ac
           : autoVerifyOff
             ? {
                 date: null,
-                badge: "warning",
+                badge: "note",
                 title:
                   "Not verified, and no automatic verify is configured -- nothing will check this unless you run Verify by hand.",
               }
@@ -175,6 +187,11 @@ export function SourceTargets({ group: g, srcVerif, verified, latestByTarget, ac
                 date: null,
                 title: "Not verified yet -- an automatic verify will run after the next check.",
               };
+
+    const verifyInfo =
+      baseInfo && problem
+        ? { ...baseInfo, date: baseInfo.date ?? v ?? null, badge: "problem", title: problem }
+        : baseInfo;
 
     return { repo, s, paused, sched, checkedSinceUnchanged, scheduledLabel, verifyInfo };
   });
@@ -207,7 +224,7 @@ export function SourceTargets({ group: g, srcVerif, verified, latestByTarget, ac
     {
       id: "last",
       header: "Last snapshot",
-      cell: ({ s, paused, sched, checkedSinceUnchanged }) => (
+      cell: ({ s, paused, checkedSinceUnchanged }) => (
         <>
           <span className="nx-inline">
             {s.lastSnapshot ? <DateTimeText value={s.lastSnapshot.startTime} ago /> : <Muted>none yet</Muted>}
@@ -242,7 +259,7 @@ export function SourceTargets({ group: g, srcVerif, verified, latestByTarget, ac
               )}
             {/* independent of the health badges above: whether anything runs on its own at all,
                 separate from whether the data itself is fine right now. */}
-            {sched === "manual" && <ChipHint title="Only snapshots when started by hand" />}
+            {scheduleHint(s) && <ChipNote title={scheduleHint(s)} />}
           </span>
         </>
       ),
@@ -254,27 +271,30 @@ export function SourceTargets({ group: g, srcVerif, verified, latestByTarget, ac
         <>
           {!srcVerif.data || !verifyInfo ? (
             <Muted />
-          ) : !verifyInfo.date ? (
-            <span className="nx-muted" title={verifyInfo.title}>
-              never
-            </span>
           ) : (
             <span className="nx-inline">
-              <DateTimeText
-                value={verifyInfo.date.finishedAt}
-                ago
-                title={verifyInfo.badge ? verifyTip(verifyInfo.date) : verifyInfo.title}
-              />
-              {verifyInfo.badge && (
+              {verifyInfo.date ? (
+                <DateTimeText
+                  value={verifyInfo.date.finishedAt}
+                  ago
+                  title={verifyInfo.badge ? verifyTip(verifyInfo.date) : verifyInfo.title}
+                />
+              ) : (
+                <span className="nx-muted" title={verifyInfo.title}>
+                  never
+                </span>
+              )}
+              {verifyInfo.badge === "problem" && (
                 <FromLink
                   className="nx-icon-link"
                   to={historyUrl(g.source, repo.repoId)}
                   onClick={(e) => e.stopPropagation()}
                   title={verifyInfo.title}
                 >
-                  <StatusBadge kind={verifyInfo.badge}>{"⚠"}</StatusBadge>
+                  <ChipHint />
                 </FromLink>
               )}
+              {verifyInfo.badge === "note" && <ChipNote title={verifyInfo.title} />}
             </span>
           )}
         </>

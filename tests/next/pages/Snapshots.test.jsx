@@ -287,10 +287,10 @@ describe("Snapshots page", () => {
       });
 
     /** sourceVerifications: each target's latest verify of the source; current: verifies of the listed snapshots. */
-    const mockVerifications = (sourceVerifications, current = []) =>
+    const mockVerifications = (sourceVerifications, current = [], attempts = []) =>
       axios.post.mockImplementation((url) => {
         if (url.includes("/sources/verifications")) {
-          return Promise.resolve({ data: { verifications: sourceVerifications } });
+          return Promise.resolve({ data: { verifications: sourceVerifications, attempts } });
         }
         return Promise.resolve({ data: url.includes("/snapshots/verifications") ? { verifications: current } : {} });
       });
@@ -325,15 +325,54 @@ describe("Snapshots page", () => {
       expect(targetRow().queryByText("⚠")).not.toBeInTheDocument();
     });
 
-    it("warns, linking to history, when a newer snapshot has been taken and nothing will verify it", async () => {
+    it("notes, with an asterisk and no link, when a newer snapshot has been taken and nothing will verify it", async () => {
       axios.get.mockResolvedValue({ data: withSnapshotId("s2") });
       mockVerifications([verification("s1")]);
+      renderPage();
+      await expand("/Users/me");
+      const note = await waitFor(() =>
+        targetRow()
+          .getAllByText("*")
+          .find((e) => e.title.includes("newer snapshot")),
+      );
+      expect(note).not.toHaveClass("text-warning");
+      expect(note.closest("a")).toBeNull();
+      expect(targetRow().queryByText("⚠")).not.toBeInTheDocument();
+    });
+
+    it("warns, linking to history, when the last verify found problems", async () => {
+      axios.get.mockResolvedValue({ data: withSnapshotId("s1") });
+      mockVerifications([{ ...verification("s1"), ok: false }], [{ ...verification("s1"), ok: false }]);
       renderPage();
       await expand("/Users/me");
       await waitFor(() => expect(targetRow().getByText("⚠")).toBeInTheDocument());
       expect(targetRow().getByText("⚠").closest("a")).toHaveAttribute(
         "href",
         expect.stringContaining("/snapshots/single-source?"),
+      );
+      expect(targetRow().getByText("⚠").closest("a")).toHaveAttribute(
+        "title",
+        expect.stringContaining("found problems"),
+      );
+    });
+
+    it("warns when the last verify was canceled before it finished, which records no verification", async () => {
+      axios.get.mockResolvedValue({ data: withSnapshotId("s1") });
+      const canceled = {
+        repoId: "default",
+        source: "me@mac:/Users/me",
+        taskId: "c6e",
+        status: "CANCELED",
+        cancelReason: "no response from storage for 2m15s",
+        finishedAt: new Date(Date.now() + 60e3).toISOString(),
+      };
+      mockVerifications([verification("s1")], [verification("s1")], [canceled]);
+      renderPage();
+      await expand("/Users/me");
+      await waitFor(() => expect(targetRow().getByText("⚠")).toBeInTheDocument());
+      expect(targetRow().getByText("⚠").closest("a")).toHaveAttribute(
+        "title",
+        expect.stringMatching(/canceled before it finished.*no response from storage for 2m15s/),
       );
     });
 
@@ -354,7 +393,16 @@ describe("Snapshots page", () => {
     axios.post.mockImplementation((url) =>
       Promise.resolve({
         data: url.includes("/sources/verifications")
-          ? { verifications: [{ source: "me@mac:/Users/me", snapshotId: "whatever", mode: "full", finishedAt: new Date().toISOString() }] }
+          ? {
+              verifications: [
+                {
+                  source: "me@mac:/Users/me",
+                  snapshotId: "whatever",
+                  mode: "full",
+                  finishedAt: new Date().toISOString(),
+                },
+              ],
+            }
           : {},
       }),
     );
@@ -368,7 +416,12 @@ describe("Snapshots page", () => {
       axios.get.mockImplementation((url) =>
         Promise.resolve({
           data: url.includes("/api/v1/repos")
-            ? { repos: [{ id: "default", displayName: "Default" }, { id: "offsite", displayName: "Offsite" }] }
+            ? {
+                repos: [
+                  { id: "default", displayName: "Default" },
+                  { id: "offsite", displayName: "Offsite" },
+                ],
+              }
             : sources(),
         }),
       );
@@ -422,7 +475,12 @@ describe("Snapshots page", () => {
       axios.get.mockImplementation((url) =>
         Promise.resolve({
           data: url.includes("/api/v1/repos")
-            ? { repos: [{ id: "default", displayName: "Default" }, { id: "offsite", displayName: "Offsite" }] }
+            ? {
+                repos: [
+                  { id: "default", displayName: "Default" },
+                  { id: "offsite", displayName: "Offsite" },
+                ],
+              }
             : sources(),
         }),
       );
@@ -512,6 +570,47 @@ describe("Snapshots page", () => {
   });
 
   describe("target chips", () => {
+    it("marks a target with no schedule by an uncolored asterisk, and one whose last verify did not finish by a warning triangle", async () => {
+      axios.get.mockResolvedValue({
+        data: sources({
+          sources: [
+            group("/Users/me", {
+              lastSnapshot: {
+                id: "s1",
+                startTime: new Date(Date.now() - 3600e3).toISOString(),
+                stats: { totalSize: 1e9 },
+              },
+              schedule: {},
+            }),
+          ],
+        }),
+      });
+      axios.post.mockImplementation((url) =>
+        Promise.resolve({
+          data: url.includes("/sources/verifications")
+            ? {
+                verifications: [],
+                attempts: [
+                  {
+                    repoId: "default",
+                    source: "me@mac:/Users/me",
+                    status: "CANCELED",
+                    cancelReason: "no response from storage",
+                    finishedAt: new Date().toISOString(),
+                  },
+                ],
+              }
+            : {},
+        }),
+      );
+      renderPage();
+      const chip = await screen.findByText("Default", { selector: ".nx-chip" });
+      await waitFor(() => expect(within(chip).getByText("⚠")).toHaveClass("nx-chip-hint"));
+      expect(within(chip).getByText("*")).toHaveClass("nx-chip-note");
+      expect(chip).toHaveAttribute("title", expect.stringContaining("* No snapshot schedule set"));
+      expect(chip).toHaveAttribute("title", expect.stringContaining("⚠ The last verify"));
+    });
+
     it("shows a dashed 'unset' chip when a source has no target assigned", async () => {
       axios.get.mockResolvedValue({ data: sources({ sources: [{ source: src("/srv/cache"), repos: [] }] }) });
       renderPage();

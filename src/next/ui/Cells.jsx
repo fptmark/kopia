@@ -31,16 +31,28 @@ export function ChipHint({ children = "⚠", ...rest }) {
   );
 }
 
+/** An asterisk for something worth knowing that is not a problem (no schedule, nothing verifies it automatically):
+ * uncolored, hover for the note. ChipHint is for what may need attention. */
+export function ChipNote({ children = "*", ...rest }) {
+  return (
+    <span className="nx-chip-hint nx-chip-note" {...rest}>
+      {children}
+    </span>
+  );
+}
+
 /**
  * A small pill naming something (a source, a target). kind colors it (ok, warn, err, unset, unresolved);
- * dot puts a status dot in front; hint shows a warning mark; to makes it a link.
+ * dot puts a status dot in front; hint shows a warning triangle (may need attention); note shows an asterisk
+ * (just a note); to makes it a link.
  */
-export function Chip({ kind, dot = false, hint = false, to, className: extra, children, ...rest }) {
+export function Chip({ kind, dot = false, hint = false, note = false, to, className: extra, children, ...rest }) {
   const className = "nx-chip" + (kind ? " nx-chip-" + kind : "") + (extra ? " " + extra : "");
   const body = (
     <>
       {dot && <span className="nx-chip-dot" aria-hidden="true" />}
       {children}
+      {note && <ChipNote aria-hidden="true" />}
       {hint && <ChipHint aria-hidden="true" />}
     </>
   );

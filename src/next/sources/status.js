@@ -1,8 +1,9 @@
+import { formatLongDateTime, formatPercent } from "../format";
 import { scheduleState } from "../policy/scheduleState";
 
 /** What a finished verification covered, for the Last verify column's hover. */
 export function verifyTip(v) {
-  return v.mode === "new" ? "New data" : v.mode === "sample" ? v.percent + "% of all files" : "All files";
+  return v.mode === "new" ? "New data" : v.mode === "sample" ? formatPercent(v.percent) + " of all files" : "All files";
 }
 
 /** The worst/latest across every repo a source is assigned to: a plain precedence, not the full healthState
@@ -93,4 +94,30 @@ export function scheduleHint(s) {
     default:
       return null;
   }
+}
+
+/**
+ * Why a target's verify may need attention, or null. verif is the latest verification this target recorded; attempt
+ * is its latest verify task when that one did not succeed (a verify canceled before it read everything records no
+ * verification, so only the task knows). A verify that found problems and one that never finished both count; a
+ * success after either clears it.
+ */
+export function verifyProblem(verif, attempt) {
+  const attemptNewer =
+    attempt && (!verif || new Date(attempt.finishedAt).getTime() - new Date(verif.finishedAt).getTime() > 5000);
+  if (attemptNewer) {
+    const when = formatLongDateTime(attempt.finishedAt);
+    if (attempt.status === "CANCELED") {
+      return (
+        `The last verify, on ${when}, was canceled before it finished` +
+        (attempt.cancelReason ? ` (${attempt.cancelReason})` : "") +
+        " -- see Tasks."
+      );
+    }
+    return `The last verify, on ${when}, failed` + (attempt.error ? ` (${attempt.error})` : "") + " -- see Tasks.";
+  }
+  if (verif && !verif.ok) {
+    return `The last verify, on ${formatLongDateTime(verif.finishedAt)}, found problems -- see Verify history.`;
+  }
+  return null;
 }
