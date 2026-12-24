@@ -91,7 +91,7 @@ func TestCachesListAndClearThroughTheAPI(t *testing.T) {
 		sizes[f.Name] = f.Bytes
 	}
 
-	require.EqualValues(t, 1003, sizes["contents"]) // 1000 of data plus the 3-byte layout file
+	require.EqualValues(t, 1000, sizes["contents"]) // the 3-byte layout file is not cached data
 	require.EqualValues(t, 400, sizes["metadata"])
 
 	rc.req = httptest.NewRequest(http.MethodPost, "/api/v1/caches/clear?repo=nas&part=metadata", nil)
@@ -139,7 +139,7 @@ func TestUnmountingTheLastMountClearsTheFileDataCache(t *testing.T) {
 	s.deleteMount("nas", second)
 
 	data, _ = dirSize(filepath.Join(nas, "contents"))
-	require.Zero(t, data-3, "only the layout file is left") // .shards is 3 bytes
+	require.Zero(t, data, "only the layout file is left, and it does not count")
 
 	meta, _ := dirSize(filepath.Join(nas, "metadata"))
 	require.EqualValues(t, 400, meta, "folder listings stay")
@@ -149,7 +149,7 @@ func TestUnmountingTheLastMountClearsTheFileDataCache(t *testing.T) {
 	s.clearFileDataCaches(context.Background(), "")
 
 	data, _ = dirSize(filepath.Join(nas, "contents"))
-	require.EqualValues(t, 3, data)
+	require.Zero(t, data)
 }
 
 func TestNewTargetsGetASmallFileDataCacheAndKeepTheFolderListingSize(t *testing.T) {

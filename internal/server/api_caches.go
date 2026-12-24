@@ -61,10 +61,11 @@ type cacheActionResponse struct {
 	FreedBytes int64 `json:"freedBytes"`
 }
 
-// dirSize adds up the files below dir.
+// dirSize adds up the files below dir. The small ".shards" file that says how a cache folder is laid out is not
+// cached data, so an emptied cache reads as empty.
 func dirSize(dir string) (bytes int64, files int) {
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || d.Name() == ".shards" {
 			return nil //nolint:nilerr // a file that vanishes while counting is just not counted
 		}
 
