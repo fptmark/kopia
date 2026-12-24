@@ -107,6 +107,16 @@ func (s *sourceManager) lastRun() (time.Time, bool) {
 	return s.lastRunAt, s.lastRunUnchanged
 }
 
+// knownHistory is what this source already did before this process asked: when its last snapshot attempt
+// finished successfully (saved or not) and its newest complete snapshot. The scheduler is seeded from it so a
+// restart does not make a source that ran minutes ago look like it never ran.
+func (s *sourceManager) knownHistory() (lastRun time.Time, complete *snapshot.Manifest) {
+	s.sourceMutex.RLock()
+	defer s.sourceMutex.RUnlock()
+
+	return s.lastRunAt, s.lastCompleteSnapshot
+}
+
 // setLastRunAt records that a snapshot attempt for this source just finished successfully, and whether it
 // found nothing new to save -- see lastRunAt's own doc comment. Called by Server.runTask.
 func (s *sourceManager) setLastRunAt(t time.Time, unchanged bool) {

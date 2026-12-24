@@ -1817,6 +1817,8 @@ func (s *Server) futureSourceInputsLocked(cr *connectedRepo) []futureSourceInput
 			continue
 		}
 
+		s.seedSchedulerHistory(cr.id, sm)
+
 		pol, verifyPol, paused := sm.schedulingInputs()
 		lastVerification, hasVerification := s.lastVerificationTime(cr.id, sm.src, verifyPol.EffectiveMode())
 
@@ -1831,6 +1833,27 @@ func (s *Server) futureSourceInputsLocked(cr *connectedRepo) []futureSourceInput
 	}
 
 	return out
+}
+
+// seedSchedulerHistory tells taskScheduler about sm's snapshots from before this process started: the newest
+// complete one (which a follow-up Verify targets) and the last finished attempt, whether or not it saved. Both
+// merge newest-wins, so a run this process made itself is never overwritten.
+func (s *Server) seedSchedulerHistory(repoID string, sm *sourceManager) {
+	lastRun, complete := sm.knownHistory()
+
+	key := cadenceKey{repo: repoID, source: sm.src.String(), typ: TaskSnapshot}
+
+	if complete != nil {
+		s.taskSched.NoteExternalCompletion(key, completionInfo{at: complete.EndTime.ToTime(), manifest: complete})
+
+		if end := complete.EndTime.ToTime(); end.After(lastRun) {
+			lastRun = end
+		}
+	}
+
+	if !lastRun.IsZero() {
+		s.taskSched.NoteExternalAttempt(key, lastRun)
+	}
 }
 
 // maintenanceInputFor builds cr's futureMaintenanceInput, or ok=false when maintenance isn't eligible on

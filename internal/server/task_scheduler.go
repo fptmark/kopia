@@ -499,6 +499,21 @@ func (s *taskScheduler) NoteExternalCompletion(key cadenceKey, info completionIn
 	s.lastComplete[key] = info
 }
 
+// NoteExternalAttempt is NoteExternalCompletion's counterpart for lastAttempted: it seeds the natural-schedule
+// anchor with a run that finished before this process started (an unchanged run saves no manifest, so
+// lastComplete alone cannot say it happened), newest-wins. Without it every restart looked like "never ran"
+// and made every source due at once.
+func (s *taskScheduler) NoteExternalAttempt(key cadenceKey, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if existing, ok := s.lastAttempted[key]; ok && !at.After(existing) {
+		return
+	}
+
+	s.lastAttempted[key] = at
+}
+
 // ExecuteTask is the one registered scheduler.Item's fire callback: drains every queue entry whose
 // NextExecutionTime has arrived into readyTasks under one lock acquisition, then spawns exactly one
 // goroutine per drained entry to run it.

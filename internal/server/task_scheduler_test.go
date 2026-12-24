@@ -722,6 +722,30 @@ func TestGetFutureTasksVerifyWaitsForTheFirstSnapshot(t *testing.T) {
 // nothing with real backup work to do ever legitimately needs to re-run that often. The floor itself is
 // admitLocked's (see TestAdmitLockedFloorsAFastScheduledAdmission for that unit-level test); this one
 // confirms the whole GetFutureTasks -> Admit -> admitLocked path still enforces it end to end.
+// TestSeededAttemptKeepsARestartFromMakingEverySourceDue is the restart case: a source whose last run finished
+// 20 minutes before the process started must wait for its next hourly slot, while one the scheduler has never
+// heard of is due at once.
+func TestSeededAttemptKeepsARestartFromMakingEverySourceDue(t *testing.T) {
+	s, _ := newTestScheduler(t)
+	now := time.Date(2026, 1, 1, 10, 25, 0, 0, time.UTC)
+
+	cKey := cadenceKey{repo: "r", source: "ran", typ: TaskSnapshot}
+	s.NoteExternalAttempt(cKey, now.Add(-20*time.Minute))
+	s.NoteExternalAttempt(cKey, now.Add(-time.Hour)) // an older one must not move it back
+
+	pol := policy.SchedulingPolicy{IntervalSeconds: 3600}
+	s.GetFutureTasks(context.Background(), now, testRetryTierSettings(), []futureSourceInput{
+		{repo: "r", source: "ran", pol: pol},
+		{repo: "r", source: "never", pol: pol},
+	}, nil)
+
+	ran := s.queue[taskKey{repo: "r", source: "ran", typ: TaskSnapshot}]
+	require.Equal(t, time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC), ran.NextExecutionTime.UTC(), "ran 20 minutes ago: next hourly slot")
+
+	never := s.queue[taskKey{repo: "r", source: "never", typ: TaskSnapshot}]
+	require.True(t, now.Equal(never.NextExecutionTime), "never ran: due at once")
+}
+
 func TestGetFutureTasksFloorsAFastSnapshotScheduleToMinScheduledCadence(t *testing.T) {
 	s, _ := newTestScheduler(t)
 	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
