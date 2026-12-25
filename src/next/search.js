@@ -1,4 +1,8 @@
 import { api } from "./api";
+import { browseUrl, objectUrl } from "./browse";
+import { POLL, useLoad } from "./hooks";
+import { repoPath } from "./repository";
+import { sourcePathFromString } from "./snapshots";
 
 const DAY_MS = 24 * 3600 * 1000;
 const DAY_PRESETS = [5, 30, 60, 90];
@@ -72,31 +76,153 @@ export function availableRanges(avail, now = new Date()) {
   return ranges;
 }
 
-/** When a version of a file was present: "4/3/2024 - 10/20/2026", or a single date. */
-export function formatSeenRange(firstSeen, lastSeen) {
-  const a = new Date(firstSeen).toLocaleDateString();
-  const b = new Date(lastSeen).toLocaleDateString();
-  return a === b ? a : a + " - " + b;
-}
-
 /** yyyy-mm-dd in local time, as date inputs want it. */
 export function dateInputValue(iso) {
   const d = new Date(iso);
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 }
 
-export const loadSearchRange = () => api.get("/api/v1/search-range").then((r) => r.data);
-export const startSearch = (body) => api.post("/api/v1/search", body).then((r) => r.data);
+/**
+ * A search runs on one Target at a time, so every call but loadSearch/cancelSearch (a search is found by its own
+ * id) is told which. No id means the default target.
+ */
+export const loadSearchRange = (repoID) => api.get(repoPath(repoID, "/api/v1/search-range")).then((r) => r.data);
+export const startSearch = (body, repoID) => api.post(repoPath(repoID, "/api/v1/search"), body).then((r) => r.data);
 export const loadSearch = (id) => api.get("/api/v1/search/" + id).then((r) => r.data);
 export const cancelSearch = (id) => api.delete("/api/v1/search/" + id);
 
-/** Where View/Browse and Restore go for a search result. */
-export function resultLinks(r) {
+/** The key one source on one target is selected under. */
+export const scopeKey = (source, repoId) => source + "|" + repoId;
+
+/**
+ * What can be searched, from each target's own range: one row per source, with the targets that have snapshots
+ * of it. ranges: [{repoId, name, range}] (range as loadSearchRange gives it); a target with none is left out.
+ */
+export function searchScopes(ranges) {
+  const bySource = new Map();
+  for (const { repoId, name, range } of ranges) {
+    for (const s of range?.sources ?? []) {
+      if (!bySource.has(s.source)) {
+        bySource.set(s.source, { source: s.source, path: s.path, targets: [] });
+      }
+      bySource.get(s.source).targets.push({ repoId, name, first: s.first, last: s.last, count: s.count });
+    }
+  }
+  return [...bySource.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** The key of every source/target pair in scopes. */
+export const allScopeKeys = (scopes) => scopes.flatMap((s) => s.targets.map((t) => scopeKey(s.source, t.repoId)));
+
+/** First and last snapshot and the count over the chosen pairs, for offering date ranges that exist. */
+export function selectedRange(scopes, selected) {
+  const out = { count: 0, first: null, last: null };
+  for (const s of scopes) {
+    for (const t of s.targets) {
+      if (selected.has(scopeKey(s.source, t.repoId))) {
+        out.count += t.count;
+        out.first = !out.first || t.first < out.first ? t.first : out.first;
+        out.last = !out.last || t.last > out.last ? t.last : out.last;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The searches to start for the chosen pairs: one per target, limited to that target's chosen source folders.
+ * Returns [{repoId, sourcePaths}].
+ */
+export function searchPlan(scopes, selected) {
+  const byRepo = new Map();
+  for (const s of scopes) {
+    for (const t of s.targets) {
+      if (selected.has(scopeKey(s.source, t.repoId))) {
+        if (!byRepo.has(t.repoId)) {
+          byRepo.set(t.repoId, []);
+        }
+        byRepo.get(t.repoId).push(s.path);
+      }
+    }
+  }
+  return [...byRepo.entries()].map(([repoId, sourcePaths]) => ({ repoId, sourcePaths }));
+}
+
+/**
+ * The rows of the results: one per version of a file or folder, with a hit for each snapshot that holds it on
+ * each target. The same file on several targets has a different object id on each, so versions are joined by
+ * what is the same everywhere: source, path, size and modified time. statuses: [{repoId, results}].
+ */
+export function resultRows(statuses) {
+  const rows = new Map();
+  for (const { repoId, results } of statuses) {
+    for (const r of results ?? []) {
+      const base = [r.source, r.path, r.size, new Date(r.modTime).getTime()].join("\u0000");
+      let row = rows.get(base);
+      // two different contents of one path on one target are two versions, however alike they look
+      if (row && row.hits.some((h) => h.repoId === repoId && h.objectId !== r.objectId)) {
+        row = rows.get(base + "\u0000" + r.objectId);
+      }
+      if (!row) {
+        const sourcePath = sourcePathFromString(r.source);
+        const dir = r.path.includes("/") ? r.path.slice(0, r.path.lastIndexOf("/")) : "";
+        row = {
+          key: rows.has(base) ? base + "\u0000" + r.objectId : base,
+          name: r.name,
+          source: r.source,
+          path: r.path,
+          dir: dir ? sourcePath.replace(/\/$/, "") + "/" + dir : sourcePath,
+          isDir: r.isDir,
+          size: r.size,
+          modTime: r.modTime,
+          hits: [],
+        };
+        rows.set(row.key, row);
+      }
+      const snaps = r.snapshots?.length ? r.snapshots : [{ id: "", startTime: r.lastSeen }];
+      for (const sn of snaps) {
+        row.hits.push({
+          repoId,
+          source: r.source,
+          snapshotId: sn.id,
+          startTime: sn.startTime,
+          objectId: r.objectId,
+        });
+      }
+    }
+  }
+  const out = [...rows.values()];
+  for (const row of out) {
+    row.hits.sort((a, b) => new Date(b.startTime) - new Date(a.startTime));
+  }
+  return out.sort(
+    (a, b) => a.path.localeCompare(b.path) || new Date(b.hits[0].startTime) - new Date(a.hits[0].startTime),
+  );
+}
+
+/** Where View, Browse and Restore go for one hit: a file is read from its target, a folder opens there. */
+export function hitLinks(row, hit) {
   return {
-    view: r.isDir
-      ? "/snapshots/dir/" + r.objectId
-      : "/api/v1/objects/" + r.objectId + "?fname=" + encodeURIComponent(r.name),
-    viewIsPage: r.isDir,
-    restore: "/snapshots/dir/" + r.objectId + "/restore",
+    view: row.isDir ? null : objectUrl(hit.objectId, row.name, hit.repoId),
+    browse: row.isDir ? browseUrl(hit.objectId, hit.repoId) : null,
+    restore: browseUrl(hit.objectId, hit.repoId, "/restore"),
   };
+}
+
+/**
+ * Follows the searches started for each chosen target until all are done, and merges what they found.
+ * searches: [{repoId, id}]. error is set when the server no longer knows one of them (it was restarted).
+ */
+export function useSearches(searches) {
+  const key = searches.map((s) => s.id).join(",");
+  const state = useLoad(
+    () => Promise.all(searches.map((s) => loadSearch(s.id).then((st) => ({ ...st, id: s.id, repoId: s.repoId })))),
+    [key],
+    { enabled: searches.length > 0, refreshMs: POLL.now, until: (list) => list.every((s) => !s.running) },
+  );
+  const list =
+    searches.length && state.data?.length === searches.length && state.data.every((s, i) => s.id === searches[i].id)
+      ? state.data
+      : null;
+  return { list, error: state.error, refresh: state.refresh };
 }

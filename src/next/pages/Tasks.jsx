@@ -7,7 +7,7 @@ import { errorMessage } from "../api";
 import { loadHealth } from "../health";
 import { POLL, useAction, useDebounced, useLoad, useNotice } from "../hooks";
 import { useRepoNames } from "../repos";
-import { historyUrl, lastPathSegment, loadAllSources, sourceString } from "../snapshots";
+import { historyUrl, loadAllSources, sourceString } from "../snapshots";
 import {
   cancelQueuedVerify,
   cancelTask,
@@ -32,6 +32,7 @@ import {
 } from "../tasks";
 import {
   Chip,
+  SourceChip,
   DataTable,
   DateTimeText,
   EmptyState,
@@ -112,16 +113,6 @@ function resolveTaskSource(task, sources) {
   }
   // a Snapshot task always knows its own full source, even once that source is deleted
   return parsed.host ? { source: parsed, listed: false } : { source: null, listed: false, path: parsed.path };
-}
-
-/** A source as a small chip labeled with its last path segment, hover for the full path -- the one visual
- * shared by every page that shows a source (History's SrcCell, Future's Source column). */
-function SourceChip({ source, to, title, ...rest }) {
-  return (
-    <Chip to={to} title={title} {...rest}>
-      {lastPathSegment(source.path)}
-    </Chip>
-  );
 }
 
 /** The source a task is tied to, as a small chip labeled with its last path segment; hover for the full

@@ -2,24 +2,39 @@ import { api } from "./api";
 import { formatDateTime } from "./format";
 import { useLoad } from "./hooks";
 import { historyUrl, loadDiff, loadHistory, newestFirst } from "./snapshots";
-import { objectLink } from "../utils/formatutils";
+import { repoPath } from "./repository";
+
+/**
+ * Every page inside a snapshot works on one Target. Its id travels in the address as ?repo=<id> (the same way the
+ * History page gets it); no id means the default target.
+ */
+export const repoOf = (search) => new URLSearchParams(search).get("repo") || undefined;
+
+/** The address of a folder of a snapshot (suffix "/restore" for its restore page), on the given Target. */
+export const browseUrl = (oid, repoID, suffix = "") =>
+  "/snapshots/dir/" + oid + suffix + (repoID ? "?repo=" + encodeURIComponent(repoID) : "");
+
+/** Where a file of a snapshot is read from, on the given Target. */
+export const objectUrl = (oid, name, repoID) =>
+  repoPath(repoID, "/api/v1/objects/" + oid) + (name ? "?fname=" + encodeURIComponent(name) : "");
 
 /** A folder of a snapshot; with the path of its source the failures that ignore rules cover are left out of its counts. */
-export const loadDirectory = (oid, source) =>
-  api.get("/api/v1/objects/" + oid, source ? { params: { source } } : undefined).then((r) => r.data);
-export const loadMount = (oid) =>
-  api.get("/api/v1/mounts/" + oid).then(
+export const loadDirectory = (oid, source, repoID) =>
+  api.get(repoPath(repoID, "/api/v1/objects/" + oid), source ? { params: { source } } : undefined).then((r) => r.data);
+export const loadMount = (oid, repoID) =>
+  api.get(repoPath(repoID, "/api/v1/mounts/" + oid)).then(
     (r) => r.data,
     () => ({}),
   );
-export const mountDirectory = (oid) => api.post("/api/v1/mounts", { root: oid }).then((r) => r.data);
-export const unmountDirectory = (oid) => api.delete("/api/v1/mounts/" + oid);
-export const loadSnapshotTask = (snapshotId) =>
-  api.get("/api/v1/snapshots/task", { params: { snapshotId } }).then((r) => r.data.taskId);
+export const mountDirectory = (oid, repoID) =>
+  api.post(repoPath(repoID, "/api/v1/mounts"), { root: oid }).then((r) => r.data);
+export const unmountDirectory = (oid, repoID) => api.delete(repoPath(repoID, "/api/v1/mounts/" + oid));
+export const loadSnapshotTask = (snapshotId, repoID) =>
+  api.get(repoPath(repoID, "/api/v1/snapshots/task"), { params: { snapshotId } }).then((r) => r.data.taskId);
 
 /** The link that opens a snapshot in the browser, with the state its breadcrumbs and facts are drawn from. */
-export const snapshotBrowse = (source, snapshot, previousId) => ({
-  to: objectLink(snapshot.rootID),
+export const snapshotBrowse = (source, snapshot, previousId, repoID) => ({
+  to: browseUrl(snapshot.rootID, repoID),
   state: { label: formatDateTime(snapshot.startTime), snapshot: { ...snapshot, source, previousId } },
 });
 
@@ -27,20 +42,24 @@ export const snapshotBrowse = (source, snapshot, previousId) => ({
  * The link that opens one snapshot of a source in the browser, found by its ID, or null when it is no longer
  * there. Used wherever only the ID is known (a task, a notification).
  */
-export async function loadSnapshotBrowse(source, snapshotId) {
-  const list = newestFirst((await loadHistory(source, true)).snapshots);
+export async function loadSnapshotBrowse(source, snapshotId, repoID) {
+  const list = newestFirst((await loadHistory(source, true, repoID)).snapshots);
   const i = list.findIndex((s) => s.id === snapshotId);
-  return i < 0 ? null : snapshotBrowse(source, list[i], list[i + 1]?.id);
+  return i < 0 ? null : snapshotBrowse(source, list[i], list[i + 1]?.id, repoID);
 }
 
 /** Files added/modified/removed since a snapshot's predecessor, or not-loading state when it has none. */
-export function useSnapshotDiff(snapshot) {
-  return useLoad(() => loadDiff(snapshot.previousId, snapshot.id), [snapshot?.id, snapshot?.previousId], {
-    enabled: !!snapshot?.previousId,
-  });
+export function useSnapshotDiff(snapshot, repoID) {
+  return useLoad(
+    () => loadDiff(snapshot.previousId, snapshot.id, repoID),
+    [snapshot?.id, snapshot?.previousId, repoID],
+    {
+      enabled: !!snapshot?.previousId,
+    },
+  );
 }
 
-export const startRestore = (req) => api.post("/api/v1/restore", req).then((r) => r.data);
+export const startRestore = (req, repoID) => api.post(repoPath(repoID, "/api/v1/restore"), req).then((r) => r.data);
 
 const SNAPSHOTS = { label: "Sources", to: "/snapshots" };
 
@@ -49,7 +68,7 @@ const SNAPSHOTS = { label: "Sources", to: "/snapshots" };
  * way (the router state of each page carries {label, oid, prevState, snapshot}). The folder being shown is the
  * last one; it is a link too unless current is set.
  */
-export function browseTrail(state, oid, { current = false } = {}) {
+export function browseTrail(state, oid, { current = false, repoID } = {}) {
   const chain = [];
   for (let s = state; s; s = s.prevState) {
     chain.unshift(s);
@@ -59,7 +78,7 @@ export function browseTrail(state, oid, { current = false } = {}) {
   const root = chain[0]?.from;
   const trail = root ? [...root] : [SNAPSHOTS];
   if (!root && state?.snapshot?.source) {
-    trail.push({ label: state.snapshot.source.path, to: historyUrl(state.snapshot.source) });
+    trail.push({ label: state.snapshot.source.path, to: historyUrl(state.snapshot.source, repoID) });
   }
 
   chain.forEach((s, i) => {
@@ -67,7 +86,7 @@ export function browseTrail(state, oid, { current = false } = {}) {
     const at = last ? oid : (s.oid ?? s.snapshot?.rootID);
     const crumb = { label: s.label };
     if (at && !(last && current)) {
-      crumb.to = "/snapshots/dir/" + at;
+      crumb.to = browseUrl(at, repoID);
       crumb.state = { ...s, items: undefined };
     }
     trail.push(crumb);
@@ -106,10 +125,10 @@ export function entrySize(item) {
 }
 
 /** Link target of an entry: a folder opens in the browser, a file downloads. */
-export function entryLink(item) {
+export function entryLink(item, repoID) {
   return item.obj.startsWith("k")
-    ? { page: true, to: "/snapshots/dir/" + item.obj }
-    : { page: false, href: "/api/v1/objects/" + item.obj + "?fname=" + encodeURIComponent(item.name) };
+    ? { page: true, to: browseUrl(item.obj, repoID) }
+    : { page: false, href: objectUrl(item.obj, item.name, repoID) };
 }
 
 /** The request that restores a snapshot folder; the destination's ending decides between files, zip and tar. */

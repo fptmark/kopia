@@ -1057,3 +1057,70 @@ a.nx-chip:hover {
   letter-spacing: 0.04em;
   font-size: 0.72rem;
 }
+
+/* a chip that is clicked to switch it on or off: solid and checked when on, dashed and muted when off */
+.nx-chip.nx-chip-toggle {
+  max-width: none;
+  cursor: pointer;
+  border-style: dashed;
+  color: var(--nx-muted);
+  font-weight: 400;
+  background: transparent;
+}
+.nx-chip.nx-chip-toggle.selected {
+  border-style: solid;
+  border-color: var(--bs-primary);
+  background: var(--bs-primary);
+  color: var(--bs-white, #fff);
+  font-weight: 600;
+}
+.nx-chip.nx-chip-toggle:focus-visible {
+  outline: 2px solid var(--bs-primary);
+  outline-offset: 2px;
+}
+
+/* the "where to search" list of the Files page: one source per line, its targets as chips on the same line */
+.nx-scope {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.35rem 0;
+  border-top: 1px solid var(--nx-border);
+}
+.nx-scope:first-child {
+  border-top: 0;
+}
+.nx-scope-source {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.nx-scope-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  justify-content: flex-end;
+}
+
+/* the results of the Files page: every row has the same columns, and the buttons are the same width */
+.nx-hit-name {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+.nx-hit-twisty {
+  display: inline-block;
+  width: 1rem;
+  flex: none;
+  color: var(--nx-muted);
+}
+.nx-hit-actions {
+  display: flex;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}
+.nx-hit-actions .btn {
+  min-width: 5rem;
+}
+.nx-chip.nx-chip-toggle > span {
+  margin-right: 0.3rem;
+}

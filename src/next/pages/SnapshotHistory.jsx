@@ -182,7 +182,10 @@ export function SnapshotHistory() {
       accessor: (s) => s.startTime,
       cell: (s) => (
         <>
-          <Link {...snapshotBrowse(source, s, snapshots[snapshots.indexOf(s) + 1]?.id)} title="Browse this snapshot">
+          <Link
+            {...snapshotBrowse(source, s, snapshots[snapshots.indexOf(s) + 1]?.id, repoID)}
+            title="Browse this snapshot"
+          >
             <DateTimeText value={s.startTime} />
           </Link>
         </>

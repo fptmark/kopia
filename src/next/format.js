@@ -72,6 +72,20 @@ export function formatDate(v) {
   return d ? dateOnly.format(d) : "";
 }
 
+/** "Dec 8": a date without its year, for a span that is plain from the context. The year is added for any other
+ * than the current one ("Dec 8, 2025"). */
+export function formatDay(v, now = new Date()) {
+  const d = toDate(v);
+  if (!d) {
+    return "";
+  }
+  return d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
 /** "5 min ago", "3 h ago", "2 d ago"; older than 30 days is the date. */
 export function formatAgo(v, now = Date.now()) {
   const d = toDate(v);

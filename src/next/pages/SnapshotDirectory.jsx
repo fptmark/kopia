@@ -11,7 +11,9 @@ import {
   loadMount,
   loadSnapshotTask,
   mountDirectory,
+  repoOf,
   unmountDirectory,
+  browseUrl,
   useSnapshotDiff,
 } from "../browse";
 import { useAction, useLoad, useNotice } from "../hooks";
@@ -61,8 +63,8 @@ function useDirRulesStatus(sourcePath, state, entries) {
 }
 
 /** What snapshot is being browsed: when, how big, and what changed since the one before it. */
-function SnapshotFacts({ snapshot, taskId }) {
-  const diff = useSnapshotDiff(snapshot);
+function SnapshotFacts({ snapshot, taskId, repoID }) {
+  const diff = useSnapshotDiff(snapshot, repoID);
   const n = (v) => (diff.data ? <CountText n={v} /> : diff.loading ? "…" : "—");
   return (
     <div className="nx-facts" data-testid="snapshot-facts">
@@ -97,11 +99,14 @@ function SnapshotFacts({ snapshot, taskId }) {
 export function SnapshotDirectory() {
   const { oid } = useParams();
   const location = useLocation();
+  const repoID = repoOf(location.search);
   const source = location.state?.snapshot?.source;
-  const dir = useLoad(() => loadDirectory(oid, source?.path), [oid, source?.path]);
-  const mount = useLoad(() => loadMount(oid), [oid]);
+  const dir = useLoad(() => loadDirectory(oid, source?.path, repoID), [oid, source?.path, repoID]);
+  const mount = useLoad(() => loadMount(oid, repoID), [oid, repoID]);
   const snapshotId = location.state?.snapshot?.id;
-  const task = useLoad(() => loadSnapshotTask(snapshotId).catch(() => ""), [snapshotId], { enabled: !!snapshotId });
+  const task = useLoad(() => loadSnapshotTask(snapshotId, repoID).catch(() => ""), [snapshotId, repoID], {
+    enabled: !!snapshotId,
+  });
   const notice = useNotice();
   const [failures, setFailures] = useState(null);
   const { busy, run } = useAction(notice);
@@ -121,7 +126,7 @@ export function SnapshotDirectory() {
       header: "Name",
       accessor: (x) => (x.type === "d" ? "0" : "1") + x.name.toLowerCase(),
       cell: (x) => {
-        const l = entryLink(x);
+        const l = entryLink(x, repoID);
         const label = x.type === "d" ? x.name + "/" : x.name;
         return l.page ? (
           <Link
@@ -195,15 +200,17 @@ export function SnapshotDirectory() {
   const mounted = mount.data?.path;
 
   return (
-    <Page trail={browseTrail(location.state, oid, { current: true })}>
-      {location.state?.snapshot && <SnapshotFacts snapshot={location.state.snapshot} taskId={task.data} />}
+    <Page trail={browseTrail(location.state, oid, { current: true, repoID })}>
+      {location.state?.snapshot && (
+        <SnapshotFacts snapshot={location.state.snapshot} taskId={task.data} repoID={repoID} />
+      )}
       <NoticeBar notice={notice} />
       <Toolbar>
         <Toolbar.Group>
           <Button
             as={FromLink}
             variant="primary"
-            to={"/snapshots/dir/" + oid + "/restore"}
+            to={browseUrl(oid, repoID, "/restore")}
             state={{ ...location.state, items: ticked.map((x) => ({ obj: x.obj, name: x.name })) }}
             data-testid="restore"
           >
@@ -213,7 +220,7 @@ export function SnapshotDirectory() {
             <Button
               variant="secondary"
               disabled={busy}
-              onClick={() => change(() => mountDirectory(oid), "Not mounted")}
+              onClick={() => change(() => mountDirectory(oid, repoID), "Not mounted")}
             >
               Mount to browse
             </Button>
@@ -234,7 +241,7 @@ export function SnapshotDirectory() {
               size="sm"
               variant="secondary"
               disabled={busy}
-              onClick={() => change(() => unmountDirectory(oid), "Not unmounted")}
+              onClick={() => change(() => unmountDirectory(oid, repoID), "Not unmounted")}
             >
               Unmount
             </Button>

@@ -33,13 +33,13 @@ function Where() {
   );
 }
 
-const renderBrowse = (state) => {
+const renderBrowse = (state, search = "") => {
   const router = createMemoryRouter(
     [
       { path: "/snapshots/dir/:oid", element: <SnapshotDirectory /> },
       { path: "*", element: <Where /> },
     ],
-    { initialEntries: [{ pathname: "/snapshots/dir/kroot", state }] },
+    { initialEntries: [{ pathname: "/snapshots/dir/kroot", search, state }] },
   );
   return render(
     <UIPreferencesContext.Provider value={{ pageSize: 25, bytesStringBase2: false }}>
@@ -149,6 +149,20 @@ describe("SnapshotDirectory", () => {
     expect(screen.getByText("2 KB")).toBeInTheDocument();
   });
 
+  it("works on the target in the address: its folder, mounts and links all go to that target", async () => {
+    renderBrowse(undefined, "?repo=r2");
+    await waitFor(() => expect(screen.getByText("Docs/")).toBeInTheDocument());
+
+    expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/r2/objects/kroot", undefined);
+    expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/r2/mounts/kroot");
+    expect(screen.getByText("Docs/").closest("a")).toHaveAttribute("href", "/snapshots/dir/kdocs?repo=r2");
+    expect(screen.getByText("b.txt").closest("a")).toHaveAttribute("href", "/api/v1/repos/r2/objects/o1?fname=b.txt");
+    expect(screen.getByTestId("restore")).toHaveAttribute("href", "/snapshots/dir/kroot/restore?repo=r2");
+
+    fireEvent.click(screen.getByText("Mount to browse"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/r2/mounts", { root: "kroot" }));
+  });
+
   it("shows the failed files of a folder", async () => {
     renderBrowse();
     await waitFor(() => expect(screen.getByTestId("show-snapshot-errors")).toHaveTextContent("2 failed"));
@@ -238,13 +252,13 @@ describe("SnapshotDirectory", () => {
   });
 });
 
-const renderRestore = () => {
+const renderRestore = (search = "") => {
   const router = createMemoryRouter(
     [
       { path: "/snapshots/dir/:oid/restore", element: <SnapshotRestore /> },
       { path: "/tasks/:id", element: <Where /> },
     ],
-    { initialEntries: ["/snapshots/dir/kroot/restore"] },
+    { initialEntries: ["/snapshots/dir/kroot/restore" + search] },
   );
   return render(<RouterProvider router={router} />);
 };
@@ -301,6 +315,14 @@ describe("SnapshotRestore", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/tasks"));
   });
 
+  it("restores on the target in the address", async () => {
+    renderRestore("?repo=r2");
+    fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "/tmp/out" } });
+    fireEvent.click(screen.getByTestId("submit-button"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls[0][0]).toBe("/api/v1/repos/r2/restore");
+  });
+
   it("shows the zip option only for a zip file", async () => {
     renderRestore();
     expect(screen.queryByLabelText("Disable ZIP compression")).not.toBeInTheDocument();
@@ -327,6 +349,8 @@ describe("browse helpers", () => {
   it("links folders to the page and files to a download", () => {
     expect(entryLink({ obj: "kabc", name: "d" })).toEqual({ page: true, to: "/snapshots/dir/kabc" });
     expect(entryLink({ obj: "oabc", name: "a b" })).toEqual({ page: false, href: "/api/v1/objects/oabc?fname=a%20b" });
+    expect(entryLink({ obj: "kabc", name: "d" }, "r1")).toEqual({ page: true, to: "/snapshots/dir/kabc?repo=r1" });
+    expect(entryLink({ obj: "oabc", name: "a" }, "r1").href).toBe("/api/v1/repos/r1/objects/oabc?fname=a");
   });
 
   it("builds the restore request for a folder, a zip and a tar", () => {

@@ -3,7 +3,19 @@ export { Page } from "./Page";
 export { Panel, Stats, Stat } from "./Panel";
 export { Toolbar } from "./Toolbar";
 export { Notice, NoticeBar, NoticeText, Busy, Loading, EmptyState, ErrorState, Loaded } from "./Feedback";
-export { StatusBadge, Chip, ChipHint, ChipNote, Muted, SizeText, CountText, DateTimeText, PathText } from "./Cells";
+export {
+  StatusBadge,
+  Chip,
+  ChipHint,
+  ChipNote,
+  SourceChip,
+  ToggleChip,
+  Muted,
+  SizeText,
+  CountText,
+  DateTimeText,
+  PathText,
+} from "./Cells";
 export { Dialog } from "./Dialog";
 export { ConfirmDialog } from "./ConfirmDialog";
 export { TypedKeepDeleteDialog } from "./TypedKeepDeleteDialog";

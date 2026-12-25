@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
 import { Link, useLocation, useParams } from "react-router";
 import { plural } from "../format";
-import { browseTrail, RESTORE_DEFAULTS, restoreRequest, startRestore } from "../browse";
+import { browseTrail, repoOf, RESTORE_DEFAULTS, restoreRequest, startRestore } from "../browse";
 import { Field, FormBox, FormSection, FromLink, Notice, Page, Panel, SwitchField, TextInput } from "../ui";
 import { useAction, useNotice } from "../hooks";
 
@@ -23,7 +23,8 @@ export function SnapshotRestore() {
   const { oid } = useParams();
   const location = useLocation();
   const items = location.state?.items ?? []; // the ticked entries; none means the whole folder
-  const trail = browseTrail(location.state, oid);
+  const repoID = repoOf(location.search);
+  const trail = browseTrail(location.state, oid, { repoID });
   const [form, setForm] = useState(RESTORE_DEFAULTS);
   const [started, setStarted] = useState([]);
   const notice = useNotice();
@@ -45,7 +46,7 @@ export function SnapshotRestore() {
     const requests = items.length
       ? items.map((it) => restoreRequest(it.obj, { ...form, destination: dst.replace(/\/+$/, "") + "/" + it.name }))
       : [restoreRequest(oid, form)];
-    run(() => Promise.all(requests.map(startRestore)), {
+    run(() => Promise.all(requests.map((r) => startRestore(r, repoID))), {
       fail: "Not started",
       then: (rs) => setStarted(rs.map((x) => x.id)),
     });

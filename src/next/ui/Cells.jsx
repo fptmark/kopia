@@ -3,6 +3,7 @@ import { compactCount, formatAgo, formatCount, formatDateTime, formatLongDateTim
 import { use } from "react";
 import { Link } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
+import { lastPathSegment } from "../snapshots";
 
 /** Quiet text for "nothing here": a dash by default, or a short word ("never", "none yet"). */
 export function Muted({ children = "—", ...rest }) {
@@ -64,6 +65,35 @@ export function Chip({ kind, dot = false, hint = false, note = false, to, classN
     <span className={className} {...rest}>
       {body}
     </span>
+  );
+}
+
+/**
+ * A chip that is switched on and off by clicking it: selected is a solid fill with a check mark, unselected a
+ * dashed outline. Hover (title) can say more, such as a date range or a count.
+ */
+export function ToggleChip({ selected, onToggle, className: extra, children, ...rest }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      className={"nx-chip nx-chip-toggle" + (selected ? " selected" : "") + (extra ? " " + extra : "")}
+      onClick={onToggle}
+      {...rest}
+    >
+      {selected && <span aria-hidden="true">{"✓ "}</span>}
+      {children}
+    </button>
+  );
+}
+
+/** A source as a small chip labeled with its last path segment, hover for the full path -- the one visual
+ * shared by every page that shows a source (Tasks, Files). to makes it a link; source is {path}. */
+export function SourceChip({ source, to, title, ...rest }) {
+  return (
+    <Chip to={to} title={title ?? source.path} {...rest}>
+      {lastPathSegment(source.path)}
+    </Chip>
   );
 }
 
