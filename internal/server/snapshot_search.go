@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,7 +30,10 @@ type searchVersion struct {
 	res serverapi.SearchResult
 }
 
-func (v *searchVersion) touch(t time.Time) {
+// maxSnapshotsPerResult bounds how many snapshots one result lists; SnapshotCount stays exact.
+const maxSnapshotsPerResult = 500
+
+func (v *searchVersion) touch(snapID string, t time.Time) {
 	if v.res.SnapshotCount == 0 || t.Before(v.res.FirstSeen) {
 		v.res.FirstSeen = t
 	}
@@ -39,6 +43,10 @@ func (v *searchVersion) touch(t time.Time) {
 	}
 
 	v.res.SnapshotCount++
+
+	if len(v.res.Snapshots) < maxSnapshotsPerResult {
+		v.res.Snapshots = append(v.res.Snapshots, serverapi.SearchSnapshot{ID: snapID, StartTime: t})
+	}
 }
 
 // globToRegexp converts a wildcard pattern (* and ?) to a case-insensitive regular expression that must
@@ -168,6 +176,10 @@ func selectSnapshots(manifests []*snapshot.Manifest, req serverapi.SearchRequest
 			continue
 		}
 
+		if len(req.SourcePaths) > 0 && !slices.Contains(req.SourcePaths, m.Source.Path) {
+			continue
+		}
+
 		t := m.StartTime.ToTime()
 		if !req.From.IsZero() && t.Before(req.From) {
 			continue
@@ -206,7 +218,7 @@ func (s *snapshotSearcher) search(ctx context.Context, manifests []*snapshot.Man
 			continue
 		}
 
-		if _, err := s.walk(ctx, m.Source.String(), m.StartTime.ToTime(), dir, "", m.RootObjectID()); err != nil {
+		if _, err := s.walk(ctx, m.Source.String(), string(m.ID), m.StartTime.ToTime(), dir, "", m.RootObjectID()); err != nil {
 			return err
 		}
 
@@ -250,7 +262,7 @@ func (s *snapshotSearcher) readDir(ctx context.Context, dir fs.Directory) ([]dir
 	return children, errors.Wrap(err, "unable to read directory")
 }
 
-func (s *snapshotSearcher) walk(ctx context.Context, source string, snapTime time.Time, dir fs.Directory, relPath string, oid object.ID) ([]*searchVersion, error) {
+func (s *snapshotSearcher) walk(ctx context.Context, source, snapID string, snapTime time.Time, dir fs.Directory, relPath string, oid object.ID) ([]*searchVersion, error) {
 	key := source + "\x00" + relPath + "\x00" + oid.String()
 
 	s.mu.Lock()
@@ -259,7 +271,7 @@ func (s *snapshotSearcher) walk(ctx context.Context, source string, snapTime tim
 
 		for _, v := range known {
 			s.mu.Lock()
-			v.touch(snapTime)
+			v.touch(snapID, snapTime)
 			s.mu.Unlock()
 		}
 
@@ -294,7 +306,7 @@ func (s *snapshotSearcher) walk(ctx context.Context, source string, snapTime tim
 		}
 
 		if (!c.isDir || s.includeDirs) && s.matches(c.name, childPath) {
-			if v := s.record(source, childPath, c, snapTime); v != nil {
+			if v := s.record(source, snapID, childPath, c, snapTime); v != nil {
 				own = append(own, v)
 			}
 		}
@@ -305,7 +317,7 @@ func (s *snapshotSearcher) walk(ctx context.Context, source string, snapTime tim
 			go func(c dirChild, childPath string) {
 				defer wg.Done()
 
-				sub, _ := s.walk(ctx, source, snapTime, c.dir, childPath, c.oid)
+				sub, _ := s.walk(ctx, source, snapID, snapTime, c.dir, childPath, c.oid)
 
 				belowMu.Lock()
 				below = append(below, sub...)
@@ -333,7 +345,7 @@ func (s *snapshotSearcher) matches(name, path string) bool {
 	return s.re.MatchString(name)
 }
 
-func (s *snapshotSearcher) record(source, path string, c dirChild, snapTime time.Time) *searchVersion {
+func (s *snapshotSearcher) record(source, snapID, path string, c dirChild, snapTime time.Time) *searchVersion {
 	key := source + "\x00" + path + "\x00" + c.oid.String()
 
 	s.mu.Lock()
@@ -360,7 +372,7 @@ func (s *snapshotSearcher) record(source, path string, c dirChild, snapTime time
 		s.versions[key] = v
 	}
 
-	v.touch(snapTime)
+	v.touch(snapID, snapTime)
 
 	return v
 }

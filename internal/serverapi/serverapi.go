@@ -716,9 +716,12 @@ type SearchRequest struct {
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
 	// SourcePath optionally restricts the search to snapshots of one source path.
-	SourcePath  string `json:"sourcePath,omitempty"`
-	IncludeDirs bool   `json:"includeDirs,omitempty"`
-	MaxResults  int    `json:"maxResults,omitempty"`
+	SourcePath string `json:"sourcePath,omitempty"`
+	// SourcePaths restricts the search to snapshots of these source paths (in addition to SourcePath, when
+	// both are given a snapshot must match one of them).
+	SourcePaths []string `json:"sourcePaths,omitempty"`
+	IncludeDirs bool     `json:"includeDirs,omitempty"`
+	MaxResults  int      `json:"maxResults,omitempty"`
 }
 
 // SearchStartResponse is returned when a search is started.
@@ -747,6 +750,15 @@ type SearchResult struct {
 	FirstSeen     time.Time `json:"firstSeen"`
 	LastSeen      time.Time `json:"lastSeen"`
 	SnapshotCount int       `json:"snapshotCount"`
+	// Snapshots are the snapshots that contain this version, newest first. Capped at 500: SnapshotCount is
+	// the true number.
+	Snapshots []SearchSnapshot `json:"snapshots"`
+}
+
+// SearchSnapshot is one snapshot that contains a found version.
+type SearchSnapshot struct {
+	ID        string    `json:"id"`
+	StartTime time.Time `json:"startTime"`
 }
 
 // SearchStatus is the state of a search and the results found so far.

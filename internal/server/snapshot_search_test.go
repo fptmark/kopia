@@ -147,6 +147,29 @@ func TestSnapshotSearch_VersionsAndDates(t *testing.T) {
 		require.Equal(t, 4, other.SnapshotCount)
 		require.NotEmpty(t, v1.ObjectID)
 		require.NotEqual(t, v1.ObjectID, v2.ObjectID)
+
+		// each version lists the snapshots that hold it, newest first, so a result can be opened per snapshot
+		ids := func(r serverapi.SearchResult) []string {
+			out := []string{}
+			for _, sn := range r.Snapshots {
+				out = append(out, sn.ID)
+			}
+
+			return out
+		}
+
+		require.Equal(t, []string{string(m2.ID), string(m1.ID)}, ids(v1))
+		require.Equal(t, []string{string(m4.ID), string(m3.ID)}, ids(v2))
+		require.Equal(t, []string{string(m4.ID), string(m3.ID), string(m2.ID), string(m1.ID)}, ids(other))
+		require.Equal(t, day(2), v1.Snapshots[0].StartTime.UTC())
+	})
+
+	t.Run("source paths limit which snapshots are searched", func(t *testing.T) {
+		req := serverapi.SearchRequest{Pattern: "a.txt", SourcePaths: []string{"/elsewhere"}}
+		require.Empty(t, runSearch(ctx, t, newSearcher(req), all, req))
+
+		req = serverapi.SearchRequest{Pattern: "a.txt", SourcePaths: []string{"/elsewhere", "/data"}}
+		require.Len(t, runSearch(ctx, t, newSearcher(req), all, req), 3)
 	})
 
 	t.Run("a file that was deleted keeps the range where it existed", func(t *testing.T) {
