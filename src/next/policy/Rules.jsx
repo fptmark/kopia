@@ -69,11 +69,14 @@ function driftHeadline(drift) {
 }
 
 /** The shared ordered rule list: used identically for the Global, Source and Target tabs. own is this
- * bucket's own rows of every type, order-sorted -- what this table renders and what Move's up/down bounds
- * apply to, the same list the server moves a rule within. seq is the full resolved Exclude/Include sequence
+ * bucket's own rows of every type, order-sorted (weakest first) -- what this table renders, strongest first,
+ * and what Move's up/down bounds apply to, the same list the server moves a rule within. Up raises a rule's
+ * priority, which is a later place in that order. seq is the full resolved Exclude/Include sequence
  * for this bucket's context, so a rule shadowed across the bucket boundary (by an earlier row of the same
  * bucket, or a later, more specific one) is flagged. */
 function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText, repos, showOrigin = false }) {
+  // the last matching rule wins, so the list is stored weakest first; it is shown strongest first
+  const shown = [...own].reverse();
   const columns = [
     {
       id: "pattern",
@@ -95,7 +98,7 @@ function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText, repos, 
     {
       id: "move",
       cell: (row) => {
-        const at = own.findIndex((r) => r.id === row.id);
+        const at = shown.findIndex((r) => r.id === row.id);
         return (
           <div className="nx-inline">
             <Button
@@ -110,7 +113,7 @@ function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText, repos, 
             <Button
               size="sm"
               variant="secondary"
-              disabled={at === own.length - 1 || busy}
+              disabled={at === shown.length - 1 || busy}
               aria-label={"Move " + row.pattern + " down"}
               onClick={() => onMove(row, 1)}
             >
@@ -137,7 +140,7 @@ function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText, repos, 
   return (
     <DataTable
       label="rules"
-      data={own}
+      data={shown}
       columns={columns}
       getRowId={(r) => r.id}
       head={false}
@@ -369,7 +372,8 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
       });
 
   const move = (row, dir) =>
-    run(() => moveRule(row.id, dir < 0 ? "up" : "down"), { fail: "Not moved", then: onChanged });
+    // the list shows the strongest rule first, the server keeps it weakest first: up here is later there
+    run(() => moveRule(row.id, dir < 0 ? "down" : "up"), { fail: "Not moved", then: onChanged });
   const remove = (row) => onRemove(row);
 
   return (

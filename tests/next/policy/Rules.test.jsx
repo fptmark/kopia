@@ -177,15 +177,20 @@ describe("rules in a policy", () => {
     await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/exclusions/i1"));
   });
 
-  it("moves a rule within its list, whose ends cannot move further", async () => {
+  it("lists the strongest rule first, and moves a rule up to raise its priority", async () => {
+    // stored weakest first: the later a rule, the stronger it is
     serve({ rules: [rule("g2", "second", { order: 1 }), rule("g1", "first")] });
     renderPage();
     await shown("first");
 
-    expect(screen.getByLabelText("Move first up")).toBeDisabled();
-    expect(screen.getByLabelText("Move second down")).toBeDisabled();
-    fireEvent.click(screen.getByLabelText("Move second up"));
-    await waitFor(() => expect(axios.put).toHaveBeenCalledWith("/api/v1/exclusions/g2/move", { direction: "up" }));
+    const rows = screen.getAllByRole("row").map((r) => r.textContent);
+    expect(rows.findIndex((t) => t.includes("second"))).toBeLessThan(rows.findIndex((t) => t.includes("first")));
+
+    expect(screen.getByLabelText("Move second up")).toBeDisabled();
+    expect(screen.getByLabelText("Move first down")).toBeDisabled();
+    // raising the weaker one is a later place in the stored order
+    fireEvent.click(screen.getByLabelText("Move first up"));
+    await waitFor(() => expect(axios.put).toHaveBeenCalledWith("/api/v1/exclusions/g1/move", { direction: "down" }));
   });
 
   it("restores a removed rule, listing only those removed from this bucket", async () => {
