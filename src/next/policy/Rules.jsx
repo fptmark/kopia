@@ -197,7 +197,7 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
   };
 
   return (
-    <FormBox onSubmit={add} className="nx-row">
+    <FormBox onSubmit={add} className="nx-row nx-add-rule">
       <Select size="sm" className="nx-w-auto" aria-label="Type" value={type} onChange={(v) => setType(v)}>
         <option value="exclude">Exclude</option>
         <option value="include">Include</option>
@@ -205,8 +205,8 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
       </Select>
       <TextInput
         size="sm"
-        className="nx-search"
-        placeholder="node_modules/, Projects/**/build/, *.tmp  (comma-separate to add more than one)"
+        className="nx-rule-pattern"
+        placeholder="node_modules/, *.tmp  (comma-separate for several)"
         aria-label="Pattern"
         value={pattern}
         onChange={(v) => setPattern(v)}
@@ -374,6 +374,14 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
 
   return (
     <>
+      <AddRuleForm
+        level={level}
+        source={source}
+        repoId={repoId}
+        allowIgnore={level === "global" || level === "source"}
+        notice={notice}
+        onChanged={onChanged}
+      />
       {level === "target" && own.length === 0 && ownResp.data && (
         <Notice kind="info">No target-specific rules yet -- this target follows {source}'s own Source rules.</Notice>
       )}
@@ -396,14 +404,6 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
         }
       />
       {!template && level === "target" && <InheritedRules seq={seq} source={source} repoId={repoId} repos={repos} />}
-      <AddRuleForm
-        level={level}
-        source={source}
-        repoId={repoId}
-        allowIgnore={level === "global" || level === "source"}
-        notice={notice}
-        onChanged={onChanged}
-      />
     </>
   );
 }

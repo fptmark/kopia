@@ -1135,3 +1135,13 @@ a.nx-chip:hover {
   padding: 0.1rem 0.5rem;
   line-height: 1.4;
 }
+
+/* the pattern box of the add-rule form: wide enough to read a pattern, not the whole pane */
+.form-control.nx-rule-pattern {
+  flex: 0 1 26rem;
+  width: 26rem;
+  max-width: 100%;
+}
+.nx-add-rule {
+  margin-bottom: 0.75rem;
+}
