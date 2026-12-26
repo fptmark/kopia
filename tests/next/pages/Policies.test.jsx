@@ -88,7 +88,8 @@ describe("Policy page", () => {
     expect(screen.getByTestId("effective-retention.keepDaily")).toHaveTextContent("from this policy");
     expect(screen.getByLabelText("Daily")).toHaveValue(7);
     expect(screen.getByLabelText("Latest")).toHaveValue(null);
-    expect(screen.getByText("Directory: me@mac:/Users/me")).toBeInTheDocument();
+    expect(screen.getByText("Policy Edit")).toBeInTheDocument();
+    expect(within(document.querySelector(".nx-page-subtitle")).getByText("/Users/me")).toBeInTheDocument();
   });
 
   it("bolds a tab's label only when this policy really sets something in it", async () => {
@@ -169,7 +170,8 @@ describe("Policy page", () => {
     fireEvent.focus(screen.getByLabelText("Source"));
     fireEvent.click(screen.getByText("/Users/me"));
     await waitFor(() => expect(screen.getByLabelText("Daily")).toBeInTheDocument());
-    expect(screen.getByText("Directory: me@mac:/Users/me")).toBeInTheDocument();
+    expect(screen.getByText("Policy Edit")).toBeInTheDocument();
+    expect(within(document.querySelector(".nx-page-subtitle")).getByText("/Users/me")).toBeInTheDocument();
     // the source combo is gone now that we're bound to a real target
     expect(screen.queryByLabelText("Source")).not.toBeInTheDocument();
   });

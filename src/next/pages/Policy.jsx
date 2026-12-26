@@ -9,9 +9,10 @@ import { PolicyFields } from "../policy/PolicyFields";
 import { PolicyTargetPicker, sourceRelationship } from "../policy/PolicyTargetPicker";
 import { usePolicy } from "../policy/usePolicy";
 import { resolveEffectivePolicy, scheduleState } from "../policy/scheduleState";
+import { repoNameIn, useRepoNames } from "../repos";
 import { repoPath } from "../repository";
 import { loadAllSources, sourceString } from "../snapshots";
-import { CliCommand, ConfirmDialog, Dialog, Loading, Notice, NoticeBar, Page } from "../ui";
+import { Chip, CliCommand, ConfirmDialog, Dialog, Loading, Notice, NoticeBar, Page } from "../ui";
 
 function targetFromSearch(search) {
   const q = new URLSearchParams(search);
@@ -104,6 +105,7 @@ export function Policy() {
     assigned?.find((r) => r.repoId === "default")?.repoId ||
     (assigned?.length === 1 ? assigned[0].repoId : undefined);
 
+  const { repos: repoList } = useRepoNames();
   const base = [{ label: "Policies", to: "/policies" }];
   const trail = isNewPick
     ? [...base, { label: "New policy" }]
@@ -140,7 +142,22 @@ export function Policy() {
 
   return (
     <Page
-      title={isNewPick ? "New policy" : PolicyTypeName(target)}
+      title={isNewPick ? "New policy" : "Policy Edit"}
+      subtitle={
+        !isNewPick &&
+        (target.path ? (
+          <span className="nx-inline">
+            <span>
+              Source <Chip className="nx-path">{target.path}</Chip>
+            </span>
+            <span>
+              Target <Chip>{repoNameIn(repoList, rulesRepoID || "default")}</Chip>
+            </span>
+          </span>
+        ) : (
+          PolicyTypeName(target)
+        ))
+      }
       trail={trail}
       crumb="Policy"
       dirty={dirty}
