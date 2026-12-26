@@ -151,6 +151,12 @@ function RuleList({ own, seq, busy, onMove, onEdit, selection, emptyText, repos,
 
 /** The Add-rule form shared by the Global/Source/Target tabs. allowIgnore is false for Target (Ignore
  * errors has no Target tier -- see the server's own Add, which rejects the combination). */
+/** The patterns typed into the add-rule box: split at spaces, commas, semicolons and line breaks, except inside
+ * double quotes. */
+export function splitPatterns(text) {
+  return [...text.matchAll(/"([^"]*)"|[^\s,;"]+/g)].map((m) => (m[1] ?? m[0]).trim()).filter((p) => p !== "");
+}
+
 function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) {
   const [type, setType] = useState("exclude");
   const [pattern, setPattern] = useState("");
@@ -158,14 +164,9 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
   const [days, setDays] = useState(0);
   const { busy, run } = useAction(notice);
 
-  const trimmed = pattern.trim();
-  // A line break or comma separates several patterns in one go (e.g. pasting "*.jpg, *.zip"); a comma can
-  // still appear inside a single real pattern (there's no quoting for it), so this is a convenience split,
-  // not an escape mechanism -- a pattern that genuinely needs a literal comma has to be added on its own.
-  const patterns = trimmed
-    .split(/[\n,]+/)
-    .map((p) => p.trim())
-    .filter((p) => p !== "");
+  // A space, comma, semicolon or line break separates several patterns in one go (e.g. pasting "*.jpg, *.zip").
+  // A pattern that itself holds a space (a folder like "Application Support") goes in double quotes.
+  const patterns = splitPatterns(pattern);
 
   const add = (e) => {
     e.preventDefault();
@@ -207,7 +208,7 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
       <TextInput
         size="sm"
         className="nx-rule-pattern"
-        placeholder="node_modules/, *.tmp  (comma-separate for several)"
+        placeholder="node_modules/ *.tmp  (space, comma or ; between several)"
         aria-label="Pattern"
         value={pattern}
         onChange={(v) => setPattern(v)}

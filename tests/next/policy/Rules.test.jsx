@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
 import { RouterProvider, createMemoryRouter } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
-import { DriftNotice, RulesPanel, TemplateRulesPanel } from "../../../src/next/policy/Rules";
+import { DriftNotice, RulesPanel, TemplateRulesPanel, splitPatterns } from "../../../src/next/policy/Rules";
 
 vi.mock("axios");
 
@@ -124,6 +124,28 @@ describe("rules in a policy", () => {
       }),
     );
     await waitFor(() => expect(screen.getByText("Added *.tmp.")).toBeInTheDocument());
+  });
+
+  it("splits what is typed at spaces, commas, semicolons and line breaks, except inside quotes", () => {
+    expect(splitPatterns("*.jpg *.zip,*.pdf; *.tmp\n*.bak")).toEqual(["*.jpg", "*.zip", "*.pdf", "*.tmp", "*.bak"]);
+    expect(splitPatterns('"/Library/Application Support/Claude/" node_modules/')).toEqual([
+      "/Library/Application Support/Claude/",
+      "node_modules/",
+    ]);
+    expect(splitPatterns("  ,; ")).toEqual([]);
+  });
+
+  it("adds one rule for each pattern typed, whatever separates them", async () => {
+    serve();
+    renderPage();
+    await waitFor(() => expect(screen.getByLabelText("Pattern")).toBeInTheDocument());
+
+    type("Pattern", "*.pdf *.jpg; *.zip");
+    expect(screen.getByText("Add 3 rules")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Add 3 rules"));
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(3));
+    expect(axios.post.mock.calls.map((c) => c[1].rules[0].pattern)).toEqual(["*.pdf", "*.jpg", "*.zip"]);
   });
 
   it("adds an Ignore-errors rule with its own kind and expiry", async () => {
