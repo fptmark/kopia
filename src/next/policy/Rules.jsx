@@ -388,7 +388,7 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
       {level === "target" && own.length === 0 && ownResp.data && (
         <Notice kind="info">No target-specific rules yet -- this target follows {source}'s own Source rules.</Notice>
       )}
-      <div className="nx-add-rule">
+      <div className="nx-bulk-bar">
         <Button
           size="sm"
           variant="secondary"
