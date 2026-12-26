@@ -90,7 +90,10 @@ describe("Policies page", () => {
     renderRoutes([{ path: "/policies", element: <Policies /> }], { initialEntries: ["/policies"] });
     await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
     const row = screen.getByText("/Users/me").closest("tr");
-    expect(within(row).getByText("Files").closest("a")).toHaveAttribute("href", expect.stringContaining("section=files"));
+    expect(within(row).getByText("Files").closest("a")).toHaveAttribute(
+      "href",
+      expect.stringContaining("section=files"),
+    );
   });
 });
 
