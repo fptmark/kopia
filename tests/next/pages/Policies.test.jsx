@@ -102,13 +102,13 @@ describe("Policy page", () => {
     expect(screen.getByTestId("tab-logging")).not.toHaveClass("fw-semibold");
   });
 
-  it("shows the source itself as the current breadcrumb, with Policies as the only link above it", async () => {
+  it("names the policy as the current breadcrumb, with Policies as the only link above it", async () => {
     serve();
     renderPage();
     await waitFor(() => expect(screen.getByTestId("policy-fields")).toBeInTheDocument());
     const crumbs = screen.getByLabelText("Where you are");
     expect(within(crumbs).getByRole("link", { name: "Policies" })).toHaveAttribute("href", "/policies");
-    expect(within(crumbs).getByText("/Users/me")).toBeInTheDocument();
+    expect(within(crumbs).getByText(/^Policy Edit: \/Users\/me on /)).toBeInTheDocument();
   });
 
   it("breaks a subfolder's breadcrumb into the source and each segment, every ancestor a link", async () => {
@@ -124,7 +124,7 @@ describe("Policy page", () => {
       "href",
       "/policies/edit?userName=me&host=mac&path=%2FUsers%2Fme%2FDownloads",
     );
-    expect(within(crumbs).getByText("Old")).toBeInTheDocument();
+    expect(within(crumbs).getByText(/^Policy Edit: \/Users\/me\/Downloads\/Old on /)).toBeInTheDocument();
     // Retention is source-only, so it drops out of the tab bar for a subfolder
     expect(screen.queryByTestId("tab-retention")).not.toBeInTheDocument();
   });

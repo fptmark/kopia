@@ -1,6 +1,7 @@
 import "bootstrap/dist/css/bootstrap.min.css";
 import "./next.css";
 import React, { use, useCallback, useEffect, useMemo, useState } from "react";
+import { trailStore } from "./trail";
 import { Link, Navigate, NavLink, Outlet, RouterProvider, createBrowserRouter } from "react-router";
 import { api, setAnyRepoConnected, setupApi } from "./api";
 import { loadRepos } from "./repos";
@@ -113,6 +114,7 @@ function Shell() {
                   to={t.to}
                   data-testid={"tab" + t.to.replace("/", "-")}
                   data-label={t.label}
+                  onClick={() => trailStore.reset()}
                   className={({ isActive }) =>
                     "nx-tab" + (isActive ? " active" : "") + (t.needsRepo && !repo.connected ? " disabled" : "")
                   }

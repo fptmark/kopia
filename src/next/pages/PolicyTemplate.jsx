@@ -105,6 +105,11 @@ function Editor({ level, pathKey, data, repos, algorithms, section }) {
       title={TITLES[level]}
       subtitle={describe(level, pathKey, repos)}
       trail={[{ label: "Policies", to: "/policies" }, { label: TITLES[level] }]}
+      crumb={
+        level === "global"
+          ? TITLES[level]
+          : `${TITLES[level]}: ${level === "source" ? pathKey : repoNameIn(repos, pathKey)}`
+      }
       dirty={dirty}
       onSave={onSave}
       onDiscard={discard}

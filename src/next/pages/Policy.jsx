@@ -159,7 +159,13 @@ export function Policy() {
         ))
       }
       trail={trail}
-      crumb="Policy"
+      crumb={
+        isNewPick
+          ? "New policy"
+          : target.path
+            ? `Policy Edit: ${target.path} on ${repoNameIn(repoList, rulesRepoID || "default")}`
+            : `Policy Edit: ${PolicyTypeName(target)}`
+      }
       dirty={dirty}
       onSave={onSave}
       saveLabel="Save policy"

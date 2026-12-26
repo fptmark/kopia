@@ -1,19 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
-import { useBlocker, useLocation } from "react-router";
+import { useBlocker, useLocation, useNavigationType } from "react-router";
 import { useAction, useNotice } from "../hooks";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { NoticeBar } from "./Feedback";
 import { PagerSlotContext } from "./PagerSlot";
-import { TrailContext } from "./TrailContext";
+import { pageKey, trailAfter, trailStore, useTrail } from "../trail";
 
 /**
  * The frame every page uses: breadcrumbs, optional title with a line under it, and actions on the right.
  *
- * trail is the page's own place: [{label, to?, state?}] from the top down, an item without `to` being the page
- * itself. Pages opened from another page with a FromLink show that page's trail instead,
- * then themselves; crumb names the page in that trail when the title is not what it should be called.
+ * The breadcrumb trail builds itself (trail.js): each page adds itself when it opens, a top tab starts a new
+ * trail, and going back or clicking a crumb cuts it back to that page. A page only says what it is called
+ * (crumb, else its title) and, for when it is opened with no history (a reload, a bookmark), its default
+ * parents: trail is [{label, to?}] from the top down, an item without `to` being the page itself.
  *
  * Passing onSave turns on the page's save handling: a Save button appears in the actions row (enabled only
  * while dirty), saving and its errors are tracked here instead of per page, and navigating away (in app, or
@@ -75,65 +76,74 @@ export function Page({
 
   const own = trail ?? [];
   const last = own[own.length - 1];
-  const name = (last && !last.to ? last.label : undefined) ?? crumb ?? (typeof title === "string" ? title : undefined);
-  const from = Array.isArray(location.state?.from) ? location.state.from : undefined;
-  const shown = from && name ? [...from, { label: name }] : own;
-  const here = useMemo(
-    () => [
-      ...shown.filter((c) => c.to),
-      ...(name
-        ? [{ label: name, to: location.pathname + location.search, state: { ...location.state, from: undefined } }]
-        : []),
-    ],
-    [shown, name, location],
+  const name = crumb ?? (last && !last.to ? last.label : undefined) ?? (typeof title === "string" ? title : undefined);
+  const navType = useNavigationType();
+  const history = useTrail();
+  const here = location.pathname + location.search;
+  // the page's own state (a folder's snapshot, say) goes with its crumb, so coming back to it finds it as it was
+  const kept = JSON.stringify(location.state ? { ...location.state, items: undefined } : null);
+  const entry = useMemo(
+    () => (name ? { key: pageKey(here), to: here, label: name, state: JSON.parse(kept) ?? undefined } : null),
+    [name, here, kept],
+  );
+  const parents = JSON.stringify(own.filter((c) => c.to).map((c) => [c.label, c.to, c.state]));
+  const fallback = useMemo(() => JSON.parse(parents).map(([label, to, state]) => ({ label, to, state })), [parents]);
+  // what is shown is worked out here, so the first paint is already right; the effect then stores it
+  const crumbs = entry ? trailAfter(history, entry, navType, fallback) : [];
+  useEffect(() => {
+    if (entry) {
+      trailStore.open(entry, navType, fallback);
+    }
+    // not on a change of the trail itself: a top tab clears it while this page is still on its way out
+  }, [entry, navType, fallback]);
+  const shown = crumbs.map((c, i) =>
+    i === crumbs.length - 1 ? { label: c.label } : { label: c.label, to: c.to, state: c.state },
   );
 
   return (
     <PagerSlotContext value={pager}>
-      <TrailContext value={here}>
-        <div className="nx-page" data-testid="page">
-          <Breadcrumbs trail={shown} />
-          {(title || actions || hasSave) && (
-            <div className="nx-page-header">
-              <div>
-                {title && <h1 className="nx-page-title">{title}</h1>}
-                {subtitle && <div className="nx-page-subtitle">{subtitle}</div>}
-              </div>
-              {(actions || hasSave) && (
-                <div className="nx-page-actions">
-                  {actions}
-                  {hasSave && (
-                    <Button
-                      variant="primary"
-                      disabled={!dirty || saving}
-                      onClick={save}
-                      data-testid="button-save"
-                      title={!dirty ? saveDisabledReason : undefined}
-                    >
-                      {saving ? savingLabel : saveLabel}
-                    </Button>
-                  )}
-                </div>
-              )}
+      <div className="nx-page" data-testid="page">
+        <Breadcrumbs trail={shown} />
+        {(title || actions || hasSave) && (
+          <div className="nx-page-header">
+            <div>
+              {title && <h1 className="nx-page-title">{title}</h1>}
+              {subtitle && <div className="nx-page-subtitle">{subtitle}</div>}
             </div>
-          )}
-          <NoticeBar notice={notice} />
-          {children}
-          <ConfirmDialog
-            show={blocker.state === "blocked"}
-            title="Leave without saving?"
-            confirmLabel="Leave without saving"
-            danger
-            onCancel={() => blocker.reset()}
-            onConfirm={() => {
-              onDiscard?.();
-              blocker.proceed();
-            }}
-          >
-            This page has changes that have not been saved.
-          </ConfirmDialog>
-        </div>
-      </TrailContext>
+            {(actions || hasSave) && (
+              <div className="nx-page-actions">
+                {actions}
+                {hasSave && (
+                  <Button
+                    variant="primary"
+                    disabled={!dirty || saving}
+                    onClick={save}
+                    data-testid="button-save"
+                    title={!dirty ? saveDisabledReason : undefined}
+                  >
+                    {saving ? savingLabel : saveLabel}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        <NoticeBar notice={notice} />
+        {children}
+        <ConfirmDialog
+          show={blocker.state === "blocked"}
+          title="Leave without saving?"
+          confirmLabel="Leave without saving"
+          danger
+          onCancel={() => blocker.reset()}
+          onConfirm={() => {
+            onDiscard?.();
+            blocker.proceed();
+          }}
+        >
+          This page has changes that have not been saved.
+        </ConfirmDialog>
+      </div>
     </PagerSlotContext>
   );
 }

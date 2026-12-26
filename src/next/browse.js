@@ -74,10 +74,8 @@ export function browseTrail(state, oid, { current = false, repoID } = {}) {
     chain.unshift(s);
   }
 
-  // opened from another page (a FromLink): that page's trail is where this one starts
-  const root = chain[0]?.from;
-  const trail = root ? [...root] : [SNAPSHOTS];
-  if (!root && state?.snapshot?.source) {
+  const trail = [SNAPSHOTS];
+  if (state?.snapshot?.source) {
     trail.push({ label: state.snapshot.source.path, to: historyUrl(state.snapshot.source, repoID) });
   }
 

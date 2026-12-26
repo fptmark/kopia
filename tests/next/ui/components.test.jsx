@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { describe, it, expect, vi } from "vitest";
-import { Link, RouterProvider, createMemoryRouter, useLocation } from "react-router";
+import { Link, RouterProvider, createMemoryRouter } from "react-router";
+import { trailStore } from "../../../src/next/trail";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
 import {
   ConfirmDialog,
@@ -12,7 +13,6 @@ import {
   Field,
   Loaded,
   Notice,
-  FromLink,
   Page,
   Panel,
   PathText,
@@ -48,61 +48,70 @@ describe("Page", () => {
     expect(screen.getByText("body")).toBeInTheDocument();
   });
 
-  it("shows the trail it was opened from, then itself", () => {
-    const router = createMemoryRouter(
+  const twoPages = (initial) =>
+    createMemoryRouter(
       [
         {
-          path: "*",
+          path: "/tasks",
+          element: (
+            <Page title="Tasks" trail={[{ label: "Tasks" }]}>
+              <Link to="/tasks/9">open task</Link>
+            </Page>
+          ),
+        },
+        {
+          path: "/tasks/9",
           element: (
             <Page title="Snapshot: long description" trail={[{ label: "Tasks", to: "/tasks" }]} crumb="Details">
+              <Link to="/policies/edit">open policy</Link>
+            </Page>
+          ),
+        },
+        {
+          path: "/policies/edit",
+          element: (
+            <Page title="Policy" trail={[{ label: "Policies", to: "/policies" }]} crumb="Policy Edit">
               body
             </Page>
           ),
         },
       ],
-      {
-        initialEntries: [
-          {
-            pathname: "/tasks/9",
-            state: {
-              from: [
-                { label: "Sources", to: "/snapshots" },
-                { label: "/Users/me", to: "/snapshots/single-source?x=1" },
-              ],
-            },
-          },
-        ],
-      },
+      { initialEntries: [initial] },
     );
-    render(<RouterProvider router={router} />);
+  const trailOf = () =>
+    within(screen.getByLabelText("Where you are"))
+      .getAllByRole("listitem")
+      .map((x) => x.textContent);
+
+  it("adds each page it opens to the trail, whoever opened it", () => {
+    render(<RouterProvider router={twoPages("/tasks")} />);
+    fireEvent.click(screen.getByText("open task"));
+    expect(trailOf()).toEqual(["Tasks", "Details"]);
+    fireEvent.click(screen.getByText("open policy"));
+    expect(trailOf()).toEqual(["Tasks", "Details", "Policy Edit"]);
     const crumbs = within(screen.getByLabelText("Where you are"));
-    expect(crumbs.getAllByRole("listitem").map((x) => x.textContent)).toEqual(["Sources", "/Users/me", "Details"]);
-    expect(crumbs.queryByRole("link", { name: "Details" })).not.toBeInTheDocument();
-    expect(crumbs.queryByRole("link", { name: "Tasks" })).not.toBeInTheDocument();
+    expect(crumbs.queryByRole("link", { name: "Policy Edit" })).not.toBeInTheDocument();
   });
 
-  it("hands its own trail to the page a FromLink opens", () => {
-    const Dest = () => {
-      const l = useLocation();
-      return <div data-testid="from">{(l.state?.from ?? []).map((c) => c.label).join(" > ")}</div>;
-    };
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/snapshots/single-source",
-          element: (
-            <Page trail={[{ label: "Sources", to: "/snapshots" }, { label: "/Users/me" }]}>
-              <FromLink to="/policies/edit">Policy</FromLink>
-            </Page>
-          ),
-        },
-        { path: "/policies/edit", element: <Dest /> },
-      ],
-      { initialEntries: ["/snapshots/single-source"] },
-    );
+  it("cuts the trail back when a crumb is clicked, and starts again from a top tab", () => {
+    const router = twoPages("/tasks");
     render(<RouterProvider router={router} />);
-    fireEvent.click(screen.getByText("Policy"));
-    expect(screen.getByTestId("from")).toHaveTextContent("Sources > /Users/me");
+    fireEvent.click(screen.getByText("open task"));
+    fireEvent.click(screen.getByText("open policy"));
+    fireEvent.click(within(screen.getByLabelText("Where you are")).getByRole("link", { name: "Details" }));
+    expect(trailOf()).toEqual(["Tasks", "Details"]);
+    // a top tab: the trail starts again, here from what the page shown says its parents are
+    act(() => trailStore.reset());
+    expect(trailOf()).toEqual(["Tasks", "Details"]);
+  });
+
+  it("falls back to the page's own parents when opened with no history", () => {
+    render(<RouterProvider router={twoPages("/tasks/9")} />);
+    expect(trailOf()).toEqual(["Tasks", "Details"]);
+    expect(within(screen.getByLabelText("Where you are")).getByRole("link", { name: "Tasks" })).toHaveAttribute(
+      "href",
+      "/tasks",
+    );
   });
 
   it("links each breadcrumb but the current one", () => {

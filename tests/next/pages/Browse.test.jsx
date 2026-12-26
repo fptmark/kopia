@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
 import { RouterProvider, createMemoryRouter, useLocation } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
+import { trailStore } from "../../../src/next/trail";
 import { SnapshotDirectory } from "../../../src/next/pages/SnapshotDirectory";
 import { SnapshotRestore } from "../../../src/next/pages/SnapshotRestore";
 import { entryLink, entrySize, restoreRequest, RESTORE_DEFAULTS } from "../../../src/next/browse";
@@ -25,12 +26,7 @@ const entries = [
 
 function Where() {
   const l = useLocation();
-  return (
-    <div data-testid="where">
-      {l.pathname}
-      <span data-testid="from">{(l.state?.from ?? []).map((c) => c.label).join(" > ")}</span>
-    </div>
-  );
+  return <div data-testid="where">{l.pathname}</div>;
 }
 
 const renderBrowse = (state, search = "") => {
@@ -99,7 +95,7 @@ describe("SnapshotDirectory", () => {
     await waitFor(() => expect(screen.getByTestId("snapshot-details")).toHaveAttribute("href", "/tasks/42"));
   });
 
-  it("hands its breadcrumbs to the task page it opens from Details", async () => {
+  it("keeps its breadcrumbs for the task page it opens from Details", async () => {
     axios.get.mockImplementation((url) =>
       url.startsWith("/api/v1/mounts/")
         ? Promise.reject({ response: { status: 404 } })
@@ -113,7 +109,7 @@ describe("SnapshotDirectory", () => {
     });
     fireEvent.click(await screen.findByTestId("snapshot-details"));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/tasks/42"));
-    expect(screen.getByTestId("from")).toHaveTextContent("Sources > /Users/me > Oct 26, 2026, 2:00 PM");
+    expect(trailStore.get().map((c) => c.label)).toEqual(["Sources", "/Users/me", "Oct 26, 2026, 2:00 PM"]);
   });
 
   it("has no Details button for a snapshot with no task on record", async () => {
