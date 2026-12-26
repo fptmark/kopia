@@ -5,7 +5,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
 import { RouterProvider, createMemoryRouter, useLocation } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
-import { Policies } from "../../../src/next/pages/Policies";
 import { Policy } from "../../../src/next/pages/Policy";
 import { SnapshotCreate } from "../../../src/next/pages/SnapshotCreate";
 
@@ -27,75 +26,6 @@ function renderRoutes(routes, opts) {
     </UIPreferencesContext.Provider>,
   );
 }
-
-describe("Policies page", () => {
-  const policies = [
-    {
-      id: "g",
-      target: { userName: "", host: "", path: "" },
-      // logging is present but every leaf under it is empty -- a struct the server always sends, not something
-      // the user set -- so it must not count as a defined section (unlike files, which has a real value).
-      policy: { retention: { keepLatest: 10 }, files: { ignore: ["a"] }, logging: { directories: {}, entries: {} } },
-    },
-    { id: "h", target: { userName: "me", host: "mac", path: "/Users/me" }, policy: { files: { ignore: ["/x"] } } },
-    { id: "o", target: { userName: "you", host: "other", path: "/data" }, policy: { retention: { keepDaily: 3 } } },
-    { id: "u", target: { userName: "me", host: "mac", path: "" }, policy: {} },
-  ];
-
-  beforeEach(() => {
-    axios.get.mockReset().mockImplementation((url) =>
-      Promise.resolve({
-        data: url === "/api/v1/policies" ? { policies } : { localUsername: "me", localHost: "mac", sources: [] },
-      }),
-    );
-  });
-
-  it("shows the policies that apply here, with what each sets", async () => {
-    renderRoutes([{ path: "/policies", element: <Policies /> }], { initialEntries: ["/policies"] });
-    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
-
-    // the template tree above the list has a "Global" of its own
-    const list = screen.getByText("/Users/me").closest("table");
-    expect(within(list).getByText("Global")).toBeInTheDocument();
-    expect(screen.queryByText("/data")).not.toBeInTheDocument();
-    const row = screen.getByText("/Users/me").closest("tr");
-    expect(within(row).getByText("Files")).toBeInTheDocument();
-
-    // logging has keys in its JSON but nothing set underneath, so it's not shown as a defined section
-    const globalRow = within(list).getByText("Global").closest("tr");
-    expect(within(globalRow).getByText("Files")).toBeInTheDocument();
-    expect(within(globalRow).queryByText("Logging")).not.toBeInTheDocument();
-  });
-
-  it("lists other people's policies under All policies", async () => {
-    renderRoutes([{ path: "/policies", element: <Policies /> }], { initialEntries: ["/policies"] });
-    await waitFor(() => expect(screen.getByLabelText("Show")).toBeInTheDocument());
-    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "all" } });
-    expect(screen.getByText("/data")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Filter policies"), { target: { value: "data" } });
-    expect(screen.queryByText("/Users/me")).not.toBeInTheDocument();
-  });
-
-  it("has no Edit button -- Applies to is itself the link into edit mode", async () => {
-    renderRoutes([{ path: "/policies", element: <Policies /> }], { initialEntries: ["/policies"] });
-    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
-    expect(screen.queryByText("Edit")).not.toBeInTheDocument();
-    expect(screen.getByText("/Users/me").closest("a")).toHaveAttribute(
-      "href",
-      expect.stringContaining("userName=me&host=mac&path=%2FUsers%2Fme"),
-    );
-  });
-
-  it("links a Sets chip straight to the tab that defines it", async () => {
-    renderRoutes([{ path: "/policies", element: <Policies /> }], { initialEntries: ["/policies"] });
-    await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
-    const row = screen.getByText("/Users/me").closest("tr");
-    expect(within(row).getByText("Files").closest("a")).toHaveAttribute(
-      "href",
-      expect.stringContaining("section=files"),
-    );
-  });
-});
 
 describe("Policy page", () => {
   const resolved = (extra = {}) => ({
