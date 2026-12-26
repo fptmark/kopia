@@ -11,6 +11,7 @@ import { repoPath } from "../repository";
 import { loadRepos, repoLabel } from "../repos";
 import { createSource } from "../snapshots";
 import { cancelTask, isRunning, loadTask } from "../tasks";
+import { DirectoryBrowseButton } from "../ui/DirectoryBrowser";
 import { Busy, Check, CliCommand, Field, NoticeBar, Page, Panel, SizeText, Stat, Stats, TextInput } from "../ui";
 
 /** The result of an estimate: what a snapshot of the folder would hold, with the counts of what is left out. */
@@ -186,10 +187,12 @@ export function SnapshotCreate() {
                 value={path}
                 onChange={(v) => setPath(v)}
               />
-              {window.kopiaUI && (
+              {window.kopiaUI ? (
                 <Button variant="secondary" onClick={() => window.kopiaUI.selectDirectory(setPath)}>
                   Choose
                 </Button>
+              ) : (
+                <DirectoryBrowseButton path={path} onSelect={setPath} />
               )}
             </InputGroup>
           )}

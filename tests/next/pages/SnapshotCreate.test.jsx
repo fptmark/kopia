@@ -54,6 +54,12 @@ describe("SnapshotCreate page", () => {
     axios.post.mockReset();
   });
 
+  it("offers a Browse button beside the path, in the browser as well as the desktop app", () => {
+    mockApi();
+    renderPage();
+    expect(screen.getByTitle("Browse for a directory")).toBeInTheDocument();
+  });
+
   it("does not show a repo checklist with only one registered repo, and snapshots it directly", async () => {
     mockApi();
     renderPage();
