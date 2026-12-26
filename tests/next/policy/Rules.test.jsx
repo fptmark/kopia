@@ -166,15 +166,25 @@ describe("rules in a policy", () => {
     );
   });
 
-  it("removes a rule only after confirming", async () => {
-    serve({ rules: [rule("i1", "*.lock", { type: "ignore" })] });
+  it("removes the ticked rules with one click, only after confirming", async () => {
+    serve({ rules: [rule("a", "*.pdf"), rule("b", "*.jpg", { order: 1 }), rule("c", "*.zip", { order: 2 })] });
     renderPage();
-    await shown("*.lock");
+    await shown("*.pdf");
 
-    fireEvent.click(screen.getByText("Remove"));
+    expect(screen.getByTestId("remove-selected")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+    const ticks = screen.getAllByRole("checkbox");
+    fireEvent.click(ticks[0]); // *.zip, the strongest, is listed first
+    fireEvent.click(ticks[2]); // *.pdf
+    expect(screen.getByTestId("remove-selected")).toHaveTextContent("Remove 2 selected");
+
+    fireEvent.click(screen.getByTestId("remove-selected"));
     expect(axios.delete).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("confirm"));
-    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/exclusions/i1"));
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledTimes(2));
+    expect(axios.delete).toHaveBeenCalledWith("/api/v1/exclusions/c");
+    expect(axios.delete).toHaveBeenCalledWith("/api/v1/exclusions/a");
+    expect(axios.delete).not.toHaveBeenCalledWith("/api/v1/exclusions/b");
   });
 
   it("lists the strongest rule first, and moves a rule up to raise its priority", async () => {

@@ -74,7 +74,7 @@ function driftHeadline(drift) {
  * priority, which is a later place in that order. seq is the full resolved Exclude/Include sequence
  * for this bucket's context, so a rule shadowed across the bucket boundary (by an earlier row of the same
  * bucket, or a later, more specific one) is flagged. */
-function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText, repos, showOrigin = false }) {
+function RuleList({ own, seq, busy, onMove, onEdit, selection, emptyText, repos, showOrigin = false }) {
   // the last matching rule wins, so the list is stored weakest first; it is shown strongest first
   const shown = [...own].reverse();
   const columns = [
@@ -130,9 +130,6 @@ function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText, repos, 
           <Button size="sm" variant="secondary" onClick={() => onEdit(row)}>
             Edit
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => onRemove(row)}>
-            Remove
-          </Button>
         </div>
       ),
     },
@@ -143,6 +140,7 @@ function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText, repos, 
       data={shown}
       columns={columns}
       getRowId={(r) => r.id}
+      selection={selection}
       head={false}
       paged={false}
       compact
@@ -153,7 +151,7 @@ function RuleList({ own, seq, busy, onMove, onEdit, onRemove, emptyText, repos, 
 
 /** The Add-rule form shared by the Global/Source/Target tabs. allowIgnore is false for Target (Ignore
  * errors has no Target tier -- see the server's own Add, which rejects the combination). */
-function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) {
+function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged, trailing }) {
   const [type, setType] = useState("exclude");
   const [pattern, setPattern] = useState("");
   const [kind, setKind] = useState("");
@@ -228,6 +226,7 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) 
           <PatternKind pattern={patterns[0]} />
         </span>
       )}
+      {trailing && <span className="nx-end">{trailing}</span>}
     </FormBox>
   );
 }
@@ -349,6 +348,7 @@ function InheritedRules({ seq, source, repoId, repos }) {
  * rule list, and the add-row form. Loads its own respect-upstream state since it only matters for this one
  * (source, repoId) context. */
 function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onRemove, template = false, repos }) {
+  const [selected, setSelected] = useState({});
   // The bucket this tab edits, and -- for Target -- its own upstream (Source) too, since the sequence
   // Target resolves into depends on whether Source itself respects Global, one level further up.
   const hasUpstream = level === "source" || level === "target";
@@ -374,7 +374,7 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
   const move = (row, dir) =>
     // the list shows the strongest rule first, the server keeps it weakest first: up here is later there
     run(() => moveRule(row.id, dir < 0 ? "down" : "up"), { fail: "Not moved", then: onChanged });
-  const remove = (row) => onRemove(row);
+  const chosen = own.filter((r) => selected[r.id]);
 
   return (
     <>
@@ -385,6 +385,17 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
         allowIgnore={level === "global" || level === "source"}
         notice={notice}
         onChanged={onChanged}
+        trailing={
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={chosen.length === 0}
+            onClick={() => onRemove(chosen)}
+            data-testid="remove-selected"
+          >
+            {chosen.length > 0 ? `Remove ${chosen.length} selected` : "Remove selected"}
+          </Button>
+        }
       />
       {level === "target" && own.length === 0 && ownResp.data && (
         <Notice kind="info">No target-specific rules yet -- this target follows {source}'s own Source rules.</Notice>
@@ -396,7 +407,7 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
         showOrigin={!template && level === "target"}
         onMove={move}
         onEdit={onEdit}
-        onRemove={remove}
+        selection={{ selected, onChange: setSelected }}
         emptyText={
           template
             ? "No rules in this template."
@@ -545,8 +556,8 @@ export function RulesPanel({ source = "", repoId = "", level = "target", templat
   };
 
   const remove = () =>
-    run(() => removeRule(removing.id), {
-      ok: `Removed ${removing.pattern}.`,
+    run(() => removing.reduce((chain, r) => chain.then(() => removeRule(r.id)), Promise.resolve()), {
+      ok: removing.length === 1 ? `Removed ${removing[0].pattern}.` : `Removed ${removing.length} rules.`,
       fail: "Not removed",
       then: changed,
     }).then(() => setRemoving(null));
@@ -582,7 +593,7 @@ export function RulesPanel({ source = "", repoId = "", level = "target", templat
           />
           <ConfirmDialog
             show={!!removing}
-            title="Remove this rule?"
+            title={removing?.length > 1 ? `Remove ${removing.length} rules?` : "Remove this rule?"}
             confirmLabel="Remove"
             danger
             busy={busy}
@@ -591,9 +602,14 @@ export function RulesPanel({ source = "", repoId = "", level = "target", templat
           >
             {removing && (
               <>
-                <PathText>{removing.pattern}</PathText>{" "}
-                {template ? "is removed from this template" : "stops applying to " + source}. You can restore it later
-                under Removed rules below.
+                {removing.map((r, i) => (
+                  <span key={r.id}>
+                    {i > 0 && ", "}
+                    <PathText>{r.pattern}</PathText>
+                  </span>
+                ))}{" "}
+                {removing.length > 1 ? "are" : "is"} removed {template ? "from this template" : "from " + source}. You
+                can restore {removing.length > 1 ? "them" : "it"} later under Removed rules below.
               </>
             )}
           </ConfirmDialog>
