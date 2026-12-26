@@ -207,6 +207,9 @@ type fileContent struct {
 	// rows after its own. Absent means true -- a bucket that never touches this setting behaves exactly as
 	// it always did (always inherits).
 	RespectUpstream map[string]bool `json:"respectUpstream,omitempty"`
+
+	// STOrderSettled records that every source-on-target bucket was put in priority order once (see Settle).
+	STOrderSettled bool `json:"stOrderSettled,omitempty"`
 	// Generated marks the concrete (source, target) buckets seeded from the templates -- the only ones a
 	// propagate may write to. Explicit, since a bucket whose templates were all empty carries no tagged row.
 	Generated map[string]bool `json:"generated,omitempty"`
@@ -305,6 +308,15 @@ func Open(dir string, now func() time.Time) (*Store, error) {
 		}
 
 		s.existing = true
+
+		if !s.content.STOrderSettled {
+			s.settleAllLocked()
+			s.content.STOrderSettled = true
+
+			if err := s.save(); err != nil {
+				return nil, err
+			}
+		}
 
 		return s, nil
 	case !errors.Is(err, os.ErrNotExist):
@@ -931,8 +943,103 @@ func (s *Store) ApplyTemplate(level, key, source, repoID string) ([]Rule, error)
 		return nil, err
 	}
 
+	if err := s.Settle(source, repoID); err != nil {
+		return nil, err
+	}
+
 	return out, nil
 }
+
+// priorityTier ranks where a row of a source-on-target bucket belongs, weakest first: rows copied from the
+// Global template, then the Source template, then the Target template, then the rows typed on the pair
+// itself. The last row that matches wins, so the later the tier, the higher the priority.
+func priorityTier(r Rule) int {
+	switch r.TemplateLevel {
+	case TemplateGlobal:
+		return 0
+	case TemplateSource:
+		return 1
+	case TemplateTarget:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// settleLocked puts one source-on-target bucket's rows in priority order: by tier (see priorityTier), and
+// within a tier as they already were. It reports whether any row moved. Callers hold s.mu.
+func (s *Store) settleLocked(source, repoID string) bool {
+	var at []int
+
+	for i, r := range s.content.Rules {
+		if r.Source == source && r.RepoID == repoID {
+			at = append(at, i)
+		}
+	}
+
+	sorted := append([]int(nil), at...)
+
+	sort.SliceStable(sorted, func(a, b int) bool {
+		ra, rb := s.content.Rules[sorted[a]], s.content.Rules[sorted[b]]
+		if ta, tb := priorityTier(ra), priorityTier(rb); ta != tb {
+			return ta < tb
+		}
+
+		return ra.Order < rb.Order
+	})
+
+	changed := false
+
+	for order, i := range sorted {
+		if s.content.Rules[i].Order != order {
+			s.content.Rules[i].Order = order
+			changed = true
+		}
+	}
+
+	return changed
+}
+
+// settleAllLocked settles every source-on-target bucket. Callers hold s.mu (or own the store alone).
+func (s *Store) settleAllLocked() bool {
+	type key struct{ source, repoID string }
+
+	seen := map[key]bool{}
+	changed := false
+
+	for _, r := range s.content.Rules {
+		k := key{r.Source, r.RepoID}
+		if r.Source == "" || r.RepoID == "" || seen[k] {
+			continue
+		}
+
+		seen[k] = true
+
+		if s.settleLocked(r.Source, r.RepoID) {
+			changed = true
+		}
+	}
+
+	return changed
+}
+
+// Settle puts a source-on-target bucket's rows in priority order, so what a template copied in never outranks
+// what was typed on the pair itself. Applying a template does this by itself.
+func (s *Store) Settle(source, repoID string) error {
+	if source == "" || repoID == "" {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.settleLocked(NormalizeSource(source), repoID) {
+		return nil
+	}
+
+	return s.save()
+}
+
 
 // Generate builds source/repoID's full rule set from every applicable template -- Global, source's own
 // Source template, and repoID's own Target template, in that order -- by calling ApplyTemplate once per

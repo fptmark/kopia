@@ -889,3 +889,79 @@ func TestRemoveTemplateRulesAndValidateRef(t *testing.T) {
 	require.Error(t, rules.ValidateTemplateRef(rules.TemplateRef{Level: "nope"}))
 	require.NoError(t, rules.ValidateTemplateRef(rules.TemplateRef{Level: rules.TemplateGlobal}))
 }
+
+// TestApplyTemplateKeepsTheRowsTypedOnThePairOnTop guards the priority order of a source-on-target bucket:
+// the last matching row wins, so what was typed on the pair itself must come after (outrank) what Target,
+// Source and Global copied in -- even when it was typed before the templates were applied, and again after
+// a later update from a template.
+func TestApplyTemplateKeepsTheRowsTypedOnThePairOnTop(t *testing.T) {
+	s, _ := open(t)
+
+	_, _, err := s.Add(rules.Rule{Source: "/home", RepoID: "s3", Pattern: "mine/"}) // typed before any template
+	require.NoError(t, err)
+	_, _, err = s.Add(rules.Rule{Pattern: "*.tmp"})
+	require.NoError(t, err)
+	_, _, err = s.Add(rules.Rule{Source: "/home", Pattern: "Downloads/"})
+	require.NoError(t, err)
+	_, _, err = s.Add(rules.Rule{RepoID: "s3", Pattern: "*.zip"})
+	require.NoError(t, err)
+
+	_, err = s.Generate("/home", "s3")
+	require.NoError(t, err)
+
+	patterns := func() []string {
+		var out []string
+		for _, r := range s.BucketRules("/home", "s3") {
+			out = append(out, r.Pattern)
+		}
+
+		return out
+	}
+
+	// weakest first: Global, Source, Target, then the pair's own row
+	require.Equal(t, []string{"*.tmp", "Downloads/", "*.zip", "mine/"}, patterns())
+
+	// typed afterwards: the newest of the pair's own rows is the strongest
+	_, _, err = s.Add(rules.Rule{Source: "/home", RepoID: "s3", Pattern: "newer/"})
+	require.NoError(t, err)
+	_, err = s.ApplyTemplate(rules.TemplateGlobal, "", "/home", "s3")
+	require.NoError(t, err)
+	require.Equal(t, []string{"*.tmp", "Downloads/", "*.zip", "mine/", "newer/"}, patterns())
+}
+
+// TestOpenPutsExistingPairBucketsInPriorityOrderOnce guards the one-time fix for buckets saved before the
+// rows typed on a pair were kept above the template copies: opening such a file settles them, and never again
+// (so an arrow press that deliberately changes the order is not undone by a restart).
+func TestOpenPutsExistingPairBucketsInPriorityOrderOnce(t *testing.T) {
+	dir := t.TempDir()
+	file := `{"version":1,"rules":[` +
+		`{"id":"a","source":"/home","repoId":"s3","type":"exclude","pattern":"mine/","order":0},` +
+		`{"id":"b","source":"/home","repoId":"s3","type":"exclude","pattern":"*.tmp","order":1,"templateLevel":"global"},` +
+		`{"id":"c","source":"/home","repoId":"s3","type":"exclude","pattern":"*.zip","order":2,"templateLevel":"target","templateKey":"s3"}]}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "rules.json"), []byte(file), 0o600))
+
+	s, err := rules.Open(dir, time.Now)
+	require.NoError(t, err)
+
+	var got []string
+	for _, r := range s.BucketRules("/home", "s3") {
+		got = append(got, r.Pattern)
+	}
+
+	require.Equal(t, []string{"*.tmp", "*.zip", "mine/"}, got)
+
+	// a deliberate move survives the next open
+	moved, err := s.Move("c", 1)
+	require.NoError(t, err)
+	require.True(t, moved)
+
+	s2, err := rules.Open(dir, time.Now)
+	require.NoError(t, err)
+
+	got = nil
+	for _, r := range s2.BucketRules("/home", "s3") {
+		got = append(got, r.Pattern)
+	}
+
+	require.Equal(t, []string{"*.tmp", "mine/", "*.zip"}, got)
+}
