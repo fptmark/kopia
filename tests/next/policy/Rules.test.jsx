@@ -61,18 +61,18 @@ describe("rules in a policy", () => {
     expect(screen.queryByText("/only-here")).not.toBeInTheDocument();
   });
 
-  it("lists only a source's own rules in its template, with the switch for Global's", async () => {
+  it("lists only a source's own rules in its template", async () => {
     serve({
       rules: [rule("g1", "node_modules/"), rule("i1", "/Library/x", { type: "ignore", source: "/Users/me" })],
     });
     renderPage(<TemplateRulesPanel level="source" source="/Users/me" repoId="" />);
     await shown("/Library/x");
     expect(screen.queryByText("node_modules/")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Respect Global's rules")).toBeChecked();
+    expect(screen.queryByLabelText(/^Respect /)).not.toBeInTheDocument();
     expect(screen.queryByTestId("effective-rules")).not.toBeInTheDocument();
   });
 
-  it("offers no Respect switch on a source's policy on a target", async () => {
+  it("offers no Respect switch on a source's policy on a target either", async () => {
     serve({ rules: [rule("t1", "*.iso", { source: "/Users/me", repoId: "s3" })] });
     renderPage(<RulesPanel source="/Users/me" repoId="s3" />);
     await shown("*.iso");

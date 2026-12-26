@@ -463,8 +463,7 @@ function Row({ field, policy, onChange, resolved, target, algorithms, hideEffect
 /**
  * All the settings of a policy, one section at a time. policyState is what usePolicy returns. hideSourceOnly
  * drops the tabs that only ever take effect for a source itself (Retention, Schedule, Upload) -- pass it for a
- * target that is a subfolder of a source, or not part of one at all. rulesTarget ({source, repoId,
- * upstreamLabel}), when given, adds a Rules tab with the source's Backup Rules on that target. Omit it for a policy
+ * target that is a subfolder of a source, or not part of one at all. rulesTarget ({source, repoId}), when given, adds a Rules tab with the source's Backup Rules on that target. Omit it for a policy
  * that isn't a specific, known (source, repo) pair (the global policy, a brand-new draft, a subfolder
  * override, or a source with an unresolved/ambiguous target) -- a source-on-a-target's rules don't apply there.
  */
@@ -562,12 +561,7 @@ export function PolicyFields({
             onChanged={rulesState.reload}
           />
         ) : (
-          <RulesPanel
-            source={rulesTarget.source}
-            repoId={rulesTarget.repoId}
-            upstreamLabel={rulesTarget.upstreamLabel}
-            onChanged={rulesState.reload}
-          />
+          <RulesPanel source={rulesTarget.source} repoId={rulesTarget.repoId} onChanged={rulesState.reload} />
         )
       ) : (
         <div className={"nx-policy" + (template ? " nx-policy-template" : "")}>

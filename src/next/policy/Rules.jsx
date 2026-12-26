@@ -13,7 +13,6 @@ import {
   removeRule,
   moveRule,
   restoreRemovedRule,
-  setRespectsUpstream,
 } from "../exclusions";
 import { addIgnoredError, editIgnoredError } from "../../utils/ignoredErrors";
 import { bucketTemplate } from "../templates";
@@ -38,7 +37,6 @@ import {
   PathText,
   Select,
   StatusBadge,
-  SwitchField,
   TextInput,
 } from "../ui";
 
@@ -347,25 +345,13 @@ function InheritedRules({ seq, source, repoId, repos }) {
 /** One bucket's rules: a respect-upstream toggle (only a source or a source/target has an upstream), the
  * rule list, and the add-row form. Loads its own respect-upstream state since it only matters for this one
  * (source, repoId) context. */
-function RulesTab({
-  level,
-  source,
-  repoId,
-  upstreamLabel,
-  rules,
-  notice,
-  onChanged,
-  onEdit,
-  onRemove,
-  template = false,
-  repos,
-}) {
+function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onRemove, template = false, repos }) {
   // The bucket this tab edits, and -- for Target -- its own upstream (Source) too, since the sequence
   // Target resolves into depends on whether Source itself respects Global, one level further up.
   const hasUpstream = level === "source" || level === "target";
   const ownResp = useLoad(() => loadRespectsUpstream(source, repoId), [source, repoId], { enabled: hasUpstream });
   const sourceResp = useLoad(() => loadRespectsUpstream(source, ""), [source], { enabled: level === "target" });
-  const { busy: savingRespect, run } = useAction(notice);
+  const { run } = useAction(notice);
 
   const loaded = !hasUpstream || (ownResp.data !== undefined && (level !== "target" || sourceResp.data !== undefined));
   if (!loaded) {
@@ -386,26 +372,8 @@ function RulesTab({
     run(() => moveRule(row.id, dir < 0 ? "up" : "down"), { fail: "Not moved", then: onChanged });
   const remove = (row) => onRemove(row);
 
-  const toggleRespect = (checked) =>
-    run(() => setRespectsUpstream(source, repoId, checked), {
-      fail: "Not saved",
-      then: () => {
-        ownResp.reload();
-        onChanged();
-      },
-    });
-
   return (
     <>
-      {/* an active policy copied its templates in once, which turned this off for good: not something to flip back */}
-      {hasUpstream && template && (
-        <SwitchField
-          label={"Respect " + upstreamLabel + "'s rules"}
-          checked={ownResp.data}
-          disabled={savingRespect}
-          onChange={toggleRespect}
-        />
-      )}
       {level === "target" && own.length === 0 && ownResp.data && (
         <Notice kind="info">No target-specific rules yet -- this target follows {source}'s own Source rules.</Notice>
       )}
@@ -558,14 +526,7 @@ function EffectiveRules({ source, repoId, rules }) {
  * source on a target (template false, level "target") -- what is in effect there. level "repo" is a target
  * template: every source on one target.
  */
-export function RulesPanel({
-  source = "",
-  repoId = "",
-  upstreamLabel = "Source",
-  level = "target",
-  template = false,
-  onChanged,
-}) {
+export function RulesPanel({ source = "", repoId = "", level = "target", template = false, onChanged }) {
   const exState = useLoad(loadExclusions, [source, repoId]);
   const { repos } = useRepoNames();
   const notice = useNotice();
@@ -596,7 +557,6 @@ export function RulesPanel({
             template={template}
             source={source}
             repoId={repoId}
-            upstreamLabel={upstreamLabel}
             rules={ex.rules}
             repos={repos}
             notice={notice}
@@ -667,7 +627,6 @@ export function TemplateRulesPanel({ level, source, repoId, onChanged }) {
         level={level === "target" ? "repo" : level}
         source={source}
         repoId={repoId}
-        upstreamLabel="Global"
         template
         onChanged={onChanged}
       />

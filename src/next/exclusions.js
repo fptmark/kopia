@@ -180,15 +180,6 @@ export function loadRespectsUpstream(source, repoId) {
     .then((r) => r.data.respectsUpstream);
 }
 
-/** Changes whether a bucket appends its upstream's resolved rows, and re-applies. A Target bucket's change
- * is aliased to its own repo (the server writes through rc.rep for that one); a Source bucket's is not
- * (it fans out to every repo the source is assigned to instead). */
-export function setRespectsUpstream(source, repoId, respectsUpstream) {
-  return api
-    .put(repoPath(repoId, "/api/v1/exclusions/respect-upstream"), { source, repoId, respectsUpstream })
-    .then((r) => r.data);
-}
-
 /** This bucket's own Exclude/Include rows (Ignore errors never enters Kopia's policy, so it's excluded from
  * every resolution below), order-sorted. repoId "" matches a Global ("" source) or Source row; non-empty
  * matches a Target row. */
