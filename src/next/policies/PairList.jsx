@@ -1,195 +1,134 @@
-import React, { useState } from "react";
+import React from "react";
 import Button from "react-bootstrap/Button";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { useAction, useNotice } from "../hooks";
 import { repoNameIn } from "../repos";
-import { PropagatePairDialog, pairChangeText } from "../policy/PairTemplates";
-import { TemplateChips } from "../policy/TemplateChips";
-import { createSource } from "../snapshots";
-import { hasTemplate, pairCandidates, sameTemplate, setPairTemplates, templateId } from "../templates";
-import { Check, DataTable, Dialog, Field, Muted, NoticeBar, Select } from "../ui";
+import { pairChangeText } from "../policy/PairTemplates";
+import { hasTemplate, LEVEL_LABEL, pairCandidates, propagatePair, sameTemplate, setPairTemplates } from "../templates";
+import { Check, Chip, DataTable, Muted, NoticeBar, SourceChip } from "../ui";
 import { templateExists } from "./overview";
 
-/** Every source on a target -- its policy -- with the templates it uses. */
+/**
+ * One template of one active policy: a tick that includes it (the template's values are applied when it is
+ * first included; dropping it removes what it wrote) and a refresh that re-applies its current values.
+ */
+function TemplateCell({ pair, template, templates, busy, onInclude, onRefresh }) {
+  if (!templateExists(templates, template)) {
+    return <Muted title={`No ${LEVEL_LABEL[template.level]} template yet`}>–</Muted>;
+  }
+  const included = hasTemplate(pair.templates, template);
+  const name = LEVEL_LABEL[template.level];
+  return (
+    <div className="nx-inline nx-cell-template">
+      <Check
+        id={`include-${pair.source.path}-${pair.repoId}-${template.level}`}
+        label=""
+        aria-label={`Include ${name}`}
+        checked={included}
+        disabled={busy}
+        onChange={() => onInclude(pair, template, !included)}
+      />
+      <Button
+        size="sm"
+        variant="secondary"
+        className="nx-icon-btn"
+        aria-label={`Update ${name}`}
+        title={
+          included
+            ? `Re-apply the ${name} template here, overwriting what it wrote, including changes made by hand`
+            : `Tick ${name} to include it first`
+        }
+        disabled={!included || busy}
+        onClick={() => onRefresh(pair, template)}
+      >
+        {"\u21BB"}
+      </Button>
+    </div>
+  );
+}
+
+/** Every source on a target -- its active policy -- with the templates it includes, each updatable on its own. */
 export function PairList({ data, reload }) {
-  const { repos, pairs } = data;
-  const [propagating, setPropagating] = useState(null);
+  const { repos, pairs, templates } = data;
+  const notice = useNotice();
+  const { busy, run } = useAction(notice);
+
+  const include = (p, t, on) =>
+    run(
+      () =>
+        setPairTemplates(
+          p.source.path,
+          p.repoId,
+          on ? [...p.templates, t] : p.templates.filter((x) => !sameTemplate(x, t)),
+        ),
+      { ok: (r) => pairChangeText(r), fail: "Not changed", then: reload },
+    );
+
+  const refresh = (p, t) =>
+    run(() => propagatePair(p.source.path, p.repoId, [t]), {
+      ok: (r) => "Updated. " + pairChangeText(r),
+      fail: "Not updated",
+      then: reload,
+    });
+
+  const templateColumn = (level) => ({
+    id: "template-" + level,
+    header: LEVEL_LABEL[level],
+    align: "center",
+    interactive: true,
+    cell: (p) => (
+      <TemplateCell
+        pair={p}
+        template={pairCandidates(p.source.path, p.repoId).find((t) => t.level === level)}
+        templates={templates}
+        busy={busy}
+        onInclude={include}
+        onRefresh={refresh}
+      />
+    ),
+  });
 
   const columns = [
     {
       id: "source",
       header: "Source",
       accessor: (p) => p.source.path,
-      cell: (p) => (
-        <Link to={policyEditorURL(p.source, "templates", p.repoId)} className="nx-path" data-testid="pair-link">
-          {p.source.path}
-        </Link>
-      ),
+      cell: (p) => <SourceChip source={p.source} />,
     },
-    { id: "target", header: "Target", accessor: (p) => repoNameIn(repos, p.repoId) },
     {
-      id: "templates",
-      header: "Templates",
-      cell: (p) => <TemplateChips templates={p.templates} repos={repos} />,
+      id: "target",
+      header: "Target",
+      accessor: (p) => repoNameIn(repos, p.repoId),
+      cell: (p) => <Chip>{repoNameIn(repos, p.repoId)}</Chip>,
     },
+    templateColumn("global"),
+    templateColumn("source"),
+    templateColumn("target"),
     {
       id: "actions",
       header: "",
       align: "end",
       interactive: true,
       cell: (p) => (
-        <div className="nx-inline">
-          <Button as={Link} size="sm" variant="secondary" to={policyEditorURL(p.source, undefined, p.repoId)}>
-            Edit
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={p.templates.length === 0}
-            title={p.templates.length === 0 ? "This policy uses no templates" : undefined}
-            onClick={() => setPropagating(p)}
-          >
-            Propagate…
-          </Button>
-        </div>
+        <Button as={Link} size="sm" variant="secondary" to={policyEditorURL(p.source, undefined, p.repoId)}>
+          Edit
+        </Button>
       ),
     },
   ];
 
   return (
     <>
+      <NoticeBar notice={notice} />
       <DataTable
-        label="source and target policies"
+        label="active policies"
         data={pairs}
         columns={columns}
         getRowId={(p) => p.source.path + " " + p.repoId}
         initialSort={{ id: "source", desc: false }}
         emptyText="No source is assigned to a target yet."
       />
-      {propagating && (
-        <PropagatePairDialog
-          source={propagating.source.path}
-          repoId={propagating.repoId}
-          applied={propagating.templates}
-          repos={repos}
-          onClose={() => setPropagating(null)}
-          onDone={() => {
-            setPropagating(null);
-            reload();
-          }}
-        />
-      )}
     </>
-  );
-}
-
-/**
- * Creates the policy of a source on a target: pick both, and which templates it starts from. A source not yet
- * assigned to that target is assigned (without taking a snapshot). The templates can be changed later.
- */
-export function NewPairDialog({ data, onClose }) {
-  const { templates, repos, sources } = data;
-  const navigate = useNavigate();
-  const notice = useNotice();
-  const { busy, run } = useAction(notice);
-  const [path, setPath] = useState(sources[0]?.source.path ?? "");
-  const [repoId, setRepoId] = useState(repos[0]?.id ?? "");
-  const [unticked, setUnticked] = useState([]);
-
-  const entry = sources.find((s) => s.source.path === path);
-  const candidates = path && repoId ? pairCandidates(path, repoId).filter((t) => templateExists(templates, t)) : [];
-  const picked = candidates.filter((t) => !hasTemplate(unticked, t));
-  const assigned = entry?.repos?.some((r) => r.repoId === repoId);
-
-  const create = () =>
-    run(
-      async () => {
-        if (!assigned) {
-          await createSource(repoId, { path, createSnapshot: false, policy: {} });
-        }
-        return setPairTemplates(path, repoId, picked);
-      },
-      {
-        ok: (r) => (picked.length ? "Created. " + pairChangeText(r) : "Created."),
-        fail: "Not created",
-        then: () => navigate(policyEditorURL(entry.source, "templates", repoId)),
-      },
-    );
-
-  return (
-    <Dialog
-      title="New source and target policy"
-      onClose={() => !busy && onClose()}
-      footer={
-        <>
-          <Button variant="secondary" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" disabled={busy || !entry || !repoId} data-testid="confirm" onClick={create}>
-            Create
-          </Button>
-        </>
-      }
-    >
-      <NoticeBar notice={notice} />
-      {sources.length === 0 ? (
-        <p className="nx-muted">There are no sources yet. Add one on the Sources page first.</p>
-      ) : (
-        <>
-          <Field label="Source">
-            {(id) => (
-              <Select id={id} value={path} onChange={(v) => setPath(v)}>
-                {sources.map((s) => (
-                  <option key={s.source.path} value={s.source.path}>
-                    {s.source.path}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          <Field label="Target">
-            {(id) => (
-              <Select id={id} value={repoId} onChange={(v) => setRepoId(v)}>
-                {repos.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {repoNameIn(repos, r.id)}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          <Field label="Start from these templates">
-            {() => (
-              <div className="nx-stack">
-                {candidates.map((t) => (
-                  <Check
-                    key={templateId(t)}
-                    id={"new-pair-" + templateId(t)}
-                    label={
-                      t.level === "global"
-                        ? "Global"
-                        : t.level === "source"
-                          ? "Source " + t.key
-                          : "Target " + repoNameIn(repos, t.key)
-                    }
-                    checked={!hasTemplate(unticked, t)}
-                    onChange={() =>
-                      setUnticked((u) => (hasTemplate(u, t) ? u.filter((x) => !sameTemplate(x, t)) : [...u, t]))
-                    }
-                  />
-                ))}
-                {candidates.length < 3 && (
-                  <Muted>A Source or Target template that does not exist yet can be created from the list above.</Muted>
-                )}
-              </div>
-            )}
-          </Field>
-          {!assigned && entry && (
-            <Muted>This source is not on that target yet; creating the policy adds it there.</Muted>
-          )}
-        </>
-      )}
-    </Dialog>
   );
 }

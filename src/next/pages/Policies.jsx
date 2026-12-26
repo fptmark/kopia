@@ -6,7 +6,7 @@ import { policyEditorURL } from "../../utils/policyutil";
 import { api } from "../api";
 import { useLoad } from "../hooks";
 import { loadOverview } from "../policies/overview";
-import { NewPairDialog, PairList } from "../policies/PairList";
+import { PairList } from "../policies/PairList";
 import { NewTemplateDialog, TemplateList } from "../policies/TemplateList";
 import { DriftNotice } from "../policy/Rules";
 import { SetsBadges } from "../policy/SetsBadges";
@@ -48,25 +48,12 @@ export function Policies() {
     [],
   );
   const overview = useLoad(loadOverview, []);
-  const [creating, setCreating] = useState(null); // "source" | "target" | "pair"
+  const [creating, setCreating] = useState(null); // "source" | "target"
   const [view, setView] = useState("applicable");
   const [filter, setFilter] = useState("");
 
   return (
-    <Page
-      title="Policies"
-      subtitle="The most specific policy wins."
-      actions={
-        <>
-          <Button variant="secondary" onClick={() => setCreating("pair")} data-testid="new-pair">
-            New source and target policy
-          </Button>
-          <Button as={Link} variant="secondary" to="/policies/edit" data-testid="add-policy">
-            Add policy
-          </Button>
-        </>
-      }
-    >
+    <Page title="Policies" subtitle="The most specific policy wins.">
       <DriftNotice />
       <Panel
         title="Templates"
@@ -97,12 +84,16 @@ export function Policies() {
       >
         <Loaded state={overview}>{(data) => <TemplateList data={data} reload={overview.reload} />}</Loaded>
       </Panel>
-      <h2 className="fs-5">Source and target policies</h2>
-      <Loaded state={overview}>{(data) => <PairList data={data} reload={overview.reload} />}</Loaded>
+      <Panel
+        title="Active policies"
+        note="What governs each source on each target. Tick a template to include it; the refresh button re-applies its current values."
+        flush
+      >
+        <Loaded state={overview}>{(data) => <PairList data={data} reload={overview.reload} />}</Loaded>
+      </Panel>
       {(creating === "source" || creating === "target") && overview.data && (
         <NewTemplateDialog level={creating} data={overview.data} onClose={() => setCreating(null)} />
       )}
-      {creating === "pair" && overview.data && <NewPairDialog data={overview.data} onClose={() => setCreating(null)} />}
       <h2 className="fs-5">Stored policies</h2>
       <Loaded state={state}>
         {({ policies, sources, rules }) => {

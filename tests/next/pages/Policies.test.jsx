@@ -67,19 +67,6 @@ describe("Policies page", () => {
     expect(within(globalRow).queryByText("Logging")).not.toBeInTheDocument();
   });
 
-  it("opens a blank editor to start a new policy, no source pre-selected", async () => {
-    renderRoutes(
-      [
-        { path: "/policies", element: <Policies /> },
-        { path: "*", element: <Where /> },
-      ],
-      { initialEntries: ["/policies"] },
-    );
-    await waitFor(() => expect(screen.getByTestId("add-policy")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("add-policy"));
-    expect(screen.getByTestId("where")).toHaveTextContent("/policies/edit");
-  });
-
   it("lists other people's policies under All policies", async () => {
     renderRoutes([{ path: "/policies", element: <Policies /> }], { initialEntries: ["/policies"] });
     await waitFor(() => expect(screen.getByLabelText("Show")).toBeInTheDocument());

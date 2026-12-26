@@ -103,7 +103,7 @@ describe("Policies page: templates and source/target policies", () => {
     await waitFor(() => expect(axios.delete).toHaveBeenCalledWith(data + "/policy-templates?level=source&key=%2Fhome"));
   });
 
-  it("shows each source on a target with the templates it uses", async () => {
+  it("shows each active policy with a tick and an update button per template it can include", async () => {
     mockApi({
       applied: [
         { level: "global", key: "" },
@@ -112,24 +112,26 @@ describe("Policies page: templates and source/target policies", () => {
     });
     renderPolicies();
 
-    const row = (await screen.findByTestId("pair-link")).closest("tr");
-    const chips = within(row).getByTestId("template-chips");
-    expect(within(chips).getByText("Global")).toBeInTheDocument();
-    expect(within(chips).getByText("Source /home")).toBeInTheDocument();
+    const row = (await screen.findByText("home")).closest("tr");
     expect(within(row).getByText("NAS")).toBeInTheDocument();
+    expect(within(row).getByLabelText("Include Global")).toBeChecked();
+    expect(within(row).getByLabelText("Include Source")).toBeChecked();
+    expect(within(row).getByLabelText("Include Target")).not.toBeChecked();
+    // an update button works only for a template that is included
+    expect(within(row).getByLabelText("Update Global")).toBeEnabled();
+    expect(within(row).getByLabelText("Update Target")).toBeDisabled();
   });
 
-  it("creates a source and target policy from chosen templates, then opens it", async () => {
-    mockApi({ applied: [] });
+  it("includes a template by ticking it", async () => {
+    mockApi({
+      applied: [
+        { level: "global", key: "" },
+        { level: "source", key: "/home" },
+      ],
+    });
     renderPolicies();
 
-    await waitFor(() => expect(screen.getByTestId("new-pair")).toBeEnabled());
-    fireEvent.click(screen.getByTestId("new-pair"));
-    await waitFor(() => expect(screen.getByLabelText("Target")).toBeInTheDocument());
-
-    // every template that exists starts ticked; Target is unticked here
-    fireEvent.click(screen.getByLabelText("Target NAS"));
-    fireEvent.click(screen.getByTestId("confirm"));
+    fireEvent.click(await screen.findByLabelText("Include Target"));
 
     await waitFor(() =>
       expect(axios.put).toHaveBeenCalledWith(data + "/repos/default/policy-pairs/templates", {
@@ -137,13 +139,29 @@ describe("Policies page: templates and source/target policies", () => {
         templates: [
           { level: "global", key: "" },
           { level: "source", key: "/home" },
+          { level: "target", key: "default" },
         ],
       }),
     );
-    // already on that target: nothing is assigned again
-    expect(axios.post).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/policies/edit"));
-    expect(screen.getByTestId("where")).toHaveTextContent("section=templates");
+  });
+
+  it("re-applies just the one template whose update button is clicked", async () => {
+    mockApi({
+      applied: [
+        { level: "global", key: "" },
+        { level: "source", key: "/home" },
+      ],
+    });
+    renderPolicies();
+
+    fireEvent.click(await screen.findByLabelText("Update Source"));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(data + "/repos/default/policy-pairs/propagate", {
+        source: "/home",
+        templates: [{ level: "source", key: "/home" }],
+      }),
+    );
   });
 
   it("creates an empty template for a target that has none, then opens it", async () => {

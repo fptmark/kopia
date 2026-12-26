@@ -1124,3 +1124,14 @@ a.nx-chip:hover {
 .nx-chip.nx-chip-toggle > span {
   margin-right: 0.3rem;
 }
+
+/* a template's tick and its refresh button, side by side in one cell of the Active policies table */
+.nx-cell-template {
+  justify-content: center;
+}
+.nx .nx-icon-btn,
+.nx .nx-icon-btn.btn-sm {
+  min-width: 0;
+  padding: 0.1rem 0.5rem;
+  line-height: 1.4;
+}

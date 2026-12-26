@@ -43,7 +43,7 @@ react-bootstrap `Form`, `Modal` and `Spinner` are used only inside `ui/`.
 Three template levels: one Global (never deletable), one per source, one per target. A source on a target (a
 "pair") uses any subset of the three, recorded **by name** on the server, so a template can be added to or taken
 off a pair on its own. `templates.js` is the one client for it; `policies/` holds the Policies page's parts
-(`TemplateList`, `PairList`, `NewTemplateDialog`, `NewPairDialog`, `overview.js`); `policy/PairTemplates.jsx` is
+(`TemplateList`, `PairList`, `NewTemplateDialog`, `overview.js`); `policy/PairTemplates.jsx` is
 the Templates tab of a pair's editor; the pair's Rules tab lists each rule with its `RuleOrigin` and the rules it
 still follows live under "Followed from templates". Fields a template wrote show "set by <template>" in
 `PolicyFields`.
