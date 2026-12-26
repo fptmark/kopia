@@ -96,7 +96,8 @@ export function Page({
     }
     // not on a change of the trail itself: a top tab clears it while this page is still on its way out
   }, [entry, navType, fallback]);
-  const shown = crumbs.map((c, i) =>
+  // a trail of only this page would repeat the title above it
+  const shown = (crumbs.length < 2 ? [] : crumbs).map((c, i) =>
     i === crumbs.length - 1 ? { label: c.label } : { label: c.label, to: c.to, state: c.state },
   );
 
