@@ -151,7 +151,7 @@ function RuleList({ own, seq, busy, onMove, onEdit, selection, emptyText, repos,
 
 /** The Add-rule form shared by the Global/Source/Target tabs. allowIgnore is false for Target (Ignore
  * errors has no Target tier -- see the server's own Add, which rejects the combination). */
-function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged, trailing }) {
+function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged }) {
   const [type, setType] = useState("exclude");
   const [pattern, setPattern] = useState("");
   const [kind, setKind] = useState("");
@@ -226,7 +226,6 @@ function AddRuleForm({ level, source, repoId, allowIgnore, notice, onChanged, tr
           <PatternKind pattern={patterns[0]} />
         </span>
       )}
-      {trailing && <span className="nx-end">{trailing}</span>}
     </FormBox>
   );
 }
@@ -385,21 +384,21 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
         allowIgnore={level === "global" || level === "source"}
         notice={notice}
         onChanged={onChanged}
-        trailing={
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={chosen.length === 0}
-            onClick={() => onRemove(chosen)}
-            data-testid="remove-selected"
-          >
-            {chosen.length > 0 ? `Remove ${chosen.length} selected` : "Remove selected"}
-          </Button>
-        }
       />
       {level === "target" && own.length === 0 && ownResp.data && (
         <Notice kind="info">No target-specific rules yet -- this target follows {source}'s own Source rules.</Notice>
       )}
+      <div className="nx-add-rule">
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={chosen.length === 0}
+          onClick={() => onRemove(chosen)}
+          data-testid="remove-selected"
+        >
+          {chosen.length > 0 ? `Remove ${chosen.length} selected` : "Remove selected"}
+        </Button>
+      </div>
       <RuleList
         own={own}
         seq={seq}
