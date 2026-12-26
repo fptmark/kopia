@@ -397,7 +397,8 @@ function RulesTab({
 
   return (
     <>
-      {hasUpstream && (
+      {/* an active policy copied its templates in once, which turned this off for good: not something to flip back */}
+      {hasUpstream && template && (
         <SwitchField
           label={"Respect " + upstreamLabel + "'s rules"}
           checked={ownResp.data}

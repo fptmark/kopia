@@ -72,6 +72,13 @@ describe("rules in a policy", () => {
     expect(screen.queryByTestId("effective-rules")).not.toBeInTheDocument();
   });
 
+  it("offers no Respect switch on a source's policy on a target", async () => {
+    serve({ rules: [rule("t1", "*.iso", { source: "/Users/me", repoId: "s3" })] });
+    renderPage(<RulesPanel source="/Users/me" repoId="s3" />);
+    await shown("*.iso");
+    expect(screen.queryByLabelText(/^Respect /)).not.toBeInTheDocument();
+  });
+
   it("shows what is in effect for a source on a target", async () => {
     serve({ rules: [rule("g1", "node_modules/"), rule("t1", "*.iso", { source: "/Users/me", repoId: "s3" })] });
     renderPage(<RulesPanel source="/Users/me" repoId="s3" />);
