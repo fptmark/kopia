@@ -164,26 +164,24 @@ export function TemplateList({ data, reload }) {
   );
 }
 
-/** Creates an empty Source or Target template, then opens it. Only a source or target without one is offered. */
-export function NewTemplateDialog({ data, onClose }) {
+/** Creates an empty template for a source or a target (level) that has none, then opens it. */
+export function NewTemplateDialog({ level, data, onClose }) {
   const { templates, repos, sources } = data;
   const navigate = useNavigate();
   const notice = useNotice();
   const { busy, run } = useAction(notice);
-  const free = {
-    source: sources
-      .map((s) => s.source.path)
-      .filter((k) => !templates.some((t) => sameTemplate(t, { level: "source", key: k }))),
-    target: repos.map((r) => r.id).filter((k) => !templates.some((t) => sameTemplate(t, { level: "target", key: k }))),
-  };
-  const [level, setLevel] = useState(free.source.length || !free.target.length ? "source" : "target");
+  const options =
+    level === "source"
+      ? sources
+          .map((s) => s.source.path)
+          .filter((k) => !templates.some((t) => sameTemplate(t, { level: "source", key: k })))
+      : repos.map((r) => r.id).filter((k) => !templates.some((t) => sameTemplate(t, { level: "target", key: k })));
   const [key, setKey] = useState("");
-  const options = free[level];
   const chosen = options.includes(key) ? key : (options[0] ?? "");
 
   return (
     <Dialog
-      title="New template"
+      title={level === "source" ? "Add source template" : "Add target template"}
       onClose={() => !busy && onClose()}
       footer={
         <>
@@ -207,14 +205,9 @@ export function NewTemplateDialog({ data, onClose }) {
       }
     >
       <NoticeBar notice={notice} />
-      <Field label="Level">
-        {(id) => (
-          <Select id={id} value={level} onChange={(v) => setLevel(v)}>
-            <option value="source">Source: settings for one source on every target</option>
-            <option value="target">Target: settings for every source on one target</option>
-          </Select>
-        )}
-      </Field>
+      <p className="nx-muted">
+        {level === "source" ? "Settings for one source on every target." : "Settings for every source on one target."}
+      </p>
       {options.length === 0 ? (
         <p className="nx-muted">Every {level} already has a template.</p>
       ) : (

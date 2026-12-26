@@ -13,7 +13,7 @@ import { SetsBadges } from "../policy/SetsBadges";
 import { rulesBucket, setSections } from "../policy/summary";
 import { loadExclusions } from "../exclusions";
 import { localOwner, ownerName } from "../snapshots";
-import { CliCommand, DataTable, Loaded, Page, SearchBox, Select, Toolbar } from "../ui";
+import { CliCommand, DataTable, Loaded, Page, Panel, SearchBox, Select, Toolbar } from "../ui";
 
 const VIEWS = [
   ["applicable", "Policies that apply here"],
@@ -48,7 +48,7 @@ export function Policies() {
     [],
   );
   const overview = useLoad(loadOverview, []);
-  const [creating, setCreating] = useState(null); // "template" | "pair"
+  const [creating, setCreating] = useState(null); // "source" | "target" | "pair"
   const [view, setView] = useState("applicable");
   const [filter, setFilter] = useState("");
 
@@ -58,9 +58,6 @@ export function Policies() {
       subtitle="The most specific policy wins."
       actions={
         <>
-          <Button variant="secondary" onClick={() => setCreating("template")} data-testid="new-template">
-            New template
-          </Button>
           <Button variant="secondary" onClick={() => setCreating("pair")} data-testid="new-pair">
             New source and target policy
           </Button>
@@ -71,16 +68,39 @@ export function Policies() {
       }
     >
       <DriftNotice />
-      <h2 className="fs-5">Templates</h2>
-      <div className="nx-help">
-        One Global template, one per source and one per target. A source on a target uses any of the three; the most
-        specific one wins a setting they both set.
-      </div>
-      <Loaded state={overview}>{(data) => <TemplateList data={data} reload={overview.reload} />}</Loaded>
+      <Panel
+        title="Templates"
+        note="One Global template, one per source and one per target. A source on a target uses any of the three; the most specific one wins a setting they both set."
+        flush
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!overview.data}
+              onClick={() => setCreating("source")}
+              data-testid="add-source-template"
+            >
+              Add source template
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!overview.data}
+              onClick={() => setCreating("target")}
+              data-testid="add-target-template"
+            >
+              Add target template
+            </Button>
+          </>
+        }
+      >
+        <Loaded state={overview}>{(data) => <TemplateList data={data} reload={overview.reload} />}</Loaded>
+      </Panel>
       <h2 className="fs-5">Source and target policies</h2>
       <Loaded state={overview}>{(data) => <PairList data={data} reload={overview.reload} />}</Loaded>
-      {creating === "template" && overview.data && (
-        <NewTemplateDialog data={overview.data} onClose={() => setCreating(null)} />
+      {(creating === "source" || creating === "target") && overview.data && (
+        <NewTemplateDialog level={creating} data={overview.data} onClose={() => setCreating(null)} />
       )}
       {creating === "pair" && overview.data && <NewPairDialog data={overview.data} onClose={() => setCreating(null)} />}
       <h2 className="fs-5">Stored policies</h2>

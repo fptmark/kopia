@@ -151,11 +151,10 @@ describe("Policies page: templates and source/target policies", () => {
     mockApi({ applied: [] });
     renderPolicies();
 
-    await waitFor(() => expect(screen.getByTestId("new-template")).toBeEnabled());
-    fireEvent.click(screen.getByTestId("new-template"));
-    await waitFor(() => expect(screen.getByLabelText("Level")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("add-target-template")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("add-target-template"));
+    await waitFor(() => expect(screen.getByLabelText("Target")).toBeInTheDocument());
 
-    fireEvent.change(screen.getByLabelText("Level"), { target: { value: "target" } });
     fireEvent.click(screen.getByTestId("confirm"));
 
     await waitFor(() =>
@@ -163,5 +162,22 @@ describe("Policies page: templates and source/target policies", () => {
     );
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/policies/template?level=target"));
     templates.push({ level: "target", key: "default", pairs: [] });
+  });
+
+  it("creates an empty template for a source that has none, then opens it", async () => {
+    const saved = templates.splice(1, 1); // no Source template yet
+    mockApi({ applied: [] });
+    renderPolicies();
+
+    await waitFor(() => expect(screen.getByTestId("add-source-template")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("add-source-template"));
+    await waitFor(() => expect(screen.getByLabelText("Source")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("confirm"));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(data + "/policy-templates?level=source&key=%2Fhome", {}),
+    );
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/policies/template?level=source"));
+    templates.splice(1, 0, ...saved);
   });
 });
