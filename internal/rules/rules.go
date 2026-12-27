@@ -1251,6 +1251,27 @@ func (s *Store) TemplateHasRules(ref TemplateRef) bool {
 	return len(s.BucketRules(src, repoID)) > 0
 }
 
+// CopyTemplateRules copies the Exclude and Include rules of template from into template to, in their order,
+// skipping any that to already has. It returns how many were added.
+func (s *Store) CopyTemplateRules(from, to TemplateRef) (int, error) {
+	fromSrc, fromRepo := templateBucket(from)
+	toSrc, toRepo := templateBucket(to)
+	added := 0
+
+	for _, r := range s.BucketRules(fromSrc, fromRepo, RuleExclude, RuleInclude) {
+		_, isNew, err := s.Add(Rule{Source: toSrc, RepoID: toRepo, Type: r.EffectiveType(), Pattern: r.Pattern, Note: r.Note})
+		if err != nil {
+			return added, err
+		}
+
+		if isNew {
+			added++
+		}
+	}
+
+	return added, nil
+}
+
 // RemoveTemplateRules removes every rule of the template itself (they can be restored from Removed).
 func (s *Store) RemoveTemplateRules(ref TemplateRef) error {
 	src, repoID := templateBucket(ref)

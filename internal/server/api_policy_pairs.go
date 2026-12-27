@@ -182,7 +182,8 @@ func handlePolicyTemplatesList(_ context.Context, rc requestContext) (any, *apiE
 	return map[string]any{"templates": out}, nil
 }
 
-// handlePolicyTemplatesCreate creates an empty Source or Target template.
+// handlePolicyTemplatesCreate creates a Source or Target template: empty, or -- with copyFrom, the key of another
+// template of the same level -- a copy of that template's settings and rules.
 func handlePolicyTemplatesCreate(_ context.Context, rc requestContext) (any, *apiError) {
 	srv, apiErr := exclusionServer(rc)
 	if apiErr != nil {
@@ -219,8 +220,40 @@ func handlePolicyTemplatesCreate(_ context.Context, rc requestContext) (any, *ap
 		}
 	}
 
-	if err := db.SetPolicyTemplate(taskstore.PolicyTemplateLevel(level), key, []byte("{}"), time.Now()); err != nil {
+	policyJSON := []byte("{}")
+
+	var copyRef *rules.TemplateRef
+
+	if from := rc.queryParam("copyFrom"); from != "" {
+		if level == rules.TemplateSource {
+			from = rules.NormalizeSource(from)
+		}
+
+		fromRef := rules.TemplateRef{Level: level, Key: from}
+
+		if exists, err := srv.templateExists(fromRef); err != nil {
+			return nil, internalServerError(err)
+		} else if !exists {
+			return nil, requestError(serverapi.ErrorNotFound, "the template to copy from does not exist")
+		}
+
+		if t, ok, err := db.GetPolicyTemplate(taskstore.PolicyTemplateLevel(level), from); err != nil {
+			return nil, internalServerError(err)
+		} else if ok {
+			policyJSON = t.PolicyJSON
+		}
+
+		copyRef = &fromRef
+	}
+
+	if err := db.SetPolicyTemplate(taskstore.PolicyTemplateLevel(level), key, policyJSON, time.Now()); err != nil {
 		return nil, internalServerError(err)
+	}
+
+	if copyRef != nil {
+		if _, err := srv.rules.CopyTemplateRules(*copyRef, ref); err != nil {
+			return nil, internalServerError(err)
+		}
 	}
 
 	return &serverapi.Empty{}, nil

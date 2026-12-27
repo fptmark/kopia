@@ -130,6 +130,45 @@ func handleSourcesCreate(ctx context.Context, rc requestContext) (any, *apiError
 	return resp, nil
 }
 
+// handleSourcesRemember records a folder as a source of its own, with no target yet. A target is added to it
+// afterwards the same way as to any source. Remembering a known source again changes nothing.
+func handleSourcesRemember(_ context.Context, rc requestContext) (any, *apiError) {
+	var req serverapi.CreateSnapshotSourceRequest
+
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
+	}
+
+	if req.Path == "" {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "missing path")
+	}
+
+	req.Path = ospath.ResolveUserFriendlyPath(req.Path, true)
+
+	if _, err := os.Stat(req.Path); os.IsNotExist(err) {
+		return nil, requestError(serverapi.ErrorPathNotFound, "path does not exist")
+	} else if err != nil {
+		return nil, internalServerError(err)
+	}
+
+	srv, ok := rc.srv.(*Server)
+	if !ok || srv.options.LocalDB == nil {
+		return nil, internalServerError(errors.New("no local database configured"))
+	}
+
+	sourceInfo := snapshot.SourceInfo{
+		UserName: rc.rep.ClientOptions().Username,
+		Host:     rc.rep.ClientOptions().Hostname,
+		Path:     req.Path,
+	}
+
+	if err := srv.options.LocalDB.RememberSource(sourceInfo); err != nil {
+		return nil, internalServerError(err)
+	}
+
+	return &serverapi.Empty{}, nil
+}
+
 // buildSourceStatuses is handleSourcesList's own per-source loop, factored out so handleSourcesAllList
 // can build the same shape for every connected repo instead of duplicating this logic.
 func buildSourceStatuses(rc requestContext, id string, cr *connectedRepo) []*serverapi.SourceStatus {

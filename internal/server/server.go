@@ -260,6 +260,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	// sources
 	registerAPI(m, "/api/v1/sources", s.handleUI(handleSourcesList), http.MethodGet)
 	registerAPI(m, "/api/v1/sources", s.handleUI(handleSourcesCreate), http.MethodPost)
+	registerAPI(m, "/api/v1/sources/remember", s.handleUI(handleSourcesRemember), http.MethodPost)
 	registerAPI(m, "/api/v1/sources/upload", s.handleUI(handleUpload), http.MethodPost)
 	registerAPI(m, "/api/v1/sources/cancel", s.handleUI(handleCancel), http.MethodPost)
 	registerAPI(m, "/api/v1/sources/verifications", s.handleUI(handleSourceVerifications), http.MethodPost)

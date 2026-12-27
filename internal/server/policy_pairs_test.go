@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -227,4 +228,67 @@ func setDefinedPolicy(ctx context.Context, env *repotesting.Environment, si snap
 	return repo.WriteSession(ctx, env.Repository, repo.WriteSessionOptions{Purpose: "test"}, func(ctx context.Context, w repo.RepositoryWriter) error {
 		return policy.SetPolicy(ctx, w, si, pol)
 	})
+}
+
+func TestCreatingATemplateWithCopyFromCopiesItsSettingsAndRules(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	s := newGenerateTestServer(t)
+	s.repos = map[string]*connectedRepo{"repo-a": {id: "repo-a", rep: env.Repository}, "repo-b": {id: "repo-b", rep: env.Repository}}
+	db := s.options.LocalDB
+
+	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "repo-a", DisplayName: "A", ConfigFile: "x"}))
+	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "repo-b", DisplayName: "B", ConfigFile: "y"}))
+
+	from := &policy.Policy{}
+	from.RetentionPolicy.KeepWeekly = optInt(7)
+	setTemplate(t, db, taskstore.PolicyTemplateTarget, "repo-a", from)
+
+	_, _, err := s.rules.Add(rules.Rule{RepoID: "repo-a", Pattern: "*.zip", AddedBy: rules.AddedManual})
+	require.NoError(t, err)
+	_, _, err = s.rules.Add(rules.Rule{RepoID: "repo-a", Pattern: "*.iso", Type: rules.RuleInclude, AddedBy: rules.AddedManual})
+	require.NoError(t, err)
+
+	q := url.Values{"level": {"target"}, "key": {"repo-b"}, "copyFrom": {"repo-a"}}
+	_, apiErr := handlePolicyTemplatesCreate(ctx, pairRequest(s, http.MethodPost, "/api/v1/policy-templates", q, ""))
+	require.Nil(t, apiErr)
+
+	got, ok, err := db.GetPolicyTemplate(taskstore.PolicyTemplateTarget, "repo-b")
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	var pol policy.Policy
+	require.NoError(t, json.Unmarshal(got.PolicyJSON, &pol))
+	require.EqualValues(t, 7, *pol.RetentionPolicy.KeepWeekly)
+
+	copied := s.rules.BucketRules("", "repo-b")
+	require.Len(t, copied, 2)
+	require.Equal(t, "*.zip", copied[0].Pattern)
+	require.Equal(t, rules.RuleInclude, copied[1].EffectiveType())
+	require.Len(t, s.rules.BucketRules("", "repo-a"), 2, "the original is untouched")
+
+	// copying from a template that does not exist is refused
+	_, apiErr = handlePolicyTemplatesCreate(ctx, pairRequest(s, http.MethodPost, "/api/v1/policy-templates",
+		url.Values{"level": {"source"}, "key": {"/x"}, "copyFrom": {"/nope"}}, ""))
+	require.NotNil(t, apiErr)
+}
+
+func TestRememberingASourceListsItWithNoTarget(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	s := newGenerateTestServer(t)
+
+	dir := t.TempDir()
+	rc := pairRequest(s, http.MethodPost, "/api/v1/sources/remember", url.Values{}, `{"path":"`+dir+`"}`)
+	rc.rep = env.Repository
+
+	_, apiErr := handleSourcesRemember(ctx, rc)
+	require.Nil(t, apiErr)
+
+	known, err := s.options.LocalDB.KnownSources()
+	require.NoError(t, err)
+	require.Len(t, known, 1)
+	require.Equal(t, dir, known[0].Path)
+
+	rc.body = []byte(`{"path":"` + dir + `/missing"}`)
+	_, apiErr = handleSourcesRemember(ctx, rc)
+	require.NotNil(t, apiErr, "a folder that does not exist is refused")
 }
