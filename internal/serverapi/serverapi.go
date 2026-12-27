@@ -569,6 +569,17 @@ type ListDirectoryRequest struct {
 	Path string `json:"path"`
 }
 
+// CreateDirectoryRequest asks the server to create one new folder, Name, inside the existing folder Parent.
+type CreateDirectoryRequest struct {
+	Parent string `json:"parent"`
+	Name   string `json:"name"`
+}
+
+// CreateDirectoryResponse is the full path of the folder just created.
+type CreateDirectoryResponse struct {
+	Path string `json:"path"`
+}
+
 // DirectoryEntry is one subdirectory returned by ListDirectoryRequest.
 type DirectoryEntry struct {
 	Name string `json:"name"`

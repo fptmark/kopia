@@ -86,3 +86,34 @@ func handlePathList(_ context.Context, rc requestContext) (any, *apiError) {
 		Entries: entries,
 	}, nil
 }
+
+// handlePathCreate makes one new folder, req.Name, inside the existing folder req.Parent -- used by the folder
+// picker when choosing where a filesystem target's storage will live. Like handlePathList it needs no open
+// repository. It only ever creates a single level: the name must be a bare folder name, so it cannot be used to
+// write outside Parent.
+func handlePathCreate(_ context.Context, rc requestContext) (any, *apiError) {
+	var req serverapi.CreateDirectoryRequest
+
+	if err := json.Unmarshal(rc.body, &req); err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
+	}
+
+	name := strings.TrimSpace(req.Name)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "folder name must be a single name, with no slashes")
+	}
+
+	parent := filepath.Clean(ospath.ResolveUserFriendlyPath(req.Parent, true))
+
+	if st, err := os.Stat(parent); err != nil || !st.IsDir() {
+		return nil, requestError(serverapi.ErrorPathNotFound, "the folder to create it in does not exist")
+	}
+
+	path := filepath.Join(parent, name)
+
+	if err := os.Mkdir(path, 0o700); err != nil {
+		return nil, requestError(serverapi.ErrorMalformedRequest, "unable to create folder: "+err.Error())
+	}
+
+	return &serverapi.CreateDirectoryResponse{Path: path}, nil
+}

@@ -294,6 +294,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/estimate", s.handleUI(handleEstimate), http.MethodPost)
 	registerAPI(m, "/api/v1/paths/resolve", s.handleUI(handlePathResolve), http.MethodPost)
 	registerAPI(m, "/api/v1/paths/list", s.handleUIPossiblyNotConnected(handlePathList), http.MethodPost)
+	registerAPI(m, "/api/v1/paths/create", s.handleUIPossiblyNotConnected(handlePathCreate), http.MethodPost)
 	registerAPI(m, "/api/v1/cli", s.handleUI(handleCLIInfo), http.MethodGet)
 	registerAPI(m, "/api/v1/repo/status", s.handleUIPossiblyNotConnected(handleRepoStatus), http.MethodGet)
 	registerAPI(m, "/api/v1/repo/storage-usage", s.handleUI(handleRepoStorageUsage), http.MethodGet)
