@@ -20,7 +20,6 @@ import { Repository } from "./pages/Repository";
 import { Policies } from "./pages/Policies";
 import { Policy } from "./pages/Policy";
 import { PolicyTemplate } from "./pages/PolicyTemplate";
-import { SnapshotCreate } from "./pages/SnapshotCreate";
 import { SnapshotDirectory } from "./pages/SnapshotDirectory";
 import { SnapshotRestore } from "./pages/SnapshotRestore";
 import { Tasks } from "./pages/Tasks";
@@ -154,7 +153,6 @@ const router = createBrowserRouter([
       { path: "policies", element: <Policies /> },
       { path: "policies/edit", element: <Policy /> },
       { path: "policies/template", element: <PolicyTemplate /> },
-      { path: "snapshots/new", element: <SnapshotCreate /> },
       { path: "snapshots/dir/:oid", element: <SnapshotDirectory /> },
       { path: "snapshots/dir/:oid/restore", element: <SnapshotRestore /> },
       { path: "tasks", element: <Tasks /> },

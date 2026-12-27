@@ -1148,3 +1148,7 @@ a.nx-chip:hover {
 .nx-bulk-bar {
   margin-bottom: 0.25rem;
 }
+
+.nx-template-create {
+  padding-left: 1.75rem;
+}

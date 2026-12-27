@@ -22,8 +22,8 @@ export function scheduleState(p) {
 
 /** The fully resolved (parent-merged) policy in effect for one source on one target -- what will actually
  * run, not just what's explicitly defined there (which may be nothing at all, relying entirely on that
- * target's own global policy). AssignReposDialog's only remaining use is checking a just-added target's
- * resolved scheduling right after creation, to warn if nothing will ever run automatically -- strip
+ * target's own global policy). Its use is checking a just-added target's resolved scheduling right
+ * after creation, to warn if nothing will ever run automatically -- strip
  * maxParallelSnapshots here regardless, since it's only valid at global/user@host/@host scope and nothing
  * sane could do with a per-path copy of it anyway. */
 export function resolveEffectivePolicy(source, repoID) {
@@ -40,12 +40,4 @@ export function resolveEffectivePolicy(source, repoID) {
       }
       return effective;
     });
-}
-
-const policyUrl = (source, repoID) => repoPath(repoID, "/api/v1/policy") + "?" + sourceQueryStringParams(source);
-
-/** Clears a target's explicit source-specific policy, falling back to that target's own default
- * (host/user/global) policy -- used when reassigning a target to "Target default". */
-export function removePolicy(source, repoID) {
-  return api.delete(policyUrl(source, repoID));
 }

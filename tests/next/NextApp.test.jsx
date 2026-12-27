@@ -12,7 +12,6 @@ const pages = [
   "SnapshotDiff",
   "SnapshotDirectory",
   "SnapshotRestore",
-  "SnapshotCreate",
   "Files",
   "Policies",
   "Policy",
@@ -71,7 +70,6 @@ describe("NextApp", () => {
       ["/snapshots/diff?from=a&to=b", "SnapshotDiff"],
       ["/snapshots/dir/k1", "SnapshotDirectory"],
       ["/snapshots/dir/k1/restore", "SnapshotRestore"],
-      ["/snapshots/new", "SnapshotCreate"],
       ["/files", "Files"],
       // the old Backup Rules address goes to where the rules are now
       ["/exclusions", "Policies"],

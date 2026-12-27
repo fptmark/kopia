@@ -3,7 +3,7 @@
 import { loadExclusions } from "../exclusions";
 import { loadRepos } from "../repos";
 import { loadAllSources } from "../snapshots";
-import { listPairs, listTemplates, loadTemplate, sameTemplate } from "../templates";
+import { listPairs, listTemplates, loadTemplate } from "../templates";
 
 export async function loadOverview() {
   const [templates, repos, ex, all, pairs] = await Promise.all([
@@ -29,6 +29,3 @@ export async function loadOverview() {
 
   return { templates: withPolicy, repos, rules: ex.rules, sources, pairs: rows };
 }
-
-/** Whether a template with this name has been created. */
-export const templateExists = (templates, t) => t.level === "global" || templates.some((x) => sameTemplate(x, t));

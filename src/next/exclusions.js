@@ -126,22 +126,6 @@ export function addRule({ level, source, pattern, type, note }, repoID) {
 }
 
 /**
- * Seeds (or re-seeds) one (source, target) pair's real Backup Rules and native policy fields by combining
- * its Global template, that source's own Source template, and that target's own Target template -- most
- * specific wins per field/pattern, each copied row/field tagged with which template it came from so a
- * later Propagate can tell templated content apart from what's since been hand-edited. Safe to call again
- * on an already-generated pair: it re-applies every template's current content in place of what it
- * contributed last time, same as a from-scratch seed. Used by AssignReposDialog in place of the old
- * "copy policy from another target" picker, which depended on some other target happening to already be
- * configured the way you wanted.
- */
-export function generateSTPolicy(source, repoID) {
-  return api
-    .post(repoPath(repoID, "/api/v1/policy-templates/generate") + "?source=" + encodeURIComponent(source), {})
-    .then((r) => r.data);
-}
-
-/**
  * Rewrites a rule's pattern and/or Exclude<->Include type in place; omitting type keeps the rule's current
  * one. repoID must be given, and the request aliased to it, only when editing a Target-scoped rule (its own
  * RepoID) -- editing a Global/Source-scoped rule needs no alias.

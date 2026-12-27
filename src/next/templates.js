@@ -55,10 +55,16 @@ export function listTemplates() {
   return api.get("/api/v1/policy-templates/list").then((r) => r.data.templates ?? []);
 }
 
-/** Creates an empty Source or Target template. */
-export function createTemplate(level, key) {
-  return api.post(url(level, key), {}).then((r) => r.data);
+/** Creates a Source or Target template: empty, or (copyFrom = the key of another template of the same level) a copy
+ * of that template's settings and rules. */
+export function createTemplate(level, key, copyFrom = "") {
+  return api
+    .post(url(level, key) + (copyFrom ? "&copyFrom=" + encodeURIComponent(copyFrom) : ""), {})
+    .then((r) => r.data);
 }
+
+/** Whether a template has been created (Global always has). `existing` is what listTemplates returns. */
+export const templateExists = (existing, t) => t.level === "global" || existing.some((x) => sameTemplate(x, t));
 
 /** Deletes a Source or Target template, taking it off every pair that uses it. Global cannot be deleted. */
 export function deleteTemplate(level, key) {

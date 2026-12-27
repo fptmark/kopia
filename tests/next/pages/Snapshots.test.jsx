@@ -412,49 +412,98 @@ describe("Snapshots page", () => {
   });
 
   describe("Manage targets", () => {
-    it("adds a repo to an already-created source", async () => {
+    const TWO_REPOS = [
+      { id: "default", displayName: "Default" },
+      { id: "offsite", displayName: "Offsite" },
+    ];
+    // what the Targets dialog and the Add dialog load: the repos, the templates that exist, the pairs' templates
+    const serveTargets = ({ repos = TWO_REPOS, templates = [], pairs = [] } = {}) =>
       axios.get.mockImplementation((url) =>
         Promise.resolve({
-          data: url.includes("/api/v1/repos")
-            ? {
-                repos: [
-                  { id: "default", displayName: "Default" },
-                  { id: "offsite", displayName: "Offsite" },
-                ],
-              }
-            : sources(),
+          data: url.includes("/policy-templates/list")
+            ? { templates }
+            : url.includes("/policy-pairs/list")
+              ? { pairs }
+              : url.includes("/api/v1/repos")
+                ? { repos }
+                : sources(),
         }),
       );
+    const openTargets = async () => {
       renderPage();
       await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
-
       fireEvent.click(screen.getAllByTestId("edit-assignment")[0]);
       await waitFor(() => expect(screen.getByText("Targets for /Users/me")).toBeInTheDocument());
-      fireEvent.click(screen.getByTestId("assign-repo-check-offsite"));
-      fireEvent.click(screen.getByTestId("assign-save"));
+    };
 
-      await waitFor(() =>
-        expect(axios.post).toHaveBeenCalledWith(
-          expect.stringContaining("/api/v1/repos/offsite/sources"),
-          expect.objectContaining({ path: "/Users/me" }),
-        ),
-      );
+    it("lists a target in use with its templates and Remove, and one not in use with Add target", async () => {
+      serveTargets({
+        pairs: [{ source: "/Users/me", repoId: "default", templates: [{ level: "global", key: "" }] }],
+      });
+      await openTargets();
+
+      await waitFor(() => expect(screen.getByTestId("remove-target-default")).toBeInTheDocument());
+      expect(screen.getByTestId("edit-policy-default")).toBeInTheDocument();
+      expect(screen.getByTestId("add-target-offsite")).toBeInTheDocument();
+      expect(screen.queryByTestId("remove-target-offsite")).not.toBeInTheDocument();
+      expect(screen.getByTestId("template-chip")).toHaveTextContent("Global");
     });
 
-    it("requires typing the folder name before Keep/Delete enable when unassigning a target, then sends the choice", async () => {
-      axios.get.mockImplementation((url) =>
-        Promise.resolve({
-          data: url.includes("/api/v1/repos") ? { repos: [{ id: "default", displayName: "Default" }] } : sources(),
+    it("adds a target from the templates ticked, creating a missing one blank", async () => {
+      serveTargets({ templates: [{ level: "source", key: "/Users/me" }] });
+      axios.put.mockReset().mockResolvedValue({ data: {} });
+      await openTargets();
+
+      fireEvent.click(await screen.findByTestId("add-target-offsite"));
+      await waitFor(() => expect(screen.getByTestId("template-choices")).toBeInTheDocument());
+      expect(screen.getByTestId("template-use-target:offsite")).toBeChecked();
+      fireEvent.click(screen.getByTestId("add-pair"));
+
+      await waitFor(() =>
+        expect(axios.put).toHaveBeenCalledWith("/api/v1/repos/offsite/policy-pairs/templates", {
+          source: "/Users/me",
+          templates: [
+            { level: "global", key: "" },
+            { level: "source", key: "/Users/me" },
+            { level: "target", key: "offsite" },
+          ],
         }),
       );
-      renderPage();
-      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/api/v1/repos/offsite/sources"),
+        expect.objectContaining({ path: "/Users/me", policy: {} }),
+      );
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/policy-templates?level=target&key=offsite", {});
+      // nothing in the new policy sets a schedule, so it says so
+      await waitFor(() => expect(screen.getByTestId("set-schedule-offsite")).toBeInTheDocument());
+    });
 
-      fireEvent.click(screen.getAllByTestId("edit-assignment")[0]);
-      await waitFor(() => expect(screen.getByTestId("assign-repo-check-default")).toBeInTheDocument());
-      fireEvent.click(screen.getByTestId("assign-repo-check-default"));
-      fireEvent.click(screen.getByTestId("assign-save"));
+    it("leaves out a template that is unticked, and starts with none when all are", async () => {
+      serveTargets({ templates: [{ level: "source", key: "/Users/me" }] });
+      axios.put.mockReset().mockResolvedValue({ data: {} });
+      await openTargets();
 
+      fireEvent.click(await screen.findByTestId("add-target-offsite"));
+      await waitFor(() => expect(screen.getByTestId("template-choices")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("template-use-target:offsite"));
+      fireEvent.click(screen.getByTestId("template-use-source:/Users/me"));
+      fireEvent.click(screen.getByTestId("template-use-global:"));
+      fireEvent.click(screen.getByTestId("add-pair"));
+
+      await waitFor(() =>
+        expect(axios.put).toHaveBeenCalledWith("/api/v1/repos/offsite/policy-pairs/templates", {
+          source: "/Users/me",
+          templates: [],
+        }),
+      );
+      expect(axios.post).not.toHaveBeenCalledWith(expect.stringContaining("/policy-templates?"), expect.anything());
+    });
+
+    it("requires typing the folder name before Keep/Delete enable when removing a target, then sends the choice", async () => {
+      serveTargets({ repos: [{ id: "default", displayName: "Default" }] });
+      await openTargets();
+
+      fireEvent.click(await screen.findByTestId("remove-target-default"));
       await waitFor(() => expect(screen.getByTestId("confirm-remove-target-name")).toBeInTheDocument());
       expect(screen.getByTestId("remove-target-keep")).toBeDisabled();
       expect(screen.getByTestId("remove-target-delete")).toBeDisabled();
@@ -468,41 +517,6 @@ describe("Snapshots page", () => {
           expect.stringContaining("/api/v1/repos/default/sources/unassign"),
           expect.objectContaining({ keepSnapshots: true }),
         ),
-      );
-    });
-
-    it("seeds a newly-added target from the templates, unless existing policies are chosen", async () => {
-      axios.get.mockImplementation((url) =>
-        Promise.resolve({
-          data: url.includes("/api/v1/repos")
-            ? {
-                repos: [
-                  { id: "default", displayName: "Default" },
-                  { id: "offsite", displayName: "Offsite" },
-                ],
-              }
-            : sources(),
-        }),
-      );
-      renderPage();
-      await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
-
-      fireEvent.click(screen.getAllByTestId("edit-assignment")[0]);
-      await waitFor(() => expect(screen.getByTestId("assign-repo-check-offsite")).toBeInTheDocument());
-      fireEvent.click(screen.getByTestId("assign-repo-check-offsite"));
-      expect(screen.getByTestId("assign-policy-offsite-Generate from templates")).toBeChecked();
-      expect(screen.getByTestId("assign-policy-default-Keep as is")).toBeChecked();
-      fireEvent.click(screen.getByTestId("assign-save"));
-
-      await waitFor(() =>
-        expect(axios.post).toHaveBeenCalledWith(
-          expect.stringContaining("/api/v1/repos/offsite/policy-templates/generate"),
-          {},
-        ),
-      );
-      expect(axios.post).toHaveBeenCalledWith(
-        expect.stringContaining("/api/v1/repos/offsite/sources"),
-        expect.objectContaining({ policy: {} }),
       );
     });
 

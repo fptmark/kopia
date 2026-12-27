@@ -5,9 +5,16 @@ import { policyEditorURL } from "../../utils/policyutil";
 import { useAction, useNotice } from "../hooks";
 import { repoNameIn } from "../repos";
 import { pairChangeText } from "../policy/PairTemplates";
-import { hasTemplate, LEVEL_LABEL, pairCandidates, propagatePair, sameTemplate, setPairTemplates } from "../templates";
+import {
+  hasTemplate,
+  LEVEL_LABEL,
+  pairCandidates,
+  propagatePair,
+  sameTemplate,
+  setPairTemplates,
+  templateExists,
+} from "../templates";
 import { Check, Chip, DataTable, Muted, NoticeBar, SourceChip } from "../ui";
-import { templateExists } from "./overview";
 
 /**
  * One template of one active policy: a tick that includes it (the template's values are applied when it is

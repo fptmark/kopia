@@ -20,9 +20,9 @@ import {
   setRepoDescription,
 } from "../repository";
 import { loadRepos, removeRepo, repoLabel, updateRepo, updateRepoStallTimeout } from "../repos";
+import { AddTargetDialog } from "../targets/AddTargetDialog";
 import { templateURL } from "../templates";
 import {
-  AddTargetDialog,
   Busy,
   ConfirmDialog,
   CountText,

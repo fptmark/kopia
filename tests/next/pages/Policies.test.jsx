@@ -1,12 +1,11 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import axios from "axios";
 import { RouterProvider, createMemoryRouter, useLocation } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
 import { Policy } from "../../../src/next/pages/Policy";
-import { SnapshotCreate } from "../../../src/next/pages/SnapshotCreate";
 
 vi.mock("axios");
 
@@ -507,92 +506,5 @@ describe("Policy page", () => {
     fireEvent.change(screen.getByLabelText("Daily"), { target: { value: "3" } });
     fireEvent.click(screen.getByTestId("button-save"));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: not allowed"));
-  });
-});
-
-describe("SnapshotCreate page", () => {
-  beforeEach(() => {
-    axios.get.mockReset().mockImplementation((url) => {
-      if (url.startsWith("/api/v1/repo/algorithms")) {
-        return Promise.resolve({ data: { compression: [] } });
-      }
-      if (url.startsWith("/api/v1/policy?")) {
-        return Promise.reject({ response: { status: 404, data: { code: "NOT_FOUND" } } });
-      }
-      if (url.startsWith("/api/v1/tasks/")) {
-        return Promise.resolve({
-          data: {
-            id: "e1",
-            status: "SUCCESS",
-            endTime: "2026-10-23T10:00:00Z",
-            counters: { Bytes: { value: 5e9 }, Files: { value: 1200 }, "Excluded Files": { value: 30 } },
-          },
-        });
-      }
-      return Promise.reject(new Error(url));
-    });
-    axios.post.mockReset().mockImplementation((url) => {
-      if (url === "/api/v1/paths/resolve") {
-        return Promise.resolve({ data: { source: { host: "mac", userName: "me", path: "/Users/me/Docs" } } });
-      }
-      if (url === "/api/v1/estimate") {
-        return Promise.resolve({ data: { id: "e1" } });
-      }
-      return Promise.resolve({ data: {} });
-    });
-  });
-
-  const renderPage = () =>
-    renderRoutes(
-      [
-        { path: "/snapshots/new", element: <SnapshotCreate /> },
-        { path: "/snapshots", element: <Where /> },
-      ],
-      { initialEntries: ["/snapshots", "/snapshots/new"], initialIndex: 1 },
-    );
-
-  it("keeps Estimate and Snapshot now muted until the path resolves", async () => {
-    renderPage();
-    expect(screen.getByTestId("snapshot-now")).toBeDisabled();
-    expect(screen.getByTestId("estimate-now")).toBeDisabled();
-
-    fireEvent.change(screen.getByTestId("control-path"), { target: { value: "~/Docs" } });
-    await waitFor(() => expect(screen.getByTestId("snapshot-now")).toBeEnabled());
-    expect(screen.getByText("Resolved to /Users/me/Docs")).toBeInTheDocument();
-  });
-
-  it("estimates with the policy being edited and shows the counts", async () => {
-    renderPage();
-    fireEvent.change(screen.getByTestId("control-path"), { target: { value: "~/Docs" } });
-    await waitFor(() => expect(screen.getByTestId("estimate-now")).toBeEnabled());
-    await waitFor(() => expect(screen.getByTestId("policy-fields")).toBeInTheDocument());
-
-    fireEvent.change(screen.getByLabelText("Daily"), { target: { value: "5" } });
-    fireEvent.click(screen.getByTestId("estimate-now"));
-    await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/estimate", {
-        root: "/Users/me/Docs",
-        maxExamplesPerBucket: 10,
-        policyOverride: { retention: { keepDaily: 5 } },
-      }),
-    );
-    await waitFor(() => expect(screen.getByTestId("estimate-result")).toHaveTextContent("1,200"));
-    expect(screen.getByTestId("estimate-result")).toHaveTextContent("5 GB");
-  });
-
-  it("starts the snapshot with the policy and goes back", async () => {
-    renderPage();
-    fireEvent.change(screen.getByTestId("control-path"), { target: { value: "~/Docs" } });
-    await waitFor(() => expect(screen.getByTestId("snapshot-now")).toBeEnabled());
-    await waitFor(() => expect(screen.getByTestId("policy-fields")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("snapshot-now"));
-    await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/default/sources", {
-        path: "/Users/me/Docs",
-        createSnapshot: true,
-        policy: {},
-      }),
-    );
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/snapshots"));
   });
 });

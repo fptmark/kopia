@@ -34,6 +34,8 @@ wiring only; behaviour that more than one page could want lives below it.
 | Status label, pill for a source/target                | `<StatusBadge>`, `<Chip>`                                                               |
 | "Nothing here" text, inline spinner                   | `<Muted>`, `<Busy>`                                                                     |
 | A template by name, where a rule came from            | `<TemplateChip>`, `<TemplateChips>`, `<RuleOrigin>` (`policy/TemplateChips.jsx`)        |
+| Choosing which templates a new source/target/policy uses (tick, or create blank / copy) | `<TemplateChoices>`, `<EditAfter>`, `applyTemplateChoices` (`policy/TemplateChoices.jsx`) -- Add source, Add target and Add pair dialogs all use it |
+| Every target of one source (Edit policy / Remove / Add target) | `<TargetsDialog>` (`sources/TargetsDialog.jsx`), whose add step is `<AddPairDialog>` |
 | Template / pair API, template naming and comparison   | `templates.js` (`listTemplates`, `loadPair`, `setPairTemplates`, `sameTemplate`, ...)   |
 | Which templates a source on a target uses             | `<PairTemplates>`, `<PropagatePairDialog>` (`policy/PairTemplates.jsx`)                 |
 

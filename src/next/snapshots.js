@@ -36,6 +36,11 @@ export function createSource(repoID, req) {
   return api.post(repoPath(repoID, "/api/v1/sources"), req).then((r) => r.data);
 }
 
+/** Records a folder as a source with no target yet (resolved to its owner through the given connected repo). */
+export function rememberSource(repoID, path) {
+  return api.post(repoPath(repoID, "/api/v1/sources/remember"), { path }).then((r) => r.data);
+}
+
 /** Removes a source from one repo. keepSnapshots leaves its manifests/policy (and retention) in place
  * with no new snapshot ever scheduled there again; otherwise its data in that repo is deleted outright. */
 export function unassignSource(repoID, source, keepSnapshots) {

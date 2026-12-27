@@ -32,8 +32,10 @@ import {
   Toolbar,
   VerifyDialog,
 } from "../ui";
-import { AssignReposDialog, DeleteSourceDialog, RemoveTargetDialog } from "../sources/SourceDialogs";
+import { AddSourceDialog } from "../sources/AddSourceDialog";
+import { DeleteSourceDialog, RemoveTargetDialog } from "../sources/SourceDialogs";
 import { SourceTargets } from "../sources/SourceTargets";
+import { TargetsDialog } from "../sources/TargetsDialog";
 import { chipKind, chipStatusDetail, rollup, scheduleHint, verifyProblem, verifyTip } from "../sources/status";
 import { groupVerifications, loadSourceVerifications, loadVerifications, verifySnapshots } from "../verification";
 
@@ -59,7 +61,8 @@ export function Snapshots() {
   // one target whose own Verify button was clicked
   const { busy: verifyBusy, run: runVerify } = useAction(notice);
   const [expanded, setExpanded] = useState(() => new Set());
-  const [assigning, setAssigning] = useState(null); // the SourceGroup being edited
+  const [assigning, setAssigning] = useState(null); // path of the source whose targets are open
+  const [addingSource, setAddingSource] = useState(false);
   const [deleting, setDeleting] = useState(null); // the SourceGroup being deleted entirely
   const [removingTarget, setRemovingTarget] = useState(null); // {source, repoId, repoName}, a sub-row's own Delete
 
@@ -169,6 +172,8 @@ export function Snapshots() {
       return next;
     });
 
+  const assigningGroup = assigning && state.data?.sources.find((g) => g.source.path === assigning);
+
   return (
     <Page
       title="Sources"
@@ -177,7 +182,7 @@ export function Snapshots() {
           <Button variant="secondary" onClick={sync} disabled={syncing} title="Fetch the latest from the repository">
             {syncing ? "Synchronizing" : "Synchronize"}
           </Button>
-          <Button as={Link} variant="primary" to="/snapshots/new" data-testid="new-snapshot">
+          <Button variant="primary" onClick={() => setAddingSource(true)} data-testid="new-snapshot">
             New source
           </Button>
         </>
@@ -365,7 +370,7 @@ export function Snapshots() {
                           size="sm"
                           variant="secondary"
                           data-testid="edit-assignment"
-                          onClick={() => setAssigning(g)}
+                          onClick={() => setAssigning(g.source.path)}
                         >
                           Targets
                         </Button>
@@ -390,12 +395,22 @@ export function Snapshots() {
           onCancel={() => setVerifying(null)}
         />
       )}
-      {assigning && (
-        <AssignReposDialog
-          group={assigning}
+      {addingSource && (
+        <AddSourceDialog
+          onClose={() => setAddingSource(false)}
+          onAdded={(path) => {
+            setAddingSource(false);
+            state.refresh();
+            setAssigning(path);
+          }}
+        />
+      )}
+      {assigningGroup && (
+        <TargetsDialog
+          group={assigningGroup}
           repos={repos.data ?? []}
           onClose={() => setAssigning(null)}
-          onSaved={state.refresh}
+          onChanged={state.refresh}
         />
       )}
       {deleting && <DeleteSourceDialog group={deleting} onClose={() => setDeleting(null)} onSaved={state.refresh} />}

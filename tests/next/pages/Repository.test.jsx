@@ -158,7 +158,11 @@ describe("Targets page", () => {
   it("shows the last storage size, scoped to its own target, and rescans on request", async () => {
     serve(
       { default: connectedStatus() },
-      { usageById: { default: { blobCount: 1234, totalBytes: 148e9, computedAt: "2026-10-23T10:00:00Z", running: false } } },
+      {
+        usageById: {
+          default: { blobCount: 1234, totalBytes: 148e9, computedAt: "2026-10-23T10:00:00Z", running: false },
+        },
+      },
     );
     renderPage();
     await waitFor(() => expect(screen.getByTestId("size-on-disk")).toHaveTextContent("148 GB"));
@@ -178,15 +182,18 @@ describe("Targets page", () => {
   });
 
   it("shows the health checks and runs a full check, scoped to its own target", async () => {
-    serve({ default: connectedStatus() }, {
-      healthById: {
-        default: {
-          state: "failing",
-          since: "2026-10-23T10:00:00Z",
-          checks: [{ name: "Snapshots are recent", ok: false, detail: "3 h old" }],
+    serve(
+      { default: connectedStatus() },
+      {
+        healthById: {
+          default: {
+            state: "failing",
+            since: "2026-10-23T10:00:00Z",
+            checks: [{ name: "Snapshots are recent", ok: false, detail: "3 h old" }],
+          },
         },
       },
-    });
+    );
     renderPage();
     await waitFor(() => expect(screen.getByTestId("repository-row")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("repository-row"));
@@ -278,6 +285,55 @@ describe("Targets page", () => {
     await waitFor(() => expect(shell.refreshRepo).toHaveBeenCalled());
   });
 
+  describe("target template step", () => {
+    const addTarget = async (templates = []) => {
+      serve({ default: connectedStatus() });
+      const get = axios.get.getMockImplementation();
+      axios.get.mockImplementation((url) =>
+        url.startsWith("/api/v1/policy-templates/list") ? Promise.resolve({ data: { templates } }) : get(url),
+      );
+      axios.post.mockImplementation((url) =>
+        url === "/api/v1/repos/create"
+          ? Promise.resolve({ data: { id: "offsite-disk" } })
+          : Promise.resolve({ data: {} }),
+      );
+      await startAddingFolderTarget();
+      await waitFor(() => expect(screen.getByText("Connect to repository")).toBeInTheDocument());
+      fireEvent.change(screen.getByTestId("add-target-password"), { target: { value: "test-password" } });
+      fireEvent.click(screen.getByTestId("add-target-submit"));
+      await waitFor(() => expect(screen.getByTestId("template-choices")).toBeInTheDocument());
+    };
+
+    it("offers the new target's template after it is added, and creates it blank", async () => {
+      await addTarget();
+      expect(screen.getByText("Target template for Offsite disk")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId("add-target-template-done")).toBeEnabled());
+      fireEvent.click(screen.getByTestId("add-target-template-done"));
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith("/api/v1/policy-templates?level=target&key=offsite-disk", {}),
+      );
+    });
+
+    it("copies another target's template when asked", async () => {
+      await addTarget([{ level: "target", key: "default" }]);
+      await waitFor(() => expect(screen.getByTestId("add-target-template-done")).toBeEnabled());
+      fireEvent.click(screen.getByLabelText("Copy from"));
+      fireEvent.click(screen.getByTestId("add-target-template-done"));
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          "/api/v1/policy-templates?level=target&key=offsite-disk&copyFrom=default",
+          {},
+        ),
+      );
+    });
+
+    it("creates no template when skipped", async () => {
+      await addTarget();
+      fireEvent.click(screen.getByText("Skip"));
+      expect(axios.post).not.toHaveBeenCalledWith(expect.stringContaining("/policy-templates?"), expect.anything());
+    });
+  });
+
   it("offers to create a repository in empty storage, once the two passwords match", async () => {
     serve({ default: connectedStatus() });
     axios.post.mockImplementation((url) =>
@@ -319,10 +375,7 @@ describe("Targets page", () => {
   });
 
   it("renames a target inline and reloads the list", async () => {
-    serve(
-      { default: connectedStatus() },
-      { displayNameById: { default: "Default" } },
-    );
+    serve({ default: connectedStatus() }, { displayNameById: { default: "Default" } });
     renderPage();
     await waitFor(() => expect(screen.getByText("Default")).toBeInTheDocument());
 

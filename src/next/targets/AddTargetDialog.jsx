@@ -17,18 +17,19 @@ import Collapse from "react-bootstrap/Collapse";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import Tooltip from "react-bootstrap/Tooltip";
 import { supportedProviders } from "../../components/SetupRepository";
+import { useNavigate } from "react-router";
 import { useAction, useLoad, useNotice } from "../hooks";
-import { checkRepoExists, createTarget, repoAlgorithms } from "../repos";
-import { Notice, NoticeBar } from "./Feedback";
-import { Field, Select, TextInput } from "./Form";
+import { applyTemplateChoices, EditAfter, TemplateChoices } from "../policy/TemplateChoices";
+import { checkRepoExists, createTarget, loadRepos, repoAlgorithms } from "../repos";
+import { listTemplates, templateURL } from "../templates";
 import {
   PROVIDER_DEFAULTS,
   ProviderConfigFields,
   normalizeProviderSettings,
   validateProviderFields,
-} from "./ProviderConfigFields";
-import { TIP_DELAY } from "./Verification";
-import { Dialog } from "./Dialog";
+} from "../ui/ProviderConfigFields";
+import { Dialog, Field, Loaded, Notice, NoticeBar, Select, TextInput } from "../ui";
+import { TIP_DELAY } from "../ui/Verification";
 
 // Neither this fork nor upstream Kopia ships real per-provider logos (upstream's own "providerIcon"
 // button class only sets sizing, no image) -- these are our own stand-ins, picked for a reasonable
@@ -69,7 +70,13 @@ const PROVIDER_TOOLTIPS = {
  * server picks, never something a person should have to invent.
  */
 export function AddTargetDialog({ show, onClose, onAdded }) {
-  const [step, setStep] = useState("type"); // "type" | "config" | "create" | "connect"
+  const [step, setStep] = useState("type"); // "type" | "config" | "create" | "connect" | "template"
+  const navigate = useNavigate();
+  const [createdId, setCreatedId] = useState("");
+  const [choices, setChoices] = useState({});
+  const [editAfter, setEditAfter] = useState(false);
+  const repos = useLoad(loadRepos, [], { enabled: show && step === "template" });
+  const templates = useLoad(listTemplates, [], { enabled: show && step === "template" });
   const [displayName, setDisplayName] = useState("");
   const [provider, setProvider] = useState(null);
   const [providerSettings, setProviderSettings] = useState({});
@@ -92,6 +99,9 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
   useEffect(() => {
     if (show) {
       setStep("type");
+      setCreatedId("");
+      setChoices({});
+      setEditAfter(false);
       setDisplayName("");
       setProvider(null);
       setProviderSettings({});
@@ -160,12 +170,28 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
     notice.clear();
     submitRun(() => createTarget({ displayName, clientOptions: { description: displayName }, ...req }), {
       fail: "",
-      then: () => {
+      then: (target) => {
+        // the target exists now; its template is the last, optional, step
+        setCreatedId(target.id);
+        setStep("template");
         onAdded();
-        onClose();
       },
     });
   };
+
+  const candidates = createdId ? [{ level: "target", key: createdId }] : [];
+  const usesTemplate = candidates.length > 0 && (choices["target:" + createdId]?.use ?? true);
+
+  const finishTemplate = () =>
+    submitRun(() => applyTemplateChoices(candidates, templates.data, choices), {
+      fail: "Template not created",
+      then: () => {
+        onClose();
+        if (editAfter && usesTemplate) {
+          navigate(templateURL("target", createdId));
+        }
+      },
+    });
 
   const submitConnect = () => {
     if (provider === "_token") {
@@ -204,6 +230,7 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
     config: "Storage configuration",
     create: "Create new repository",
     connect: "Connect to repository",
+    template: "Target template for " + displayName,
   }[step];
 
   return (
@@ -231,6 +258,32 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
               </Button>
             </>
           )}
+          {step === "template" && (
+            <Loaded state={templates}>
+              {(existing) => (
+                <>
+                  <p className="nx-muted">
+                    {displayName} is added. A target template holds the settings and rules shared by every source backed
+                    up to it.
+                  </p>
+                  <TemplateChoices
+                    candidates={candidates}
+                    existing={existing}
+                    repos={repos.data ?? []}
+                    value={choices}
+                    onChange={setChoices}
+                  />
+                  <EditAfter
+                    what="template"
+                    checked={editAfter && usesTemplate}
+                    disabled={!usesTemplate}
+                    onChange={setEditAfter}
+                  />
+                </>
+              )}
+            </Loaded>
+          )}
+
           {step === "connect" && (
             <>
               <Button
@@ -241,6 +294,21 @@ export function AddTargetDialog({ show, onClose, onAdded }) {
               </Button>
               <Button variant="primary" onClick={submitConnect} disabled={busy} data-testid="add-target-submit">
                 {busy ? "Adding…" : "Add Target"}
+              </Button>
+            </>
+          )}
+          {step === "template" && (
+            <>
+              <Button variant="secondary" onClick={onClose} disabled={busy}>
+                Skip
+              </Button>
+              <Button
+                variant="primary"
+                onClick={finishTemplate}
+                disabled={busy || !templates.data || !repos.data}
+                data-testid="add-target-template-done"
+              >
+                {busy ? "Saving…" : "Done"}
               </Button>
             </>
           )}

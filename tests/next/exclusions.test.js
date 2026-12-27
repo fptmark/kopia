@@ -6,7 +6,6 @@ import {
   escapeLiteral,
   exactPattern,
   folderNamePattern,
-  generateSTPolicy,
   hasWildcard,
   isPathStyle,
   loadNetRules,
@@ -88,19 +87,6 @@ describe("exclusions API", () => {
       source: "/Users/me",
       patterns: ["a/"],
     });
-  });
-});
-
-describe("generateSTPolicy", () => {
-  it("asks the target to seed one source from the templates", async () => {
-    axios.post.mockReset().mockResolvedValue({ data: { policyFields: [] } });
-
-    await generateSTPolicy("/Users/me/My Files", "local-fs");
-
-    expect(axios.post).toHaveBeenCalledWith(
-      "/api/v1/repos/local-fs/policy-templates/generate?source=%2FUsers%2Fme%2FMy%20Files",
-      {},
-    );
   });
 });
 
