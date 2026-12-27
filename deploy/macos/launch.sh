@@ -8,6 +8,11 @@
 # made from com.markmalamut.kopia-server.plist.template, with the password in
 # ~/.config/kopia-server/credentials.
 
+# The port the installed service listens on (read from its LaunchAgent), if there is one.
+launch_default_port() {
+  sed -n 's/.*--address=[^:<]*:\([0-9]*\).*/\1/p' "$HOME/Library/LaunchAgents/com.markmalamut.kopia-server.plist" 2>/dev/null | head -1
+}
+
 launch_server() {
   local APP=$HOME/Applications/KopiaServer.app
   local LABEL=com.markmalamut.kopia-server
@@ -29,19 +34,20 @@ launch_server() {
   fi
 
   step "Start"
+  do_ "sed -i '' 's/--address=\\([^:<]*\\):[0-9]*/--address=\\1:$PORT/' $PLIST"
   do_ "rm -f $HOME/Library/Logs/kopia-server.log"
   do_ "launchctl bootstrap gui/\$(id -u) $PLIST"
 
   step "Wait for the UI"
   if (( dry )); then
-    echo "   [dry-run] poll http://127.0.0.1:51515/ until it serves a bundle"
+    echo "   [dry-run] poll $URL/ until it serves a bundle"
     return 0
   fi
   local PW i
   PW=$(awk '/^password/{print $2}' $CREDS)
   for i in {1..60}; do
-    if curl -s -m 3 -u "kopia:$PW" http://127.0.0.1:51515/ | grep -q 'index-'; then
-      echo "serving: $(curl -s -u "kopia:$PW" http://127.0.0.1:51515/ | grep -o 'index-[A-Za-z0-9_-]*\.js')"
+    if curl -s -m 3 -u "kopia:$PW" $URL/ | grep -q 'index-'; then
+      echo "serving: $(curl -s -u "kopia:$PW" $URL/ | grep -o 'index-[A-Za-z0-9_-]*\.js')"
       return 0
     fi
     sleep 3
