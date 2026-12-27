@@ -1,0 +1,52 @@
+# macOS launch config, sourced by deploy/deploy-server.sh (uses its SRC, BIN, dry, step and do_).
+# Installs the built binary into ~/Applications/KopiaServer.app, re-signs it, restarts the LaunchAgent
+# and waits until it serves the UI again. Re-signing gives the app a new identity unless the
+# "Kopia Local Signing" certificate exists (deploy/macos/create-signing-cert.sh), so macOS may ask
+# again for Local Network / folder access.
+#
+# One-time setup it relies on: the KopiaServer.app bundle, and ~/Library/LaunchAgents/$LABEL.plist
+# made from com.markmalamut.kopia-server.plist.template, with the password in
+# ~/.config/kopia-server/credentials.
+
+launch_server() {
+  local APP=$HOME/Applications/KopiaServer.app
+  local LABEL=com.markmalamut.kopia-server
+  local PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
+  local CREDS=$HOME/.config/kopia-server/credentials
+
+  step "Stop the running server"
+  do_ "launchctl bootout gui/\$(id -u)/$LABEL 2>/dev/null || true"
+  do_ "pkill -f 'KopiaServer.app/Contents/MacOS/kopia-server' || true"
+  do_ "sleep 2"
+
+  step "Install and sign"
+  do_ "cp $BIN $APP/Contents/MacOS/kopia-server"
+  if security find-certificate -c "Kopia Local Signing" >/dev/null 2>&1; then
+    do_ "codesign --force --sign 'Kopia Local Signing' $APP"
+  else
+    echo "   (no 'Kopia Local Signing' certificate: signing ad hoc; run deploy/macos/create-signing-cert.sh)"
+    do_ "codesign --force --sign - $APP"
+  fi
+
+  step "Start"
+  do_ "rm -f $HOME/Library/Logs/kopia-server.log"
+  do_ "launchctl bootstrap gui/\$(id -u) $PLIST"
+
+  step "Wait for the UI"
+  if (( dry )); then
+    echo "   [dry-run] poll http://127.0.0.1:51515/ until it serves a bundle"
+    return 0
+  fi
+  local PW i
+  PW=$(awk '/^password/{print $2}' $CREDS)
+  for i in {1..60}; do
+    if curl -s -m 3 -u "kopia:$PW" http://127.0.0.1:51515/ | grep -q 'index-'; then
+      echo "serving: $(curl -s -u "kopia:$PW" http://127.0.0.1:51515/ | grep -o 'index-[A-Za-z0-9_-]*\.js')"
+      return 0
+    fi
+    sleep 3
+  done
+  echo "server did not come up; see ~/Library/Logs/kopia-server.log." >&2
+  echo "If it says 'no route to host', enable KopiaServer in System Settings > Privacy & Security > Local Network." >&2
+  return 1
+}

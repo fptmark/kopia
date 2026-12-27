@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.markmalamut.kopia-server</string>
+  <key>ProgramArguments</key><array>
+    <string>/usr/bin/open</string><string>-W</string><string>-a</string><string>__HOME__/Applications/KopiaServer.app</string>
+    <string>--env</string><string>KOPIA_SERVER_PASSWORD=__PASSWORD_FROM_~/.config/kopia-server/credentials__</string>
+    <string>--env</string><string>KOPIA_CHECK_FOR_UPDATES=false</string>
+    <string>--env</string><string>PATH=/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>--stdout</string><string>__HOME__/Library/Logs/kopia-server.log</string>
+    <string>--stderr</string><string>__HOME__/Library/Logs/kopia-server.log</string>
+    <string>--args</string>
+    <string>server</string><string>start</string><string>--address=127.0.0.1:51515</string>
+    <string>--insecure</string><string>--server-username=kopia</string>
+    <string>--async-repo-connect</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+</dict></plist>

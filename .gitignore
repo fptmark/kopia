@@ -3,6 +3,5 @@
 build/
 dist/
 backups/
-local.work
 local.work.sum
 setup/

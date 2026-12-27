@@ -1,0 +1,5 @@
+go 1.25.8
+
+use ./server
+
+replace github.com/kopia/htmluibuild => ./gui-build
