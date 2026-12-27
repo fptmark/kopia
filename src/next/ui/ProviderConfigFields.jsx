@@ -2,6 +2,7 @@ import { faFolderOpen } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
+import InputGroup from "react-bootstrap/InputGroup";
 import { errorMessage } from "../api";
 import { createS3Bucket } from "../repos";
 import { DirectoryBrowseButton } from "./DirectoryBrowser";
@@ -222,7 +223,7 @@ export function ProviderConfigFields({ provider, values, onChange, errors }) {
             {(id) => {
               if (f.type === "directory") {
                 return (
-                  <div className="nx-row">
+                  <InputGroup>
                     <TextInput
                       id={id}
                       value={values[f.name] || ""}
@@ -238,9 +239,9 @@ export function ProviderConfigFields({ provider, values, onChange, errors }) {
                         <FontAwesomeIcon icon={faFolderOpen} />
                       </Button>
                     ) : (
-                      <DirectoryBrowseButton path={values[f.name]} onSelect={(p) => set(f.name, p)} />
+                      <DirectoryBrowseButton canCreate path={values[f.name]} onSelect={(p) => set(f.name, p)} />
                     )}
-                  </div>
+                  </InputGroup>
                 );
               }
 
