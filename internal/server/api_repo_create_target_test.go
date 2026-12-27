@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -195,4 +196,21 @@ func TestSeedNewRepoPutsTheGlobalRulesInItsGlobalPolicy(t *testing.T) {
 	got, err := definedIgnore(ctx, env.Repository, policy.GlobalPolicySourceInfo)
 	require.NoError(t, err)
 	require.Contains(t, got, "node_modules/")
+
+	// and the rest of it is the Global template, not Kopia's built-in defaults
+	tpl := &policy.Policy{}
+	seven := policy.OptionalInt(7)
+	tpl.RetentionPolicy.KeepLatest = &seven
+
+	data, err := json.Marshal(tpl)
+	require.NoError(t, err)
+	require.NoError(t, s.options.LocalDB.SetPolicyTemplate(taskstore.PolicyTemplateGlobal, "", data, time.Now()))
+
+	ctx2, env2 := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	require.NoError(t, s.seedNewRepo(ctx2, env2.Repository, "second-target"))
+
+	pol, err := policy.GetDefinedPolicy(ctx2, env2.Repository, policy.GlobalPolicySourceInfo)
+	require.NoError(t, err)
+	require.NotNil(t, pol.RetentionPolicy.KeepLatest)
+	require.Equal(t, policy.OptionalInt(7), *pol.RetentionPolicy.KeepLatest)
 }
