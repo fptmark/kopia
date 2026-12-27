@@ -5,6 +5,7 @@
 #   deploy/deploy-server.sh            build, then install + restart if this OS has a launch config
 #   deploy/deploy-server.sh --test     run the UI and Go tests first, stop if they fail
 #   deploy/deploy-server.sh --dry-run  print what would happen
+#   deploy/deploy-server.sh --build-only  build the binary (build/kopia-custom), install and restart nothing
 #   deploy/deploy-server.sh --port N   serve the UI on port N (KOPIA_PORT works too); default is the port
 #                                      the installed service already uses, else 51515
 #
@@ -21,10 +22,12 @@ NODE24=$HOME/.nvm/versions/node/v24.18.0/bin   # the UI tests need Node 24; the 
 PORT=${KOPIA_PORT:-}
 run_tests=0
 dry=0
+build_only=0
 while (( $# )); do
   case $1 in
     --test) run_tests=1 ;;
     --dry-run) dry=1 ;;
+    --build-only) build_only=1 ;;
     --port) shift; PORT=${1:-} ;;
     --port=*) PORT=${1#--port=} ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -143,11 +146,16 @@ if (( run_tests )); then
 fi
 
 step "Build UI"
-do_ "(cd $SRC/gui && npm run build && rm -rf $SRC/gui-build/build && cp -R build $SRC/gui-build/build)"
+do_ "(cd $SRC/gui && { [[ -d node_modules ]] || npm ci; } && npm run build && rm -rf $SRC/gui-build/build && cp -R build $SRC/gui-build/build)"
 
 step "Build server with the new UI embedded"
 do_ "mkdir -p $SRC/build"
 do_ "(cd $SRC/server && GOWORK=$SRC/local.work go build -o $BIN .)"
+
+if (( build_only )); then
+  echo "Built $BIN. Nothing was installed or restarted."
+  exit 0
+fi
 
 if [[ ! -f $LAUNCH ]]; then
   echo "warning: no launch config for $OS (expected $LAUNCH)." >&2

@@ -1,0 +1,8 @@
+[submodule "gui"]
+	path = gui
+	url = https://github.com/fptmark/kopia.git
+	branch = gui-custom
+[submodule "server"]
+	path = server
+	url = https://github.com/fptmark/kopia.git
+	branch = server-custom

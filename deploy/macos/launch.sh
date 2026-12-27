@@ -13,11 +13,51 @@ launch_default_port() {
   sed -n 's/.*--address=[^:<]*:\([0-9]*\).*/\1/p' "$HOME/Library/LaunchAgents/com.markmalamut.kopia-server.plist" 2>/dev/null | head -1
 }
 
+# First run on a Mac: create whatever is missing (the login, the app bundle, the LaunchAgent). Never
+# touches anything that already exists.
+launch_first_run() {
+  local APP=$HOME/Applications/KopiaServer.app
+  local PLIST=$HOME/Library/LaunchAgents/com.markmalamut.kopia-server.plist
+  local CREDS=$HOME/.config/kopia-server/credentials
+  local CFG=$SRC/deploy/macos
+  local made=0 pw content ph='__PASSWORD_FROM_~/.config/kopia-server/credentials__'
+
+  if [[ ! -f $CREDS ]]; then
+    made=1
+    step "Create the server login (random password) in $CREDS"
+    if (( dry )); then echo "   [dry-run] write $CREDS"; else
+      mkdir -p ${CREDS:h}
+      ( umask 077; printf 'username: kopia\npassword: %s\nurl: %s\n' "$(openssl rand -hex 12)" "$URL" > $CREDS )
+    fi
+  fi
+  if [[ ! -d $APP/Contents ]]; then
+    made=1
+    step "Create $APP"
+    do_ "mkdir -p $APP/Contents/MacOS && cp $CFG/Info.plist.template $APP/Contents/Info.plist"
+  fi
+  if [[ ! -f $PLIST ]]; then
+    made=1
+    step "Create the LaunchAgent $PLIST"
+    if (( dry )); then echo "   [dry-run] write $PLIST from the template"; else
+      pw=$(awk '/^password/{print $2}' $CREDS)
+      content=$(<$CFG/com.markmalamut.kopia-server.plist.template)
+      content=${content//__HOME__/$HOME}
+      content=${content//"$ph"/$pw}
+      mkdir -p ${PLIST:h}
+      ( umask 077; print -r -- "$content" > $PLIST )
+    fi
+  fi
+  (( made )) && FIRST_RUN=1 || true
+}
+
 launch_server() {
   local APP=$HOME/Applications/KopiaServer.app
   local LABEL=com.markmalamut.kopia-server
   local PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
   local CREDS=$HOME/.config/kopia-server/credentials
+  FIRST_RUN=0
+
+  launch_first_run
 
   step "Stop the running server"
   do_ "launchctl bootout gui/\$(id -u)/$LABEL 2>/dev/null || true"
@@ -48,6 +88,10 @@ launch_server() {
   for i in {1..60}; do
     if curl -s -m 3 -u "kopia:$PW" $URL/ | grep -q 'index-'; then
       echo "serving: $(curl -s -u "kopia:$PW" $URL/ | grep -o 'index-[A-Za-z0-9_-]*\.js')"
+      if (( FIRST_RUN )); then
+        echo "First run: sign in as user kopia with the password in $CREDS, then create or connect a repository."
+        echo "macOS may ask to allow KopiaServer on the Local Network and for access to your folders; say yes."
+      fi
       return 0
     fi
     sleep 3
