@@ -147,6 +147,24 @@ func handleRepoCreate(ctx context.Context, rc requestContext) (any, *apiError) {
 	return handleRepoStatus(ctx, rc)
 }
 
+// seedNewRepo makes a freshly initialized repository ready: Kopia's defaults, then the global rules, so that
+// its global policy says what the rules say from the start instead of showing up as drift in the health check.
+func (s *Server) seedNewRepo(ctx context.Context, rep repo.Repository, id string) error {
+	if err := seedNewRepoDefaults(ctx, rep); err != nil {
+		return err
+	}
+
+	if s.rules == nil {
+		return nil
+	}
+
+	if _, err := s.applyExclusions(ctx, rep, id, nil, true); err != nil {
+		return errors.Wrap(err, "unable to apply the global rules")
+	}
+
+	return nil
+}
+
 // seedNewRepoDefaults writes the default global policy and maintenance params into a freshly initialized
 // repository -- shared by handleRepoCreate (the legacy single-repo path) and handleReposCreate (a new
 // target), since both initialize brand-new storage the same way.
@@ -883,7 +901,7 @@ func handleReposCreate(ctx context.Context, rc requestContext) (any, *apiError) 
 	}
 
 	if req.NewRepositoryOptions != nil {
-		if err := seedNewRepoDefaults(ctx, newRepo); err != nil {
+		if err := srv.seedNewRepo(ctx, newRepo, id); err != nil {
 			cleanupFailedTarget(ctx, opts, configFile, newRepo)
 			return nil, internalServerError(err)
 		}

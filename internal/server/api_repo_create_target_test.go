@@ -16,6 +16,8 @@ import (
 
 	"github.com/kopia/kopia/internal/auth"
 	"github.com/kopia/kopia/internal/passwordpersist"
+	"github.com/kopia/kopia/internal/repotesting"
+	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/testlogging"
@@ -23,6 +25,7 @@ import (
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
 	"github.com/kopia/kopia/repo/blob/filesystem"
+	"github.com/kopia/kopia/snapshot/policy"
 )
 
 // newTargetTestServer builds a *Server with a registered-but-not-connected legacy repo, for testing
@@ -176,4 +179,20 @@ func TestReposCreateReportsNotInitializedWhenConnectingWithoutCreateOptions(t *t
 	var errResp serverapi.ErrorResponse
 	require.NoError(t, json.Unmarshal(respBody, &errResp))
 	require.Equal(t, serverapi.ErrorNotInitialized, errResp.Code)
+}
+
+// A new target's global policy must start out saying what the global rules say; otherwise the health check
+// reports "the global policy doesn't match the rules" the moment a target is added.
+func TestSeedNewRepoPutsTheGlobalRulesInItsGlobalPolicy(t *testing.T) {
+	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
+	s := newGenerateTestServer(t)
+
+	_, _, err := s.rules.Add(rules.Rule{Pattern: "node_modules/", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
+	require.NoError(t, err)
+
+	require.NoError(t, s.seedNewRepo(ctx, env.Repository, "new-target"))
+
+	got, err := definedIgnore(ctx, env.Repository, policy.GlobalPolicySourceInfo)
+	require.NoError(t, err)
+	require.Contains(t, got, "node_modules/")
 }
