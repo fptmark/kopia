@@ -59,13 +59,20 @@ export function trailAfter(current, entry, navType, fallback = []) {
   return [...current, entry];
 }
 
-/** What identifies a page: its path and query, except the section, tab or view shown on it. */
+/** What identifies a page: its path and query, except the section, tab or view shown on it (on Snapshots, also
+ * what a link into Browse has chosen). */
 export function pageKey(to) {
   const [path, query = ""] = to.split("?");
   const q = new URLSearchParams(query);
   q.delete("section");
   q.delete("tab");
   q.delete("view");
+  if (path === "/snapshots") {
+    // a link into Browse (source, target, snapshot) chooses what the tab shows; it is still the same page
+    q.delete("source");
+    q.delete("repo");
+    q.delete("snapshot");
+  }
   q.sort();
   const rest = q.toString();
   return rest ? path + "?" + rest : path;
