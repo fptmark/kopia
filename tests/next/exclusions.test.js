@@ -73,11 +73,11 @@ describe("exclusions API", () => {
     await removeExclusion("a b");
     expect(axios.delete).toHaveBeenCalledWith("/api/v1/exclusions/a%20b");
 
-    await loadNetRules("/Users/me");
-    expect(axios.get).toHaveBeenCalledWith("/api/v1/exclusions/net", { params: { source: "/Users/me" } });
+    await loadNetRules("r1", "/Users/me");
+    expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/r1/exclusions/net", { params: { source: "/Users/me" } });
 
-    await previewExclusions("/Users/me", ["a/"]);
-    expect(axios.post).toHaveBeenLastCalledWith("/api/v1/exclusions/preview", {
+    await previewExclusions("r1", "/Users/me", ["a/"]);
+    expect(axios.post).toHaveBeenLastCalledWith("/api/v1/repos/r1/exclusions/preview", {
       source: "/Users/me",
       patterns: ["a/"],
     });

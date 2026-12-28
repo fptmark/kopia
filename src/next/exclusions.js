@@ -83,13 +83,14 @@ export function editExclusion(id, pattern) {
   return api.put("/api/v1/exclusions/" + encodeURIComponent(id), { pattern }).then((r) => r.data);
 }
 
-export function loadNetRules(source) {
-  return api.get("/api/v1/exclusions/net", { params: { source } }).then((r) => r.data);
+/** What a source's rules come to on a target, set against the policy the target holds. */
+export function loadNetRules(repoID, source) {
+  return api.get(repoPath(repoID, "/api/v1/exclusions/net"), { params: { source } }).then((r) => r.data);
 }
 
 /** What patterns would leave out of the newest snapshot of a source. */
-export function previewExclusions(source, patterns) {
-  return api.post("/api/v1/exclusions/preview", { source, patterns }).then((r) => r.data);
+export function previewExclusions(repoID, source, patterns) {
+  return api.post(repoPath(repoID, "/api/v1/exclusions/preview"), { source, patterns }).then((r) => r.data);
 }
 
 /** Which of these absolute paths a source's rules already leave out: {path: pattern}. */
