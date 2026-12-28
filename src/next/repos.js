@@ -59,6 +59,7 @@ export const checkRepoExists = (storage) =>
   );
 
 /** The hash/encryption/ECC/splitter algorithms available for creating a new repository. */
+/** The hash, encryption, compression... algorithms this server supports -- the same for every Target. */
 export const repoAlgorithms = () => api.get("/api/v1/repo/algorithms").then((r) => r.data);
 
 /** Creates or connects a brand-new target under a server-generated id, and connects it. */

@@ -1,12 +1,10 @@
 import React, { useCallback, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
 import { useLocation, useNavigate } from "react-router";
-import { api } from "../api";
 import { useAction, useLoad, useNotice } from "../hooks";
 import { cleanPolicy, setPath } from "../policy/helpers";
 import { PolicyFields } from "../policy/PolicyFields";
-import { loadRepos, repoNameIn } from "../repos";
-import { repoPath } from "../repository";
+import { loadRepos, repoAlgorithms, repoNameIn } from "../repos";
 import { deleteTemplate, loadTemplate, saveTemplate } from "../templates";
 import { ConfirmDialog, Loaded, NoticeBar, Page } from "../ui";
 
@@ -127,11 +125,11 @@ export function PolicyTemplate() {
 
   const state = useLoad(
     () =>
-      Promise.all([
-        loadTemplate(level, pathKey),
-        loadRepos(),
-        api.get(repoPath(level === "target" ? pathKey : undefined, "/api/v1/repo/algorithms")).then((r) => r.data),
-      ]).then(([data, repos, algorithms]) => ({ data, repos, algorithms })),
+      Promise.all([loadTemplate(level, pathKey), loadRepos(), repoAlgorithms()]).then(([data, repos, algorithms]) => ({
+        data,
+        repos,
+        algorithms,
+      })),
     [level, pathKey],
   );
 

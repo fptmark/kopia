@@ -85,7 +85,7 @@ export function dateInputValue(iso) {
 
 /**
  * A search runs on one Target at a time, so every call but loadSearch/cancelSearch (a search is found by its own
- * id) is told which. No id means the default target.
+ * id) is told which.
  */
 export const loadSearchRange = (repoID) => api.get(repoPath(repoID, "/api/v1/search-range")).then((r) => r.data);
 export const startSearch = (body, repoID) => api.post(repoPath(repoID, "/api/v1/search"), body).then((r) => r.data);

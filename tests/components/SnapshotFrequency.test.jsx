@@ -7,7 +7,8 @@ import { SnapshotFrequency } from "../../src/components/SnapshotFrequency";
 
 vi.mock("axios");
 
-const POLICY = "/api/v1/policy?userName=&host=&path=";
+// the frequency lives in the Global template, which belongs to no repo
+const POLICY = "/api/v1/policy-templates?level=global&key=";
 
 const press = (el, key) => fireEvent.keyDown(el, { key });
 const typeKeys = (el, keys) => [...keys].forEach((k) => press(el, k));
@@ -22,7 +23,7 @@ function renderIt(props = {}) {
 }
 
 function mockPolicy(policy = { scheduling: { intervalSeconds: 3600 }, retention: { keepLatest: 5 } }) {
-  axios.get.mockResolvedValue({ data: policy });
+  axios.get.mockResolvedValue({ data: { policy, targets: [] } });
   axios.put.mockResolvedValue({ data: {} });
 }
 
@@ -35,7 +36,7 @@ afterEach(() => {
 });
 
 describe("SnapshotFrequency", () => {
-  it("shows the frequency in the global policy as a number and a unit", async () => {
+  it("shows the frequency in the Global template as a number and a unit", async () => {
     mockPolicy();
     renderIt();
 
@@ -146,7 +147,7 @@ describe("SnapshotFrequency", () => {
     expect(await screen.findByText(/Not saved: repository is read-only/)).toBeInTheDocument();
   });
 
-  it("creates the global policy's schedule when there is none yet", async () => {
+  it("creates the Global template's schedule when there is none yet", async () => {
     axios.get.mockRejectedValue({ response: { status: 404 } });
     axios.put.mockResolvedValue({ data: {} });
     renderIt();

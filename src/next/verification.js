@@ -14,6 +14,23 @@ export function loadVerifications(snapshotIds, repoID) {
 }
 
 /**
+ * What is known about the health of snapshots that live on different Targets. targets is [{repoID, snapshotId}];
+ * each Target is asked only about its own snapshots and the answers are put together in the shape loadVerifications
+ * gives (snapshot ids are unique, so nothing from one Target can be mistaken for another's).
+ */
+export async function loadVerificationsOf(targets) {
+  const byRepo = new Map();
+  for (const { repoID, snapshotId } of targets) {
+    byRepo.set(repoID, [...(byRepo.get(repoID) ?? []), snapshotId]);
+  }
+  const answers = await Promise.all([...byRepo].map(([repoID, ids]) => loadVerifications(ids, repoID)));
+  return {
+    verifications: answers.flatMap((a) => a.verifications ?? []),
+    running: answers.flatMap((a) => a.running ?? []),
+  };
+}
+
+/**
  * Each source's own single latest verification, any mode, whichever snapshot it happened to check --
  * separate from loadVerifications, which only knows about the exact snapshot ids it's given and so can't
  * tell "this source was checked, just not its current snapshot" from "never checked at all." sources are
@@ -32,10 +49,10 @@ export function loadVerificationFailures(id, repoID, limit = 2000) {
     .then((r) => r.data);
 }
 
-/** Hides these failing verifications from the health banner until a newer one of the same source and mode
- * replaces them; it does not change the stored result itself (the History page still shows it). */
-export function dismissVerifications(ids) {
-  return api.post("/api/v1/verify/failing/dismiss", { ids }).then((r) => r.data);
+/** Hides these failing verifications of one Target from the health banner until a newer one of the same source and
+ * mode replaces them; it does not change the stored result itself (the History page still shows it). */
+export function dismissVerifications(ids, repoID) {
+  return api.post(repoPath(repoID, "/api/v1/verify/failing/dismiss"), { ids }).then((r) => r.data);
 }
 
 /**

@@ -14,7 +14,7 @@ import {
   ownerName,
   sourceString,
   startSnapshot,
-  syncRepository,
+  syncRepositories,
 } from "../snapshots";
 import {
   Chip,
@@ -37,7 +37,7 @@ import { DeleteSourceDialog, RemoveTargetDialog } from "../sources/SourceDialogs
 import { SourceTargets } from "../sources/SourceTargets";
 import { TargetsDialog } from "../sources/TargetsDialog";
 import { chipKind, chipStatusDetail, rollup, scheduleHint, verifyProblem, verifyTip } from "../sources/status";
-import { groupVerifications, loadSourceVerifications, loadVerifications, verifySnapshots } from "../verification";
+import { groupVerifications, loadSourceVerifications, loadVerificationsOf, verifySnapshots } from "../verification";
 
 const LOCAL = "local";
 const ALL = "all";
@@ -66,16 +66,23 @@ export function Sources() {
   const [deleting, setDeleting] = useState(null); // the SourceGroup being deleted entirely
   const [removingTarget, setRemovingTarget] = useState(null); // {source, repoId, repoName}, a sub-row's own Delete
 
-  const lastSnapshotIds = useMemo(
-    () => (state.data?.sources ?? []).flatMap((g) => g.repos.map((r) => r.status?.lastSnapshot?.id)).filter(Boolean),
+  const lastSnapshots = useMemo(
+    () =>
+      (state.data?.sources ?? [])
+        .flatMap((g) => g.repos.map((r) => ({ repoID: r.repoId, snapshotId: r.status?.lastSnapshot?.id })))
+        .filter((x) => x.snapshotId),
     [state.data],
   );
   // each (repo, source)'s own latest verification, keyed by its last snapshot's id -- the same data and the
   // same groupVerifications shape the History page's VerifiedCell already reads.
-  const verif = useLoad(() => loadVerifications(lastSnapshotIds), [lastSnapshotIds.join(",")], {
-    enabled: lastSnapshotIds.length > 0,
-    refreshMs: POLL.brisk,
-  });
+  const verif = useLoad(
+    () => loadVerificationsOf(lastSnapshots),
+    [lastSnapshots.map((x) => x.repoID + "/" + x.snapshotId).join(",")],
+    {
+      enabled: lastSnapshots.length > 0,
+      refreshMs: POLL.brisk,
+    },
+  );
   const verified = useMemo(() => groupVerifications(verif.data), [verif.data]);
 
   const sourceStrings = useMemo(() => (state.data?.sources ?? []).map((g) => sourceString(g.source)), [state.data]);
@@ -154,7 +161,11 @@ export function Sources() {
       },
     );
 
-  const sync = () => runSync(syncRepository, { fail: "Not synchronized", then: state.refresh });
+  const sync = () =>
+    runSync(() => syncRepositories((repos.data ?? []).filter((r) => r.connected).map((r) => r.id)), {
+      fail: "Not synchronized",
+      then: state.refresh,
+    });
 
   const chooseOwner = (value) => {
     setOwner(value);

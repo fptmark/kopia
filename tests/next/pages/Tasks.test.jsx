@@ -118,7 +118,10 @@ describe("Tasks page", () => {
 
   it("marks a passing Verify task that cleared a previous failure", async () => {
     axios.get.mockImplementation((url) => {
-      if (url === "/api/v1/verify/status") {
+      if (url === "/api/v1/repos") {
+        return Promise.resolve({ data: { repos: [{ id: "r1", connected: true }] } });
+      }
+      if (url === "/api/v1/repos/r1/verify/status") {
         return Promise.resolve({ data: { state: "ok", clearedTaskIds: ["a"] } });
       }
       return Promise.resolve({
@@ -129,10 +132,12 @@ describe("Tasks page", () => {
           tasks: [
             task("a", {
               kind: "Verify",
+              repoId: "r1",
               description: "Verify snapshot of /Applications from 2026-10-26 21:00 (30% of files)",
             }),
             task("b", {
               kind: "Verify",
+              repoId: "r1",
               description: "Verify snapshot of /Users/me from 2026-10-27 09:00 (data it added)",
             }),
           ],
@@ -349,7 +354,7 @@ describe("Task page", () => {
       if (url.endsWith("/errors")) {
         return Promise.resolve({ data: extra.errors ?? { errors: [] } });
       }
-      if (url.startsWith("/api/v1/snapshots?")) {
+      if (url.startsWith("/api/v1/repos/r1/snapshots?")) {
         return Promise.resolve({ data: extra.history ?? { snapshots: [] } });
       }
       return Promise.resolve({ data: t });
@@ -430,7 +435,7 @@ describe("Task page", () => {
   });
 
   it("links a snapshot task to the snapshot it made", async () => {
-    serve(task("t1"), {
+    serve(task("t1", { repoId: "r1" }), {
       errors: { errors: [], source: "/Users/me", userName: "me", host: "mac", snapshotId: "s2" },
       history: {
         snapshots: [
@@ -441,7 +446,7 @@ describe("Task page", () => {
     });
     renderTask();
     const view = await screen.findByText("View snapshot");
-    expect(view.closest("a")).toHaveAttribute("href", "/snapshots/dir/knew");
+    expect(view.closest("a")).toHaveAttribute("href", "/snapshots/dir/knew?repo=r1");
   });
 
   it("has no snapshot link for a task that made no snapshot", async () => {

@@ -1,7 +1,7 @@
 import React, { use, useEffect, useState } from "react";
 import Button from "react-bootstrap/Button";
 import InputGroup from "react-bootstrap/InputGroup";
-import { Link, useLocation } from "react-router";
+import { Link } from "react-router";
 import { SetupRepository } from "../../components/SetupRepository";
 import { AppContext } from "../../contexts/AppContext";
 import { api } from "../api";
@@ -660,13 +660,8 @@ function DeleteRepoDialog({ repo, onClose, onRemoved }) {
 
 export function Repository() {
   const shell = use(NextContext);
-  const location = useLocation();
   const repos = useLoad(loadRepos, [], { refreshMs: POLL.steady });
-  const [expandedId, setExpandedId] = useState(() =>
-    // a link from the Tasks page (a health check row's error is too long to show there in full) opens the
-    // default repository already expanded to its health detail, via ?health=1
-    new URLSearchParams(location.search).get("health") === "1" ? "default" : null,
-  );
+  const [expandedId, setExpandedId] = useState(null);
   const notice = useNotice();
   const { busy: removeBusy, run: runRemove } = useAction(notice);
   const [adding, setAdding] = useState(false);

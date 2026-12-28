@@ -106,14 +106,18 @@ export function coveredPaths(source, paths) {
   });
 }
 
+// Rules are one store shared by every Target. Only a Target-level rule names a Target (the request is aliased to it);
+// a Global or Source rule belongs to none, so its request names none.
+const rulePath = (repoID, path) => (repoID ? repoPath(repoID, path) : path);
+
 /**
- * Adds one Exclude/Include rule at a given level ("global", "source" or "target"). repoID is required, and
+ * Adds one Exclude/Include rule at a given level ("global", "source" or "target"). repoID is given, and
  * used to alias the request to that repo, only for level "target" -- the server derives the rule's own
  * RepoID from the URL alias, never from the body (see resolveLevel on the server).
  */
 export function addRule({ level, source, pattern, type, note }, repoID) {
   return api
-    .post(repoPath(repoID, "/api/v1/exclusions"), {
+    .post(rulePath(repoID, "/api/v1/exclusions"), {
       rules: [{ level, source, pattern, type, note }],
       addedBy: "manual",
     })
@@ -127,7 +131,7 @@ export function addRule({ level, source, pattern, type, note }, repoID) {
  */
 export function editRule(id, { pattern, type }, repoID) {
   return api
-    .put(repoPath(repoID, `/api/v1/exclusions/${encodeURIComponent(id)}`), { pattern, type })
+    .put(rulePath(repoID, `/api/v1/exclusions/${encodeURIComponent(id)}`), { pattern, type })
     .then((r) => r.data);
 }
 

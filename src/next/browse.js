@@ -6,7 +6,7 @@ import { repoPath } from "./repository";
 
 /**
  * Every page inside a snapshot works on one Target. Its id travels in the address as ?repo=<id> (the same way the
- * History page gets it); no id means the default target.
+ * History page gets it). There is no default target: a page opened without one says so.
  */
 export const repoOf = (search) => new URLSearchParams(search).get("repo") || undefined;
 

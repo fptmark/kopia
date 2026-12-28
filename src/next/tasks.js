@@ -34,16 +34,7 @@ export function taskQuery({ status, kind, search, from, to, source, repoId }) {
   return q;
 }
 
-export function loadTasks(filters, before) {
-  const params = taskQuery(filters);
-  if (before) {
-    params.before = before;
-  }
-  return api.get("/api/v1/tasks", { params }).then((r) => r.data);
-}
-
-/** Same as loadTasks, but across every repo at once (multi-repo Stage 6) instead of just the legacy one --
- * each returned task's own repoId says which repo it ran against. */
+/** Tasks across every repo at once -- each returned task's own repoId says which repo it ran against. */
 export function loadTasksAll(filters, before) {
   const params = taskQuery(filters);
   if (before) {

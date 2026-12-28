@@ -28,9 +28,12 @@ const renderIt = () => {
   return render(<RouterProvider router={router} />);
 };
 
-const serve = (errors, snapshots = []) =>
+// the task ran against target r1 (unless repoId says otherwise)
+const serve = (errors, snapshots = [], task = { id: "t1", repoId: "r1" }) =>
   axios.get.mockImplementation((url) =>
-    Promise.resolve({ data: String(url).endsWith("/errors") ? errors : { snapshots } }),
+    Promise.resolve({
+      data: String(url).endsWith("/errors") ? errors : String(url) === "/api/v1/tasks/t1" ? task : { snapshots },
+    }),
   );
 
 describe("TaskSnapshot", () => {
@@ -43,6 +46,14 @@ describe("TaskSnapshot", () => {
     ]);
     renderIt();
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/snapshots/dir/knew s2<s1"));
+    // the snapshot is looked up on the target the task ran against
+    expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/r1/snapshots?"));
+  });
+
+  it("shows the task when it does not say which target it ran against", async () => {
+    serve({ errors: [], source: "/Users/me", userName: "me", host: "mac", snapshotId: "s2" }, [], { id: "t1" });
+    renderIt();
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/tasks/t1"));
   });
 
   it("shows the task when it made no snapshot", async () => {

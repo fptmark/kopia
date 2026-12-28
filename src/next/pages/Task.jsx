@@ -139,11 +139,12 @@ export function Task({ taskID }) {
 
   // a snapshot task links to the snapshot it made
   const source = failed.source ? { host: failed.host, userName: failed.userName, path: failed.source } : null;
-  const made = useLoad(() => loadSnapshotBrowse(source, failed.snapshotId), [id, failed.snapshotId], {
-    enabled: !!(source && failed.snapshotId),
+  const repoID = state.data?.repoId;
+  const made = useLoad(() => loadSnapshotBrowse(source, failed.snapshotId, repoID), [id, failed.snapshotId, repoID], {
+    enabled: !!(source && failed.snapshotId && repoID),
   });
   const snapshot = made.data?.state?.snapshot;
-  const diff = useSnapshotDiff(snapshot);
+  const diff = useSnapshotDiff(snapshot, repoID);
   const n = (v) => (diff.data ? <CountText n={v} /> : diff.loading ? "…" : "—");
 
   const errors = failed.errors || [];

@@ -358,8 +358,11 @@ describe("browse helpers", () => {
   });
 
   it("links folders to the page and files to a download", () => {
-    expect(entryLink({ obj: "kabc", name: "d" })).toEqual({ page: true, to: "/snapshots/dir/kabc" });
-    expect(entryLink({ obj: "oabc", name: "a b" })).toEqual({ page: false, href: "/api/v1/objects/oabc?fname=a%20b" });
+    expect(entryLink({ obj: "kabc", name: "d" }, "r1")).toEqual({ page: true, to: "/snapshots/dir/kabc?repo=r1" });
+    expect(entryLink({ obj: "oabc", name: "a b" }, "r1")).toEqual({
+      page: false,
+      href: "/api/v1/repos/r1/objects/oabc?fname=a%20b",
+    });
     expect(entryLink({ obj: "kabc", name: "d" }, "r1")).toEqual({ page: true, to: "/snapshots/dir/kabc?repo=r1" });
     expect(entryLink({ obj: "oabc", name: "a" }, "r1").href).toBe("/api/v1/repos/r1/objects/oabc?fname=a");
   });

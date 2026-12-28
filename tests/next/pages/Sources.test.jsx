@@ -640,12 +640,18 @@ describe("Sources page", () => {
   });
 
   it("says what to do when nothing is backed up, and reports an error from Synchronize", async () => {
-    axios.get.mockResolvedValue({ data: sources({ sources: [] }) });
+    axios.get.mockImplementation((url) =>
+      Promise.resolve({
+        data: url === "/api/v1/repos" ? { repos: [{ id: "r1", connected: true }] } : sources({ sources: [] }),
+      }),
+    );
     axios.post.mockRejectedValue({ message: "offline" });
     renderPage();
     await waitFor(() => expect(screen.getByText(/Nothing is backed up yet/)).toBeInTheDocument());
     fireEvent.click(screen.getByText("Synchronize"));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not synchronized: offline"));
+    // each connected target is synchronized on its own
+    expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/r1/repo/sync", {});
   });
 });
 

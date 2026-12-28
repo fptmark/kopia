@@ -55,20 +55,15 @@ function Shell() {
     return () => document.documentElement.removeAttribute("data-bs-theme");
   }, [theme]);
 
-  // The nav needs to know whether ANY registered repo is connected -- not just the legacy one -- so that
-  // a multi-repo server whose only connected repo is a non-default one still shows Sources/Files/etc.
-  // The topbar used to also show the legacy repo's own name/description here, but that's just one
-  // arbitrary target out of however many are connected -- every target already shows its own name
-  // against its own status elsewhere (the Targets column's chips, each per-target row), so there's
-  // nothing accurate and non-redundant left to show in a single global slot.
+  // The nav needs to know whether ANY registered repo is connected, so Sources/Snapshots/etc. show once one is.
   const refreshRepo = useCallback(() => {
-    Promise.all([api.get("/api/v1/repo/status").catch(() => ({ data: {} })), loadRepos().catch(() => [])]).then(
-      ([status, repos]) => {
-        const anyConnected = !!status.data.connected || repos.some((r) => r.connected);
+    loadRepos()
+      .catch(() => [])
+      .then((repos) => {
+        const anyConnected = repos.some((r) => r.connected);
         setAnyRepoConnected(anyConnected);
         setRepo({ connected: anyConnected });
-      },
-    );
+      });
   }, []);
 
   const refreshTasks = useCallback(() => {

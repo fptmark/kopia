@@ -22,10 +22,6 @@ export function uploadProgress(u, base2) {
   return text;
 }
 
-export function loadSources() {
-  return api.get("/api/v1/sources").then((r) => r.data);
-}
-
 /** Every source across every connected repo, grouped by path: {sources: [{source, repos: [...]}], ...}. */
 export function loadAllSources() {
   return api.get("/api/v1/sources-all").then((r) => r.data);
@@ -62,8 +58,9 @@ export function cancelSnapshot(source, repoID) {
   return api.post(repoPath(repoID, "/api/v1/sources/cancel") + "?" + sourceQueryStringParams(source), {});
 }
 
-export function syncRepository() {
-  return api.post("/api/v1/repo/sync", {});
+/** Fetches the latest from each of these Targets' repositories. */
+export function syncRepositories(repoIDs) {
+  return Promise.all(repoIDs.map((id) => api.post(repoPath(id, "/api/v1/repo/sync"), {})));
 }
 
 /** Who a source belongs to: "user@host". */

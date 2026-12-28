@@ -1,9 +1,15 @@
 import { api } from "./api";
 
-/** repoID's own path for an otherwise-legacy, single-repo route -- undefined/"" leaves path unscoped,
- * matching every existing caller below unchanged. */
-export const repoPath = (repoID, path) =>
-  repoID ? `/api/v1/repos/${encodeURIComponent(repoID)}${path.slice(7)}` : path;
+/**
+ * The address of a repo-scoped route on one Target. There is no default Target: a call that doesn't say which one
+ * it is for is a bug, so it fails here instead of quietly reaching some repo.
+ */
+export const repoPath = (repoID, path) => {
+  if (!repoID) {
+    throw new Error("No target given for " + path);
+  }
+  return `/api/v1/repos/${encodeURIComponent(repoID)}${path.slice(7)}`;
+};
 
 export const loadRepoStatus = (repoID) => api.get(repoPath(repoID, "/api/v1/repo/status")).then((r) => r.data);
 export const disconnectRepo = (repoID) => api.post(repoPath(repoID, "/api/v1/repo/disconnect"), {});

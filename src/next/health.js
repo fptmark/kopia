@@ -22,11 +22,9 @@ export function otherFailingChecks(status) {
 }
 
 /**
- * Health, across every connected target, not just the legacy/default one -- a problem with a target that
- * isn't the default (e.g. a Snapshot failing against an S3 copy of a source that backs up fine to its other
- * targets) would otherwise never reach the banner at all, since verify/status is itself scoped to one repo.
- * Each returned entry is one connected target's own loadHealth() result, so a check with the same name in
- * two targets stays two separate rows -- see HealthBanner's per-target key.
+ * Health of every connected target (verify/status is scoped to one repo, so each is asked in turn). Each returned
+ * entry is one connected target's own loadHealth() result, so a check with the same name in two targets stays two
+ * separate rows -- see HealthBanner's per-target key.
  */
 export function loadHealthAcrossRepos() {
   return loadRepos().then((repos) => {

@@ -4,7 +4,7 @@ import Button from "react-bootstrap/Button";
 import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { errorMessage } from "../api";
-import { loadHealth } from "../health";
+import { loadHealthAcrossRepos } from "../health";
 import { POLL, useAction, useDebounced, useLoad, useNotice } from "../hooks";
 import { useRepoNames } from "../repos";
 import { historyUrl, loadAllSources, sourceString } from "../snapshots";
@@ -308,7 +308,7 @@ function FutureTasks({ sources, repos, repoName }) {
       cell: (t) => (
         <SourceChip
           source={t.source}
-          to={policyEditorURL(t.source)}
+          to={policyEditorURL(t.source, undefined, t.repoId)}
           title={"Open " + t.source.path}
           data-testid="future-task-source"
         />
@@ -396,8 +396,13 @@ function TaskHistory({ sources, repos, repoName }) {
   const key = JSON.stringify(filters);
 
   // Verify tasks whose result found a previous failure of the same source and mode passing again
-  const health = useLoad(loadHealth, [], { refreshMs: POLL.slow });
-  const clearedIds = useMemo(() => new Set(health.data?.clearedTaskIds ?? []), [health.data]);
+  const health = useLoad(loadHealthAcrossRepos, [], { refreshMs: POLL.slow });
+  // task ids are each target's own, so they are told apart by target
+  const clearedIds = useMemo(
+    () =>
+      new Set((health.data ?? []).flatMap((r) => (r.status.clearedTaskIds ?? []).map((id) => r.repo.id + "/" + id))),
+    [health.data],
+  );
 
   const first = state.data?.tasks ?? [];
   const olderTasks = older.key === key ? older.tasks.filter((t) => !first.some((f) => f.id === t.id)) : [];
@@ -496,7 +501,7 @@ function TaskHistory({ sources, repos, repoName }) {
               · {shortTaskError(t.errorMessage)}
             </span>
           )}
-          {isSuccess(t) && clearedIds.has(t.id) && (
+          {isSuccess(t) && clearedIds.has(t.repoId + "/" + t.id) && (
             <span className="text-success" data-testid="task-cleared-inline">
               {" "}
               · cleared a previous failure

@@ -5,7 +5,7 @@ import Tooltip from "react-bootstrap/Tooltip";
 import { dismissChecks, loadHealthAcrossRepos, otherFailingChecks, runHealthCheck } from "../health";
 import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { historyUrl, sourcePathFromString, startSnapshot } from "../snapshots";
-import { dismissVerifications, groupVerifications, loadVerifications, verifySnapshots } from "../verification";
+import { dismissVerifications, groupVerifications, loadVerificationsOf, verifySnapshots } from "../verification";
 import { DateTimeText, StatusBadge } from "./Cells";
 import { Notice, NoticeText } from "./Feedback";
 import { FromLink } from "./FromLink";
@@ -25,6 +25,7 @@ function FailRow({ item, running, onVerify, onDetails, onClear, verifying }) {
     <div className="nx-fail-row" data-testid="verify-banner-row">
       <div className="nx-fail-left">
         <span className="nx-fail-src" title={path}>
+          {item.repoName ? `${item.repoName}: ` : ""}
           {path}
         </span>
         <DateTimeText value={item.finishedAt} />
@@ -50,7 +51,7 @@ function FailRow({ item, running, onVerify, onDetails, onClear, verifying }) {
           className="btn btn-sm nx-icon-btn"
           title="Clear this failure"
           aria-label="Clear this failure"
-          onClick={() => onClear([item.id])}
+          onClick={() => onClear([item])}
         >
           &times;
         </button>
@@ -59,11 +60,9 @@ function FailRow({ item, running, onVerify, onDetails, onClear, verifying }) {
   );
 }
 
-/** The redesigned part of the banner: one row per failing snapshot, each with its own Verify, Details and
- * clear, a header Clear all, and a "Show N more" for anything past the first two. Legacy-repo-only for now:
- * items always comes from HealthBanner's "default" result, since loadVerifications/dismissVerifications/
- * verifySnapshots here aren't given a repoID to group by -- a second target's own failing verifications
- * don't reach this list yet (OtherChecks, below, covers every target). */
+/** One row per failing snapshot, each with its own Verify, Details and clear, a header Clear all, and a "Show N
+ * more" for anything past the first two. items are the failing snapshots of every connected target, each tagged
+ * with its own repoID and repoName; everything done to one is done on that target. */
 function SnapshotFailures({ items, onCleared }) {
   const [expanded, setExpanded] = useState(false);
   const notice = useNotice();
@@ -71,11 +70,15 @@ function SnapshotFailures({ items, onCleared }) {
   const [details, setDetails] = useState(null);
   const [startingIds, setStartingIds] = useState(() => new Set());
 
-  const snapshotIds = useMemo(() => [...new Set(items.map((it) => it.snapshotId))], [items]);
-  const running = useLoad(() => loadVerifications(snapshotIds), [snapshotIds.join(",")], {
-    enabled: snapshotIds.length > 0,
-    refreshMs: POLL.live,
-  });
+  const asked = useMemo(() => items.map((it) => ({ repoID: it.repoID, snapshotId: it.snapshotId })), [items]);
+  const running = useLoad(
+    () => loadVerificationsOf(asked),
+    [asked.map((a) => a.repoID + "/" + a.snapshotId).join(",")],
+    {
+      enabled: asked.length > 0,
+      refreshMs: POLL.live,
+    },
+  );
   const bySnapshot = useMemo(() => groupVerifications(running.data), [running.data]);
 
   const visible = expanded ? items : items.slice(0, SHOWN_COLLAPSED);
@@ -84,7 +87,7 @@ function SnapshotFailures({ items, onCleared }) {
   const verify = (item) => {
     notice.clear();
     setStartingIds((s) => new Set(s).add(item.id));
-    run(() => verifySnapshots([item.snapshotId], item.mode, item.mode === "sample" ? item.percent : 100), {
+    run(() => verifySnapshots([item.snapshotId], item.mode, item.mode === "sample" ? item.percent : 100, item.repoID), {
       fail: "Not started",
       then: running.reload,
     }).then(() =>
@@ -96,9 +99,17 @@ function SnapshotFailures({ items, onCleared }) {
     );
   };
 
-  const clear = (ids) => {
+  // each target keeps its own list of failures, so clearing rows of several targets is one call per target
+  const clear = (cleared) => {
     notice.clear();
-    run(() => dismissVerifications(ids), { fail: "Not cleared", then: onCleared });
+    const byRepo = new Map();
+    for (const it of cleared) {
+      byRepo.set(it.repoID, [...(byRepo.get(it.repoID) ?? []), it.id]);
+    }
+    run(() => Promise.all([...byRepo].map(([repoID, ids]) => dismissVerifications(ids, repoID))), {
+      fail: "Not cleared",
+      then: onCleared,
+    });
   };
 
   return (
@@ -107,14 +118,14 @@ function SnapshotFailures({ items, onCleared }) {
         <strong>
           {items.length === 1 ? "1 snapshot failed verification" : `${items.length} snapshots failed verification`}
         </strong>
-        <Button variant="secondary" size="sm" className="nx-end" onClick={() => clear(items.map((it) => it.id))}>
+        <Button variant="secondary" size="sm" className="nx-end" onClick={() => clear(items)}>
           Clear all
         </Button>
       </div>
       <div className="nx-fail-list">
         {visible.map((it) => (
           <FailRow
-            key={it.id}
+            key={it.repoID + "/" + it.id}
             item={it}
             running={bySnapshot[it.snapshotId]?.running ?? []}
             verifying={startingIds.has(it.id)}
@@ -132,7 +143,9 @@ function SnapshotFailures({ items, onCleared }) {
         </div>
       )}
       <NoticeText notice={notice} />
-      {details && <VerifyFailuresDialog verification={details} onClose={() => setDetails(null)} />}
+      {details && (
+        <VerifyFailuresDialog verification={details} repoID={details.repoID} onClose={() => setDetails(null)} />
+      )}
     </>
   );
 }
@@ -287,11 +300,9 @@ function OtherChecks({ checks, onCleared }) {
 }
 
 /**
- * A red banner shown on every page while a backup health check fails against any connected target, not just
- * the legacy/default one -- a problem with a second or third target (e.g. a Snapshot failing against an S3
- * copy of a source that backs up fine to its other targets) is otherwise invisible, since verify/status is
- * itself scoped to one repo at a time (see loadHealthAcrossRepos). One row per failing snapshot (Verify,
- * Details and a clear act on that snapshot alone -- still the legacy repo only, see SnapshotFailures), a
+ * A red banner shown on every page while a backup health check fails against any connected target
+ * (verify/status is scoped to one repo at a time, see loadHealthAcrossRepos). One row per failing snapshot
+ * (Verify, Details and a clear act on that snapshot alone, on its own target -- see SnapshotFailures), a
  * header Clear all, and a "Show N more" past the first two; below that (both can show at once) OtherChecks --
  * one row per failing check with no snapshot of its own (staleness, failed files, the two
  * repo-wide checks, Snapshots finish without error), each tagged with its target's name, with its own action
@@ -305,10 +316,9 @@ export function HealthBanner() {
     return null;
   }
 
-  // Dismiss/clear and the Verify button act on the legacy repo's own stored ids, so the one-snapshot-at-a-
-  // time failure list stays scoped there for now -- see SnapshotFailures' own doc comment.
-  const legacy = results.find((r) => r.repo.id === "default");
-  const items = legacy?.status.failingSnapshots ?? [];
+  const items = results.flatMap((r) =>
+    (r.status.failingSnapshots ?? []).map((it) => ({ ...it, repoID: r.repo.id, repoName: r.repo.displayName })),
+  );
 
   const others = results.flatMap((r) =>
     otherFailingChecks(r.status).map((c) => ({ ...c, repoID: r.repo.id, repoName: r.repo.displayName })),

@@ -49,7 +49,16 @@ describe("Policy page", () => {
       if (url.startsWith("/api/v1/repo/algorithms")) {
         return Promise.resolve({ data: { compression: [{ id: "zstd" }, { id: "gzip", deprecated: true }] } });
       }
-      if (url.startsWith("/api/v1/sources")) {
+      if (url === "/api/v1/repos") {
+        return Promise.resolve({ data: { repos: [{ id: "r1", displayName: "NAS", connected: true }] } });
+      }
+      if (url.startsWith("/api/v1/repos/r1/policy-pairs")) {
+        return Promise.resolve({ data: { templates: [] } });
+      }
+      if (url === "/api/v1/exclusions") {
+        return Promise.resolve({ data: { rules: [] } });
+      }
+      if (url.startsWith("/api/v1/repos/r1/sources")) {
         // renderPage's default target is this source itself, not a subfolder of one
         return Promise.resolve({
           data: {
@@ -69,7 +78,7 @@ describe("Policy page", () => {
     axios.delete.mockReset().mockResolvedValue({ data: {} });
   };
 
-  const renderPage = (search = "?userName=me&host=mac&path=%2FUsers%2Fme") =>
+  const renderPage = (search = "?userName=me&host=mac&path=%2FUsers%2Fme&repo=r1") =>
     renderRoutes(
       [
         { path: "/policies/edit", element: <Policy /> },
@@ -112,16 +121,16 @@ describe("Policy page", () => {
 
   it("breaks a subfolder's breadcrumb into the source and each segment, every ancestor a link", async () => {
     serve();
-    renderPage("?userName=me&host=mac&path=%2FUsers%2Fme%2FDownloads%2FOld");
+    renderPage("?userName=me&host=mac&path=%2FUsers%2Fme%2FDownloads%2FOld&repo=r1");
     await waitFor(() => expect(screen.getByTestId("policy-fields")).toBeInTheDocument());
     const crumbs = screen.getByLabelText("Where you are");
     expect(within(crumbs).getByRole("link", { name: "/Users/me" })).toHaveAttribute(
       "href",
-      "/policies/edit?userName=me&host=mac&path=%2FUsers%2Fme",
+      "/policies/edit?userName=me&host=mac&path=%2FUsers%2Fme&repo=r1",
     );
     expect(within(crumbs).getByRole("link", { name: "Downloads" })).toHaveAttribute(
       "href",
-      "/policies/edit?userName=me&host=mac&path=%2FUsers%2Fme%2FDownloads",
+      "/policies/edit?userName=me&host=mac&path=%2FUsers%2Fme%2FDownloads&repo=r1",
     );
     expect(within(crumbs).getByText(/^Policy Edit: \/Users\/me\/Downloads\/Old on /)).toBeInTheDocument();
     // Retention is source-only, so it drops out of the tab bar for a subfolder
@@ -139,62 +148,9 @@ describe("Policy page", () => {
 
   it("shows an info banner for a subfolder of a source", async () => {
     serve();
-    renderPage("?userName=me&host=mac&path=%2FUsers%2Fme%2FDownloads");
+    renderPage("?userName=me&host=mac&path=%2FUsers%2Fme%2FDownloads&repo=r1");
     await waitFor(() => expect(screen.getByTestId("policy-fields")).toBeInTheDocument());
     expect(screen.getByText(/subfolder of your source/)).toBeInTheDocument();
-  });
-
-  it("shows every tab with a source picker when nothing is picked yet, Save stuck off", async () => {
-    serve();
-    renderPage("");
-    await waitFor(() => expect(screen.getByTestId("policy-fields")).toBeInTheDocument());
-
-    expect(screen.getByRole("heading", { name: "New policy" })).toBeInTheDocument();
-    const crumbs = screen.getByLabelText("Where you are");
-    expect(within(crumbs).getByRole("link", { name: "Policies" })).toHaveAttribute("href", "/policies");
-    expect(within(crumbs).getByText("New policy")).toBeInTheDocument();
-    expect(screen.getByLabelText("Source")).toBeInTheDocument();
-    expect(screen.getByTestId("tab-retention")).toBeInTheDocument();
-    expect(screen.getByTestId("button-save")).toBeDisabled();
-
-    // editing a field before a source is picked is still possible, but Save stays off regardless
-    fireEvent.change(screen.getByLabelText("Latest"), { target: { value: "5" } });
-    expect(screen.getByTestId("button-save")).toBeDisabled();
-  });
-
-  it("binds to a real target once a source is picked from the blank editor", async () => {
-    serve();
-    renderPage("");
-    await waitFor(() => expect(screen.getByLabelText("Source")).toBeInTheDocument());
-    fireEvent.focus(screen.getByLabelText("Source"));
-    fireEvent.click(screen.getByText("/Users/me"));
-    await waitFor(() => expect(screen.getByLabelText("Daily")).toBeInTheDocument());
-    expect(screen.getByText("Policy Edit")).toBeInTheDocument();
-    expect(within(document.querySelector(".nx-page-subtitle")).getByText("/Users/me")).toBeInTheDocument();
-    // the source combo is gone now that we're bound to a real target
-    expect(screen.queryByLabelText("Source")).not.toBeInTheDocument();
-  });
-
-  it("flags switching to edit mode when the picked source already has a policy", async () => {
-    serve();
-    renderPage("");
-    await waitFor(() => expect(screen.getByLabelText("Source")).toBeInTheDocument());
-    fireEvent.focus(screen.getByLabelText("Source"));
-    fireEvent.click(screen.getByText("/Users/me"));
-    await waitFor(() =>
-      expect(screen.getByText("Policy exists for this source — switching to edit mode.")).toBeInTheDocument(),
-    );
-  });
-
-  it("says nothing about switching modes when the picked source has no policy yet", async () => {
-    serve({ notFound: true });
-    renderPage("");
-    await waitFor(() => expect(screen.getByLabelText("Source")).toBeInTheDocument());
-    fireEvent.focus(screen.getByLabelText("Source"));
-    fireEvent.click(screen.getByText("/Users/me"));
-    await waitFor(() => expect(screen.getByLabelText("Latest")).toBeInTheDocument());
-    expect(screen.queryByText(/switching to edit mode/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/does not exist yet/)).not.toBeInTheDocument();
   });
 
   it("keeps Save muted until something changed, then saves what was cleaned and goes back", async () => {
@@ -207,7 +163,7 @@ describe("Policy page", () => {
     expect(screen.getByTestId("button-save")).toBeEnabled();
     fireEvent.click(screen.getByTestId("button-save"));
     await waitFor(() =>
-      expect(axios.put).toHaveBeenCalledWith(expect.stringContaining("/api/v1/policy?"), {
+      expect(axios.put).toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/r1/policy?"), {
         retention: { keepDaily: 14 },
       }),
     );
@@ -249,7 +205,7 @@ describe("Policy page", () => {
     // the preview of this edit is in before Save is pressed
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
-        expect.stringContaining("/api/v1/policy/resolve?"),
+        expect.stringContaining("/api/v1/repos/r1/policy/resolve?"),
         expect.objectContaining({ updates: { retention: { keepDaily: 14 } } }),
       ),
     );
@@ -264,7 +220,7 @@ describe("Policy page", () => {
     fireEvent.change(screen.getByLabelText("Daily"), { target: { value: "30" } });
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
-        expect.stringContaining("/api/v1/policy/resolve?"),
+        expect.stringContaining("/api/v1/repos/r1/policy/resolve?"),
         expect.objectContaining({ updates: { retention: { keepDaily: 30 } } }),
       ),
     );
@@ -474,7 +430,7 @@ describe("Policy page", () => {
     );
   });
 
-  it("deletes a policy after confirming, but never the global one", async () => {
+  it("deletes a policy after confirming", async () => {
     serve();
     renderPage();
     await waitFor(() => expect(screen.getByText("Delete policy")).toBeEnabled());
@@ -484,18 +440,19 @@ describe("Policy page", () => {
     await waitFor(() => expect(axios.delete).toHaveBeenCalled());
   });
 
-  it("does not allow deleting the global policy", async () => {
+  it("refuses to guess a target: without ?repo= nothing is loaded", async () => {
     serve();
-    renderPage("?userName=&host=&path=");
-    await waitFor(() => expect(screen.getByText("Delete policy")).toBeDisabled());
-    expect(screen.getByText("Global Policy")).toBeInTheDocument();
+    renderPage("?userName=me&host=mac&path=%2FUsers%2Fme");
+    expect(await screen.findByText(/doesn't say which source and target/)).toBeInTheDocument();
+    expect(axios.get).not.toHaveBeenCalledWith(expect.stringContaining("/policy"));
   });
 
-  it("says nothing extra for a per-user policy with nothing saved yet -- new just means new", async () => {
-    serve({ notFound: true });
-    renderPage("?userName=me&host=mac&path=");
-    await waitFor(() => expect(screen.getByText("User: me@mac")).toBeInTheDocument());
-    expect(screen.queryByText(/does not exist yet/)).not.toBeInTheDocument();
+  it("has no policy that belongs to no source: an address without one is refused too", async () => {
+    serve();
+    renderPage("?userName=&host=&path=&repo=r1");
+    expect(await screen.findByText(/doesn't say which source and target/)).toBeInTheDocument();
+    renderPage("");
+    expect(await screen.findAllByText(/doesn't say which source and target/)).toHaveLength(2);
   });
 
   it("shows why a policy could not be saved", async () => {

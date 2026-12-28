@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "../api";
 import { useDebounced } from "../hooks";
+import { repoAlgorithms } from "../repos";
 import { repoPath } from "../repository";
 import { sourceQueryStringParams } from "../snapshots";
 import { cleanPolicy, setPath } from "./helpers";
@@ -35,9 +36,8 @@ export function usePolicy(target, { enabled = true, repoID } = {}) {
       return undefined;
     }
     let live = true;
-    api
-      .get(repoPath(repoID, "/api/v1/repo/algorithms"))
-      .then((r) => live && setAlgorithms(r.data))
+    repoAlgorithms()
+      .then((data) => live && setAlgorithms(data))
       .catch(() => {});
     api
       .get(url(target, repoID))

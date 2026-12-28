@@ -2,7 +2,7 @@ import React from "react";
 import { Navigate, useParams } from "react-router";
 import { loadSnapshotBrowse } from "../browse";
 import { useLoad } from "../hooks";
-import { loadTaskErrors } from "../tasks";
+import { loadTask, loadTaskErrors } from "../tasks";
 
 /**
  * Opens the snapshot a snapshot task made in the snapshot browser, the same page as from History. A task that
@@ -11,11 +11,12 @@ import { loadTaskErrors } from "../tasks";
 export function TaskSnapshot() {
   const { tid } = useParams();
   const found = useLoad(async () => {
-    const t = await loadTaskErrors(tid);
-    if (!t.snapshotId || !t.source) {
+    const [t, task] = await Promise.all([loadTaskErrors(tid), loadTask(tid)]);
+    if (!t.snapshotId || !t.source || !task.repoId) {
       return null;
     }
-    return loadSnapshotBrowse({ host: t.host, userName: t.userName, path: t.source }, t.snapshotId);
+    // the snapshot is on the target the task ran against
+    return loadSnapshotBrowse({ host: t.host, userName: t.userName, path: t.source }, t.snapshotId, task.repoId);
   }, [tid]);
 
   if (found.loading) {
