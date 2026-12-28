@@ -6,6 +6,7 @@ import (
 
 	"github.com/pkg/errors"
 
+	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/internal/mount"
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/object"
@@ -35,12 +36,31 @@ func (s *Server) getMountController(ctx context.Context, id string, rep repo.Rep
 
 	userLog(ctx).Debugf("mount controller for %v not found, starting", oid)
 
-	c, err := mount.Directory(ctx, snapshotfs.DirectoryEntry(rep, oid, nil), "*", mount.Options{})
+	c, err := mountWithFallback(ctx, snapshotfs.DirectoryEntry(rep, oid, nil), mount.Directory)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to mount")
 	}
 
 	cr.mounts[oid] = c
+
+	return c, nil
+}
+
+// mountFunc is mount.Directory's shape, so a test can stand in for the real mounts.
+type mountFunc func(ctx context.Context, entry fs.Directory, mountPoint string, opts mount.Options) (mount.Controller, error)
+
+// mountWithFallback mounts through FUSE where it works and falls back to WebDAV where it does not, so a Mac without
+// macFUSE or FUSE-T (the usual case) can still mount a snapshot: macOS mounts WebDAV itself.
+func mountWithFallback(ctx context.Context, entry fs.Directory, mountDir mountFunc) (mount.Controller, error) {
+	c, err := mountDir(ctx, entry, "*", mount.Options{})
+	if err == nil {
+		return c, nil
+	}
+
+	c, webdavErr := mountDir(ctx, entry, "*", mount.Options{PreferWebDAV: true})
+	if webdavErr != nil {
+		return nil, errors.Errorf("%v; WebDAV fallback: %v", err, webdavErr)
+	}
 
 	return c, nil
 }

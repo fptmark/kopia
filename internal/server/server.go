@@ -1078,12 +1078,12 @@ func (s *Server) syncSourcesLocked(ctx context.Context, cr *connectedRepo) error
 }
 
 func (s *Server) isKnownUIRoute(path string) bool {
-	return strings.HasPrefix(path, "/snapshots") ||
+	return strings.HasPrefix(path, "/sources") ||
+		strings.HasPrefix(path, "/snapshots") ||
 		strings.HasPrefix(path, "/policies") ||
 		strings.HasPrefix(path, "/tasks") ||
 		strings.HasPrefix(path, "/preferences") ||
 		strings.HasPrefix(path, "/restore") ||
-		strings.HasPrefix(path, "/files") ||
 		strings.HasPrefix(path, "/about") ||
 		strings.HasPrefix(path, "/repo") ||
 		strings.HasPrefix(path, "/exclusions") ||
