@@ -478,7 +478,7 @@ describe("Snapshots page", () => {
       await waitFor(() => expect(screen.getByTestId("set-schedule-offsite")).toBeInTheDocument());
     });
 
-    it("leaves out a template that is unticked, and starts with none when all are", async () => {
+    it("leaves out a template that is unticked, but Global always applies", async () => {
       serveTargets({ templates: [{ level: "source", key: "/Users/me" }] });
       axios.put.mockReset().mockResolvedValue({ data: {} });
       await openTargets();
@@ -487,13 +487,14 @@ describe("Snapshots page", () => {
       await waitFor(() => expect(screen.getByTestId("template-choices")).toBeInTheDocument());
       fireEvent.click(screen.getByTestId("template-use-target:offsite"));
       fireEvent.click(screen.getByTestId("template-use-source:/Users/me"));
-      fireEvent.click(screen.getByTestId("template-use-global:"));
+      expect(screen.getByTestId("template-use-global:")).toBeChecked();
+      expect(screen.getByTestId("template-use-global:")).toBeDisabled();
       fireEvent.click(screen.getByTestId("add-pair"));
 
       await waitFor(() =>
         expect(axios.put).toHaveBeenCalledWith("/api/v1/repos/offsite/policy-pairs/templates", {
           source: "/Users/me",
-          templates: [],
+          templates: [{ level: "global", key: "" }],
         }),
       );
       expect(axios.post).not.toHaveBeenCalledWith(expect.stringContaining("/policy-templates?"), expect.anything());

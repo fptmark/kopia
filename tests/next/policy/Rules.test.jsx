@@ -5,18 +5,31 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
 import { RouterProvider, createMemoryRouter } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
-import { DriftNotice, RulesPanel, TemplateRulesPanel, splitPatterns } from "../../../src/next/policy/Rules";
+import { RulesPanel, TemplateRulesPanel, splitPatterns } from "../../../src/next/policy/Rules";
 
 vi.mock("axios");
 
 const rule = (id, pattern, extra = {}) => ({ id, source: "", pattern, type: "exclude", order: 0, ...extra });
 
-const exclusions = (over = {}) => ({ imported: true, rules: [], removed: [], sources: [], drift: [], ...over });
+const exclusions = (over = {}) => ({ imported: true, rules: [], removed: [], sources: [], ...over });
+
+// the templates a source on a target follows: Global always, and the Source template
+const pairOf = () => ({
+  templates: [
+    { level: "global", key: "", exists: true, applied: true },
+    { level: "source", key: "/Users/me", exists: true, applied: true },
+    { level: "target", key: "s3", exists: true, applied: false },
+  ],
+});
 
 function serve(data) {
   axios.get.mockImplementation((url) =>
     Promise.resolve({
-      data: url === "/api/v1/exclusions/respect-upstream" ? { respectsUpstream: true } : exclusions(data),
+      data: url.includes("/policy-pairs?")
+        ? pairOf()
+        : url === "/api/v1/exclusions/respect-upstream"
+          ? { respectsUpstream: true }
+          : exclusions(data),
     }),
   );
 }
@@ -88,19 +101,12 @@ describe("rules in a policy", () => {
     expect(effective.getByText("*.iso")).toBeInTheDocument();
   });
 
-  it("lists each rule of a source on a target with the template it came from", async () => {
+  it("lists the rules typed on a source on a target apart from those it follows live from its templates", async () => {
     serve({
-      rules: [
-        rule("g1", "node_modules/"),
-        rule("p1", "*.iso", { source: "/Users/me", repoId: "s3", templateLevel: "source", templateKey: "/Users/me" }),
-        rule("p2", "by-hand/", { source: "/Users/me", repoId: "s3", order: 1 }),
-      ],
+      rules: [rule("g1", "node_modules/"), rule("p2", "by-hand/", { source: "/Users/me", repoId: "s3", order: 1 })],
     });
     renderPage(<RulesPanel source="/Users/me" repoId="s3" />);
-    await shown("*.iso");
-
-    expect(within(rowOf("*.iso")).getByText("Source /Users/me")).toBeInTheDocument();
-    expect(within(rowOf("by-hand/")).getByText("manual")).toBeInTheDocument();
+    await shown("by-hand/");
 
     // a rule it follows live from Global is listed apart, read only, and named for its template
     const inherited = within(screen.getByTestId("inherited-rules"));
@@ -238,19 +244,5 @@ describe("rules in a policy", () => {
 
     fireEvent.click(screen.getByText("Restore"));
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/exclusions/r1/restore", {}));
-  });
-
-  it("warns when Kopia's policies differ from the rules, and fixes that after confirming", async () => {
-    serve({ drift: [{ target: "global", missing: ["*.tmp"], extra: [] }] });
-    axios.post.mockImplementation((url) =>
-      Promise.resolve({ data: url === "/api/v1/exclusions/reconcile" ? { changes: [{}] } : { results: [] } }),
-    );
-    renderPage(<DriftNotice />);
-    await waitFor(() => expect(screen.getByText("Kopia does not follow these rules yet.")).toBeInTheDocument());
-
-    fireEvent.click(screen.getByText("Fix"));
-    expect(axios.post).not.toHaveBeenCalledWith("/api/v1/exclusions/reconcile", expect.anything());
-    fireEvent.click(screen.getByTestId("confirm"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/exclusions/reconcile", {}));
   });
 });

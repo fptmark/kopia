@@ -7,7 +7,6 @@ import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { historyUrl, sourcePathFromString, startSnapshot } from "../snapshots";
 import { dismissVerifications, groupVerifications, loadVerifications, verifySnapshots } from "../verification";
 import { DateTimeText, StatusBadge } from "./Cells";
-import { ExclusionDriftList } from "./ExclusionDrift";
 import { Notice, NoticeText } from "./Feedback";
 import { FromLink } from "./FromLink";
 import { TIP_DELAY, VerifyFailuresDialog, VerifyProgress } from "./Verification";
@@ -159,15 +158,13 @@ function actionFor(check, { onRun }) {
       return check.sources?.length === 1
         ? { label: "Review files", to: historyUrl(check.sources[0], check.repoID) }
         : { label: "View sources", to: "/snapshots" };
-    case "Exclusion rules match the policies":
-      return { label: "Open Policies", to: "/policies" };
     default:
       return { label: "Run full check", run: onRun };
   }
 }
 
 // splitDetail breaks a check's detail string back into its per-item lines (the server joins them with
-// "; ", see exclusionDriftSummary/checkFreshness/checkFailedFiles) and, within each line, splits off the
+// "; ", see checkFreshness/checkFailedFiles) and, within each line, splits off the
 // leading "path: " or "global: " label the server always puts first -- so CheckDetailsDialog can show the
 // label and message as two visually distinct parts instead of one run-on sentence.
 function splitDetail(detail) {
@@ -186,19 +183,15 @@ function CheckDetailsDialog({ check, onClose }) {
       size="lg"
       scrollable
     >
-      {check.exclusionDrift?.length > 0 ? (
-        <ExclusionDriftList drift={check.exclusionDrift} />
-      ) : (
-        <ul className="small">
-          {splitDetail(check.detail).map((item, i) => (
-            // eslint-disable-next-line @eslint-react/no-array-index-key -- lines carry no stable identity of their own
-            <li key={i}>
-              {item.label && <strong>{item.label}: </strong>}
-              {item.message}
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul className="small">
+        {splitDetail(check.detail).map((item, i) => (
+          // eslint-disable-next-line @eslint-react/no-array-index-key -- lines carry no stable identity of their own
+          <li key={i}>
+            {item.label && <strong>{item.label}: </strong>}
+            {item.message}
+          </li>
+        ))}
+      </ul>
     </Dialog>
   );
 }
@@ -255,7 +248,7 @@ function CheckRow({ check, onCleared }) {
   );
 }
 
-/** The checks with no single snapshot to verify (staleness, failed files, exclusion drift, the two
+/** The checks with no single snapshot to verify (staleness, failed files, the two
  * repo-wide checks): one row each, its own action and dismiss, a header "Dismiss all". */
 function OtherChecks({ checks, onCleared }) {
   const notice = useNotice();
@@ -300,7 +293,7 @@ function OtherChecks({ checks, onCleared }) {
  * itself scoped to one repo at a time (see loadHealthAcrossRepos). One row per failing snapshot (Verify,
  * Details and a clear act on that snapshot alone -- still the legacy repo only, see SnapshotFailures), a
  * header Clear all, and a "Show N more" past the first two; below that (both can show at once) OtherChecks --
- * one row per failing check with no snapshot of its own (staleness, failed files, exclusion drift, the two
+ * one row per failing check with no snapshot of its own (staleness, failed files, the two
  * repo-wide checks, Snapshots finish without error), each tagged with its target's name, with its own action
  * and dismiss. Never in the way: no status, no banner.
  */

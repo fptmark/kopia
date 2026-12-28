@@ -35,12 +35,3 @@ export function TemplateChips({ templates, repos, link = true }) {
     </span>
   );
 }
-
-/** Where one rule came from: the template that wrote it, or "manual" when it was typed in directly. */
-export function RuleOrigin({ rule, repos }) {
-  return rule.templateLevel ? (
-    <TemplateChip template={{ level: rule.templateLevel, key: rule.templateKey ?? "" }} repos={repos} />
-  ) : (
-    <Muted>manual</Muted>
-  );
-}

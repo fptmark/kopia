@@ -15,7 +15,7 @@ export function failingChecks(status) {
 // failure under this name isn't shown again until a new one actually happens.
 const SNAPSHOT_BACKED_CHECKS = new Set(["Snapshot data verifies"]);
 
-/** The failing checks that have no single snapshot to verify (staleness, skipped files, exclusion drift, the
+/** The failing checks that have no single snapshot to verify (staleness, skipped files, the
  * two repo-wide checks) and aren't currently dismissed -- one banner row each. */
 export function otherFailingChecks(status) {
   return failingChecks(status).filter((c) => !SNAPSHOT_BACKED_CHECKS.has(c.name) && !c.dismissed);

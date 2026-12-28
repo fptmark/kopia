@@ -41,6 +41,5 @@ export { Breadcrumbs } from "./Breadcrumbs";
 export { FromLink } from "./FromLink";
 export { CliCommand } from "./CliCommand";
 export { HealthBanner } from "./HealthBanner";
-export { ExclusionDriftList, PatternVerdict } from "./ExclusionDrift";
 export { VerifiedCell, VerifyDialog, VerifyModePicker, VerifyFailuresDialog, ProgressBit } from "./Verification";
 export { IgnoreFields, ErrorKindSelect, IgnoreForSelect } from "./IgnoreFields";

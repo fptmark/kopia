@@ -130,6 +130,15 @@ export function cleanPolicy(policy) {
   return p;
 }
 
+/** The template a value comes from, as {level, key}, or null when it comes from a stored policy. The server marks the
+ * template layers of a merge with the level as userName and the template's key as path. */
+export function definedByTemplate(def) {
+  if (def && !def.host && ["global", "source", "target"].includes(def.userName)) {
+    return { level: def.userName, key: def.path ?? "" };
+  }
+  return null;
+}
+
 /** Where a value comes from, in words: "this policy", "the global policy", or the policy it is defined on. */
 export function definedBy(def, target) {
   if (!def) {

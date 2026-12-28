@@ -71,7 +71,7 @@ describe("Policies page: templates and source/target policies", () => {
   beforeEach(() => {
     axios.get.mockReset();
     axios.post.mockReset().mockResolvedValue({ data: {} });
-    axios.put.mockReset().mockResolvedValue({ data: { ruleChanges: [], policyFields: [] } });
+    axios.put.mockReset().mockResolvedValue({ data: {} });
     axios.delete.mockReset().mockResolvedValue({ data: { pairsUpdated: 0 } });
   });
 
@@ -103,7 +103,7 @@ describe("Policies page: templates and source/target policies", () => {
     await waitFor(() => expect(axios.delete).toHaveBeenCalledWith(data + "/policy-templates?level=source&key=%2Fhome"));
   });
 
-  it("shows each active policy with a tick and an update button per template it can include", async () => {
+  it("shows each active policy with a tick per template it can follow, Global always applying", async () => {
     mockApi({
       applied: [
         { level: "global", key: "" },
@@ -114,12 +114,12 @@ describe("Policies page: templates and source/target policies", () => {
 
     const row = (await screen.findByText("home")).closest("tr");
     expect(within(row).getByText("NAS")).toBeInTheDocument();
-    expect(within(row).getByLabelText("Include Global")).toBeChecked();
+    expect(within(row).getByText("always")).toBeInTheDocument();
+    expect(within(row).queryByLabelText("Include Global")).not.toBeInTheDocument();
     expect(within(row).getByLabelText("Include Source")).toBeChecked();
     expect(within(row).getByLabelText("Include Target")).not.toBeChecked();
-    // an update button works only for a template that is included
-    expect(within(row).getByLabelText("Update Global")).toBeEnabled();
-    expect(within(row).getByLabelText("Update Target")).toBeDisabled();
+    // nothing is copied, so there is nothing to re-apply
+    expect(within(row).queryByLabelText("Update Source")).not.toBeInTheDocument();
   });
 
   it("includes a template by ticking it", async () => {
@@ -141,25 +141,6 @@ describe("Policies page: templates and source/target policies", () => {
           { level: "source", key: "/home" },
           { level: "target", key: "default" },
         ],
-      }),
-    );
-  });
-
-  it("re-applies just the one template whose update button is clicked", async () => {
-    mockApi({
-      applied: [
-        { level: "global", key: "" },
-        { level: "source", key: "/home" },
-      ],
-    });
-    renderPolicies();
-
-    fireEvent.click(await screen.findByLabelText("Update Source"));
-
-    await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith(data + "/repos/default/policy-pairs/propagate", {
-        source: "/home",
-        templates: [{ level: "source", key: "/home" }],
       }),
     );
   });

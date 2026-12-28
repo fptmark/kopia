@@ -12,7 +12,7 @@ import { useLoad } from "../hooks";
 import { Check, Muted, NumberField, PathText, Select, StatusBadge, TabNav, TextInput } from "../ui";
 import { SECTIONS, SECTION_GROUPS } from "./fields";
 import { hasRules, rulesBucket, sectionHasValue } from "./summary";
-import { definedBy, getPath, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
+import { definedBy, definedByTemplate, getPath, linesToText, textToLines, textToTimes, timesToText } from "./helpers";
 
 // Synthetic group id for the Rules tab (see PolicyFields' rulesTarget prop) -- not a real SECTIONS entry,
 // since its content is RulesPanel's rule list, not a table of policy-field rows.
@@ -21,7 +21,7 @@ const RULES_GROUP_ID = "rules";
 const TEMPLATES_GROUP_ID = "templates";
 const SYNTHETIC = [RULES_GROUP_ID, TEMPLATES_GROUP_ID];
 
-/** Whether a template can carry this setting: Generate and Propagate copy no others. */
+/** Whether a template can carry this setting: a template holds no others. */
 function inTemplate(field, level) {
   if (field.path === "noParent" || /^actions\.(before|after)Folder\./.test(field.path)) {
     return false;
@@ -370,7 +370,7 @@ function AfterVerifyControl({ field, policy, onChange }) {
   );
 }
 
-function Row({ field, policy, onChange, resolved, target, algorithms, hideEffective, origin, repos }) {
+function Row({ field, policy, onChange, resolved, target, algorithms, hideEffective, repos }) {
   const isVerifyPercent = field.type === "verifyPercent";
   const isSchedule = field.type === "schedule";
   const isAfterVerify = field.type === "afterVerify";
@@ -428,11 +428,6 @@ function Row({ field, policy, onChange, resolved, target, algorithms, hideEffect
         ) : (
           <Control field={field} value={mine} onChange={handleChange} algorithms={algorithms} />
         )}
-        {origin && mine !== undefined && (
-          <div className="nx-help" data-testid={"origin-" + field.path}>
-            set by <TemplateChip template={origin} repos={repos} />
-          </div>
-        )}
       </div>
       {!hideEffective && (
         <div data-testid={"effective-" + field.path}>
@@ -453,7 +448,16 @@ function Row({ field, policy, onChange, resolved, target, algorithms, hideEffect
           ) : (
             <Muted>not set</Muted>
           )}
-          {def && text && <div className="nx-help">from {definedBy(def, target)}</div>}
+          {def && text && (
+            <div className="nx-help">
+              from{" "}
+              {definedByTemplate(def) ? (
+                <TemplateChip template={definedByTemplate(def)} repos={repos} />
+              ) : (
+                definedBy(def, target)
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -497,7 +501,7 @@ export function PolicyFields({
     rulesState.data?.rules,
     template ? rulesBucket(template) : rulesBucket({ level: "pair", ...rulesTarget }),
   );
-  // which template set each setting, for a source on a target
+  // which templates a source on a target follows
   const pairState = useLoad(
     () => loadPair(rulesTarget.source, rulesTarget.repoId),
     [rulesTarget?.source, rulesTarget?.repoId],
@@ -506,7 +510,7 @@ export function PolicyFields({
     },
   );
   const { repos } = useRepoNames();
-  const usesTemplates = !!pairState.data?.templates.some((t) => t.applied);
+  const usesTemplates = !!pairState.data?.templates.some((t) => t.applied && t.level !== "global");
   const isRules = section === RULES_GROUP_ID;
   const isTemplates = section === TEMPLATES_GROUP_ID;
   const isSynthetic = SYNTHETIC.includes(section);
@@ -582,7 +586,6 @@ export function PolicyFields({
                 target={target}
                 algorithms={algorithms}
                 hideEffective={!!template}
-                origin={pairState.data?.fieldOrigins?.[f.path]}
                 repos={repos}
               />
             ))}

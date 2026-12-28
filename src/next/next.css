@@ -881,12 +881,6 @@ a.nx-chip:hover {
 .nx-lead-icon {
   margin-right: 0.4rem;
 }
-.nx-exclusion-drift > li + li {
-  margin-top: 1rem;
-}
-.nx-drift-group {
-  margin-top: 0.25rem;
-}
 .nx-rule-item {
   display: block;
   margin-bottom: 0.25rem;

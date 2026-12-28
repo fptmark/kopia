@@ -4,7 +4,11 @@ import { Check, Muted, Select } from "../ui";
 import { TemplateChip } from "./TemplateChips";
 
 const DEFAULT_CHOICE = { use: true, copy: false, from: "" };
-const choiceOf = (value, t) => value[templateId(t)] ?? DEFAULT_CHOICE;
+// Global always applies: it is ticked and cannot be unticked
+const choiceOf = (value, t) => {
+  const c = value[templateId(t)] ?? DEFAULT_CHOICE;
+  return t.level === "global" ? { ...c, use: true } : c;
+};
 
 /**
  * Which templates something starts with, as one row per template: a tick to use it, and -- for a template that
@@ -29,12 +33,13 @@ export function TemplateChoices({ candidates, existing, repos, value, onChange }
             <Check
               id={"use-" + id}
               checked={c.use}
+              disabled={t.level === "global"}
               onChange={(on) => set(t, { use: on })}
               data-testid={"template-use-" + id}
               label={
                 <span className="nx-row">
                   <TemplateChip template={t} repos={repos} link={false} />
-                  <Muted>{t.level === "global" ? "always there" : exists ? "exists" : "not created"}</Muted>
+                  <Muted>{t.level === "global" ? "always applies" : exists ? "exists" : "not created"}</Muted>
                 </span>
               }
             />

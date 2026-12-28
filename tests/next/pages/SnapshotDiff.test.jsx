@@ -191,17 +191,6 @@ describe("SnapshotDiff", () => {
     expect(axios.post.mock.calls[0][1].rules.map((r) => r.pattern)).toEqual(["/a/node_modules", "/b/node_modules"]);
   });
 
-  it("reports a rule that was saved but not applied", async () => {
-    serve(response());
-    axios.post.mockResolvedValue({ data: { added: [{}], existing: [], changes: [], applyError: "policy is locked" } });
-    renderPage();
-    await waitFor(() => expect(screen.getByText("docs/new.txt")).toBeInTheDocument());
-    fireEvent.click(screen.getByLabelText("Select row docs/new.txt"));
-    fireEvent.click(screen.getByTestId("exclude-selected"));
-    fireEvent.click(screen.getByTestId("confirm"));
-    await waitFor(() => expect(screen.getByText(/policy was not updated: policy is locked/)).toBeInTheDocument());
-  });
-
   it("reports a refused request", async () => {
     serve(response());
     axios.post.mockRejectedValue({ message: "x", response: { data: { message: "a pattern cannot start with #" } } });

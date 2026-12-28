@@ -311,14 +311,10 @@ export function FailedFilesDialog({ summ, onClose }) {
           source={summ.source}
           target={dialog.target}
           onClose={() => setDialog(null)}
-          onDone={(pattern, r) => {
+          onDone={(pattern) => {
             setDialog(null);
             setRecheck((n) => n + 1);
-            setNote(
-              r.applyError
-                ? `Rule ${pattern} added, but Kopia's policy was not updated: ${r.applyError}`
-                : `Excluded ${pattern}. The next snapshot skips it.`,
-            );
+            setNote(`Excluded ${pattern}. The next snapshot skips it.`);
           }}
         />
       )}

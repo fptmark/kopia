@@ -13,7 +13,7 @@ const repos = { repos: [{ id: "default", displayName: "NAS" }] };
 function mock(targets, rules = []) {
   axios.get.mockImplementation((url) => {
     if (url === "/api/v1/exclusions") {
-      return Promise.resolve({ data: { rules, removed: [], drift: [] } });
+      return Promise.resolve({ data: { rules, removed: [] } });
     }
     if (url.startsWith("/api/v1/policy-templates")) {
       return Promise.resolve({ data: { policy: { retention: { keepDaily: 5 } }, targets } });
@@ -35,39 +35,23 @@ describe("Policy template page", () => {
   beforeEach(() => {
     axios.get.mockReset();
     axios.put.mockReset().mockResolvedValue({ data: {} });
-    axios.post.mockReset().mockResolvedValue({ data: { results: [{ source: "/Users/me", repoId: "default" }] } });
+    axios.post.mockReset().mockResolvedValue({ data: {} });
   });
 
-  it("has to be saved before it can be propagated, and says where it will go", async () => {
+  it("saves an edit with no propagate step, since every policy using the template follows it at once", async () => {
     mock([{ source: "/Users/me", repoId: "default" }]);
     renderAt("?level=global");
     await waitFor(() => expect(daily()).toHaveValue(5));
+    expect(screen.queryByTestId("propagate")).not.toBeInTheDocument();
 
     fireEvent.change(daily(), { target: { value: "7" } });
-    expect(screen.getByTestId("propagate")).toBeDisabled();
-
     fireEvent.click(screen.getByTestId("button-save"));
-    await waitFor(() => expect(screen.getByTestId("propagate")).toBeEnabled());
-    expect(axios.put).toHaveBeenCalledWith("/api/v1/policy-templates?level=global&key=", {
-      retention: { keepDaily: 7 },
-    });
-
-    fireEvent.click(screen.getByTestId("propagate"));
-    await waitFor(() => expect(screen.getByText(/overwritten there/)).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("confirm"));
-
-    await waitFor(() => expect(screen.getByTestId("propagate-results")).toHaveTextContent("/Users/me on NAS: updated"));
-    expect(axios.post).toHaveBeenCalledWith("/api/v1/policy-templates/propagate", { level: "global", key: "" });
-  });
-
-  it("offers nothing to propagate when no policy uses the template", async () => {
-    mock([]);
-    renderAt("?level=target&key=default");
-    await waitFor(() => expect(daily()).toHaveValue(5));
-
-    fireEvent.click(screen.getByTestId("propagate"));
-    await waitFor(() => expect(screen.getByText(/nothing to update/)).toBeInTheDocument());
-    expect(screen.getByTestId("confirm")).toBeDisabled();
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith("/api/v1/policy-templates?level=global&key=", {
+        retention: { keepDaily: 7 },
+      }),
+    );
+    expect(axios.post).not.toHaveBeenCalled();
   });
 
   it("bolds the Rules tab only when that level has rules", async () => {

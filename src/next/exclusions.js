@@ -87,11 +87,6 @@ export function loadNetRules(source) {
   return api.get("/api/v1/exclusions/net", { params: { source } }).then((r) => r.data);
 }
 
-/** Writes the rules into Kopia's policies; sources limits it, none means everything. */
-export function reconcileExclusions(sources) {
-  return api.post("/api/v1/exclusions/reconcile", sources ? { sources } : {}).then((r) => r.data);
-}
-
 /** What patterns would leave out of the newest snapshot of a source. */
 export function previewExclusions(source, patterns) {
   return api.post("/api/v1/exclusions/preview", { source, patterns }).then((r) => r.data);
@@ -174,12 +169,18 @@ function ownRows(rules, source, repoId) {
 }
 
 /**
- * Mirrors the server's resolveEffectiveRules/resolveBucket exactly: the upstream bucket's resolved rows
- * (recursively global, then source), followed by this bucket's own rows -- own rows last, so they are the
- * ones a sequential, last-match-wins evaluation actually honors. Each row is tagged with which bucket it
- * came from, for shadowWarning below. repoId "" resolves the Source bucket (no Target tier).
+ * Mirrors the server's resolveEffectiveRules exactly, weakest first, own rows last so they are the ones a sequential,
+ * last-match-wins evaluation honors. Each row is tagged with the bucket it came from, for shadowWarning below.
+ * repoId "" resolves the Source bucket (Global, then its own). With a repoId it is a source on a target: Global, then
+ * the Source and Target templates it uses (`used`, the {level, key} list loadPair reports as applied), then the rows
+ * typed on the pair itself. Nothing is copied: a template edited later is read here at once.
  */
-export function resolveEffectiveSequence(rules, source, repoId, { sourceRespects = true, targetRespects = true } = {}) {
+export function resolveEffectiveSequence(
+  rules,
+  source,
+  repoId,
+  { sourceRespects = true, targetRespects = true, used = [] } = {},
+) {
   const global = ownRows(rules, "", "").map((r) => ({ ...r, origin: "global" }));
   if (!source) {
     return global;
@@ -191,8 +192,14 @@ export function resolveEffectiveSequence(rules, source, repoId, { sourceRespects
     return sourceSeq;
   }
 
-  const targetOwn = ownRows(rules, source, repoId).map((r) => ({ ...r, origin: "target" }));
-  return targetRespects ? [...sourceSeq, ...targetOwn] : targetOwn;
+  const uses = (level) => used.some((t) => t.level === level);
+  let seq = uses("source") ? sourceSeq : global;
+  if (uses("target")) {
+    seq = [...seq, ...ownRows(rules, "", repoId).map((r) => ({ ...r, origin: "target" }))];
+  }
+
+  const pairOwn = ownRows(rules, source, repoId).map((r) => ({ ...r, origin: "pair" }));
+  return targetRespects ? [...seq, ...pairOwn] : pairOwn;
 }
 
 /**
@@ -231,7 +238,7 @@ export function shadowWarning(seq, i) {
         continue;
       }
       if (later.type === "exclude" && (later.pattern === row.pattern || later.pattern === "*")) {
-        const originLabel = later.origin === "global" ? "Global" : "Source";
+        const originLabel = { global: "Global", source: "Source", target: "Target", pair: "This policy" }[later.origin];
         return `Overridden -- ${originLabel} also excludes ${later.pattern === "*" ? "everything" : later.pattern}.`;
       }
     }

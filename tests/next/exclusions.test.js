@@ -10,7 +10,6 @@ import {
   isPathStyle,
   loadNetRules,
   previewExclusions,
-  reconcileExclusions,
   removeExclusion,
 } from "../../src/next/exclusions";
 
@@ -70,17 +69,12 @@ describe("exclusions API", () => {
     });
   });
 
-  it("removes by id, asks for the net rules of a source, reconciles and previews", async () => {
+  it("removes by id, asks for the net rules of a source and previews", async () => {
     await removeExclusion("a b");
     expect(axios.delete).toHaveBeenCalledWith("/api/v1/exclusions/a%20b");
 
     await loadNetRules("/Users/me");
     expect(axios.get).toHaveBeenCalledWith("/api/v1/exclusions/net", { params: { source: "/Users/me" } });
-
-    await reconcileExclusions();
-    expect(axios.post).toHaveBeenLastCalledWith("/api/v1/exclusions/reconcile", {});
-    await reconcileExclusions(["/a"]);
-    expect(axios.post).toHaveBeenLastCalledWith("/api/v1/exclusions/reconcile", { sources: ["/a"] });
 
     await previewExclusions("/Users/me", ["a/"]);
     expect(axios.post).toHaveBeenLastCalledWith("/api/v1/exclusions/preview", {

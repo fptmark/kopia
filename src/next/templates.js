@@ -1,5 +1,5 @@
-// Policy templates: Global, one per source folder, one per target. A template changes nothing on a target
-// until it is generated (when a source is added there) or propagated.
+// Policy templates: Global, one per source folder, one per target. A policy follows the templates it uses:
+// nothing is copied, so an edited template reaches every policy using it at once.
 import { api } from "./api";
 import { repoNameIn } from "./repos";
 import { repoPath } from "./repository";
@@ -7,17 +7,13 @@ import { repoPath } from "./repository";
 const url = (level, key) =>
   "/api/v1/policy-templates?level=" + encodeURIComponent(level) + "&key=" + encodeURIComponent(key);
 
-/** {policy, targets: [{source, repoId}]} -- targets are what propagating this template would update. */
+/** {policy, targets: [{source, repoId}]} -- targets are the policies that use this template. */
 export function loadTemplate(level, key = "") {
   return api.get(url(level, key)).then((r) => r.data);
 }
 
 export function saveTemplate(level, key, policy) {
   return api.put(url(level, key), policy).then((r) => r.data);
-}
-
-export function propagateTemplate(level, key = "") {
-  return api.post("/api/v1/policy-templates/propagate", { level, key }).then((r) => r.data.results ?? []);
 }
 
 export function templateURL(level, key = "", section = "") {
@@ -76,24 +72,17 @@ export function listPairs() {
   return api.get("/api/v1/policy-pairs/list").then((r) => r.data.pairs ?? []);
 }
 
-/** One pair: {templates: [{level, key, exists, applied}], fieldOrigins: {path: {level, key}}}. */
+/** One pair: {templates: [{level, key, exists, applied}]}. */
 export function loadPair(source, repoId) {
   return api
     .get(repoPath(repoId, "/api/v1/policy-pairs") + "?source=" + encodeURIComponent(source))
     .then((r) => r.data);
 }
 
-/** Makes a pair use exactly these templates; returns {ruleChanges, policyFields}. */
+/** Makes a pair use exactly these templates (Global always applies). */
 export function setPairTemplates(source, repoId, templates) {
   return api
     .put(repoPath(repoId, "/api/v1/policy-pairs/templates"), { source, templates: templates.map(refOnly) })
-    .then((r) => r.data);
-}
-
-/** Re-applies the given templates (all it uses when none) to this one pair. */
-export function propagatePair(source, repoId, templates = []) {
-  return api
-    .post(repoPath(repoId, "/api/v1/policy-pairs/propagate"), { source, templates: templates.map(refOnly) })
     .then((r) => r.data);
 }
 

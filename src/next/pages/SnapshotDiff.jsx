@@ -83,12 +83,7 @@ export function SnapshotDiff() {
       {
         ok: (r) => {
           const n = r.added.length;
-          return r.applyError
-            ? {
-                kind: "warning",
-                text: `Added ${plural(n, "rule")}, but Kopia's policy was not updated: ${r.applyError}`,
-              }
-            : `Added ${plural(n, "rule")}${r.existing.length ? ` (${r.existing.length} already existed)` : ""}. The next snapshot skips what they match; copies in earlier snapshots stay until retention removes them.`;
+          return `Added ${plural(n, "rule")}${r.existing.length ? ` (${r.existing.length} already existed)` : ""}. The next snapshot skips what they match; copies in earlier snapshots stay until retention removes them.`;
         },
         fail: "Not changed",
         then: () => setSelected({}),

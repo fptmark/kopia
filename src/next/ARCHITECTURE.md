@@ -33,23 +33,24 @@ wiring only; behaviour that more than one page could want lives below it.
 | Ignore-errors rule options                            | `<IgnoreFields>`, `<ErrorKindSelect>`, `<IgnoreForSelect>`                              |
 | Status label, pill for a source/target                | `<StatusBadge>`, `<Chip>`                                                               |
 | "Nothing here" text, inline spinner                   | `<Muted>`, `<Busy>`                                                                     |
-| A template by name, where a rule came from            | `<TemplateChip>`, `<TemplateChips>`, `<RuleOrigin>` (`policy/TemplateChips.jsx`)        |
+| A template by name, where a rule came from            | `<TemplateChip>`, `<TemplateChips>` (`policy/TemplateChips.jsx`)                       |
 | Choosing which templates a new source/target/policy uses (tick, or create blank / copy) | `<TemplateChoices>`, `<EditAfter>`, `applyTemplateChoices` (`policy/TemplateChoices.jsx`) -- Add source, Add target and Add pair dialogs all use it |
 | Every target of one source (Edit policy / Remove / Add target) | `<TargetsDialog>` (`sources/TargetsDialog.jsx`), whose add step is `<AddPairDialog>` |
 | Template / pair API, template naming and comparison   | `templates.js` (`listTemplates`, `loadPair`, `setPairTemplates`, `sameTemplate`, ...)   |
-| Which templates a source on a target uses             | `<PairTemplates>`, `<PropagatePairDialog>` (`policy/PairTemplates.jsx`)                 |
+| Which templates a source on a target follows          | `<PairTemplates>` (`policy/PairTemplates.jsx`)                                          |
 
 react-bootstrap `Form`, `Modal` and `Spinner` are used only inside `ui/`.
 
 ## Templates and policies
 
-Three template levels: one Global (never deletable), one per source, one per target. A source on a target (a
-"pair") uses any subset of the three, recorded **by name** on the server, so a template can be added to or taken
-off a pair on its own. `templates.js` is the one client for it; `policies/` holds the Policies page's parts
-(`TemplateList`, `PairList`, `NewTemplateDialog`, `overview.js`); `policy/PairTemplates.jsx` is
-the Templates tab of a pair's editor; the pair's Rules tab lists each rule with its `RuleOrigin` and the rules it
-still follows live under "Followed from templates". Fields a template wrote show "set by <template>" in
-`PolicyFields`.
+Three template levels: one Global (never deletable, always applied), one per source, one per target. A source on a
+target (a "pair") follows Global plus any Source and Target template it uses, recorded **by name** on the server.
+Nothing is copied: the server merges the templates into the pair's policy at read time (Kopia's own merge, with
+each layer labeled by its template), so a policy always follows the latest version of its templates and there is no
+propagate step. `templates.js` is the one client for it; `policies/` holds the Policies page's parts
+(`TemplateList`, `PairList`, `NewTemplateDialog`, `overview.js`); `policy/PairTemplates.jsx` is the Templates tab of
+a pair's editor; the pair's Rules tab lists the rows typed on the pair and, apart and read only, the rules it
+follows live from its templates. A setting's "In effect ... from" line names the template (or the pair) that set it.
 
 ## Known gaps
 

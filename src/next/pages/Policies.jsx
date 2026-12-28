@@ -4,7 +4,6 @@ import { useLoad } from "../hooks";
 import { loadOverview } from "../policies/overview";
 import { PairList } from "../policies/PairList";
 import { NewTemplateDialog, TemplateList } from "../policies/TemplateList";
-import { DriftNotice } from "../policy/Rules";
 import { Loaded, Page, Panel } from "../ui";
 
 export function Policies() {
@@ -13,10 +12,9 @@ export function Policies() {
 
   return (
     <Page title="Policies" subtitle="The most specific policy wins.">
-      <DriftNotice />
       <Panel
         title="Templates"
-        note="One Global template, one per source and one per target. A source on a target uses any of the three; the most specific one wins a setting they both set."
+        note="One Global template, one per source and one per target. A source on a target follows Global and any Source and Target template it uses, live; the most specific one wins a setting they both set."
         flush
         actions={
           <>

@@ -5,7 +5,6 @@ import {
   describePattern,
   loadExclusions,
   loadRespectsUpstream,
-  reconcileExclusions,
   resolveEffectiveSequence,
   shadowWarning,
   addRule,
@@ -15,16 +14,15 @@ import {
   restoreRemovedRule,
 } from "../exclusions";
 import { addIgnoredError, editIgnoredError } from "../../utils/ignoredErrors";
-import { bucketTemplate } from "../templates";
+import { bucketTemplate, loadPair } from "../templates";
 import { useRepoNames } from "../repos";
-import { RuleOrigin, TemplateChip } from "./TemplateChips";
+import { TemplateChip } from "./TemplateChips";
 import {
   Check,
   ConfirmDialog,
   DataTable,
   DateTimeText,
   ErrorKindSelect,
-  ExclusionDriftList,
   Field,
   FieldRow,
   FormBox,
@@ -58,23 +56,13 @@ function TypePill({ type }) {
   return <StatusBadge kind={TYPE_BADGE_KIND[type] || "neutral"}>{TYPE_LABEL[type] || type}</StatusBadge>;
 }
 
-function driftHeadline(drift) {
-  if (drift.length === 1) {
-    const target = drift[0].target;
-    return target === "global"
-      ? "The global policy doesn't match the rules."
-      : `${target}'s backup policy doesn't match its rules.`;
-  }
-  return `${drift.length} policies don't match their rules.`;
-}
-
 /** The shared ordered rule list: used identically for the Global, Source and Target tabs. own is this
  * bucket's own rows of every type, order-sorted (weakest first) -- what this table renders, strongest first,
  * and what Move's up/down bounds apply to, the same list the server moves a rule within. Up raises a rule's
  * priority, which is a later place in that order. seq is the full resolved Exclude/Include sequence
  * for this bucket's context, so a rule shadowed across the bucket boundary (by an earlier row of the same
  * bucket, or a later, more specific one) is flagged. */
-function RuleList({ own, seq, busy, onMove, onEdit, selection, emptyText, repos, showOrigin = false }) {
+function RuleList({ own, seq, busy, onMove, onEdit, selection, emptyText }) {
   // the last matching rule wins, so the list is stored weakest first; it is shown strongest first
   const shown = [...own].reverse();
   const columns = [
@@ -94,7 +82,6 @@ function RuleList({ own, seq, busy, onMove, onEdit, selection, emptyText, repos,
       },
     },
     { id: "type", cell: (row) => <TypePill type={row.type || "exclude"} /> },
-    ...(showOrigin ? [{ id: "from", cell: (row) => <RuleOrigin rule={row} repos={repos} /> }] : []),
     {
       id: "move",
       cell: (row) => {
@@ -306,8 +293,8 @@ function EditRuleDialog({ rule, onClose, onSaved }) {
   );
 }
 
-/** The rules a source on a target follows live from the levels above it (it does not hold its own copy), each
- * with the template it sits in. Read only: change them in that template. */
+/** The rules a source on a target follows live from the templates it uses (it holds no copy), each with the
+ * template it sits in. Read only: change them in that template. */
 function InheritedRules({ seq, source, repoId, repos }) {
   const rows = seq.filter((r) => !(r.source === source && (r.repoId || "") === repoId));
   if (rows.length === 0) {
@@ -347,7 +334,19 @@ function InheritedRules({ seq, source, repoId, repos }) {
 /** One bucket's rules: a respect-upstream toggle (only a source or a source/target has an upstream), the
  * rule list, and the add-row form. Loads its own respect-upstream state since it only matters for this one
  * (source, repoId) context. */
-function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onRemove, template = false, repos }) {
+function RulesTab({
+  level,
+  source,
+  repoId,
+  rules,
+  notice,
+  onChanged,
+  onEdit,
+  onRemove,
+  template = false,
+  repos,
+  used,
+}) {
   const [selected, setSelected] = useState({});
   // The bucket this tab edits, and -- for Target -- its own upstream (Source) too, since the sequence
   // Target resolves into depends on whether Source itself respects Global, one level further up.
@@ -369,6 +368,7 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
     : resolveEffectiveSequence(rules, source, repoId, {
         sourceRespects: level === "target" ? sourceResp.data : ownResp.data,
         targetRespects: level === "target" ? ownResp.data : true,
+        used,
       });
 
   const move = (row, dir) =>
@@ -387,7 +387,7 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
         onChanged={onChanged}
       />
       {level === "target" && own.length === 0 && ownResp.data && (
-        <Notice kind="info">No target-specific rules yet -- this target follows {source}'s own Source rules.</Notice>
+        <Notice kind="info">No rules typed on this policy yet -- it follows the templates it uses.</Notice>
       )}
       <div className="nx-bulk-bar">
         <Button
@@ -403,8 +403,6 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
       <RuleList
         own={own}
         seq={seq}
-        repos={repos}
-        showOrigin={!template && level === "target"}
         onMove={move}
         onEdit={onEdit}
         selection={{ selected, onChange: setSelected }}
@@ -423,7 +421,7 @@ function RulesTab({ level, source, repoId, rules, notice, onChanged, onEdit, onR
   );
 }
 
-/** A bucket's removed rules, folded away: each propagate puts its template's old rules here too. */
+/** A bucket's removed rules, folded away. */
 function RemovedRules({ removed, notice, onChanged }) {
   const { run } = useAction(notice);
   if (removed.length === 0) {
@@ -483,7 +481,7 @@ function RemovedRules({ removed, notice, onChanged }) {
 }
 
 /** What a source on one target ends up with once every level it follows is applied. */
-function EffectiveRules({ source, repoId, rules }) {
+function EffectiveRules({ source, repoId, rules, used }) {
   const sourceResp = useLoad(() => loadRespectsUpstream(source, ""), [source]);
   const targetResp = useLoad(() => loadRespectsUpstream(source, repoId), [source, repoId]);
 
@@ -494,6 +492,7 @@ function EffectiveRules({ source, repoId, rules }) {
   const seq = resolveEffectiveSequence(rules, source, repoId, {
     sourceRespects: sourceResp.data,
     targetRespects: targetResp.data,
+    used,
   });
   const ignoreSeq = rules
     .filter((r) => r.type === "ignore" && (r.source === "" || r.source === source))
@@ -543,6 +542,10 @@ function EffectiveRules({ source, repoId, rules }) {
  */
 export function RulesPanel({ source = "", repoId = "", level = "target", template = false, onChanged }) {
   const exState = useLoad(loadExclusions, [source, repoId]);
+  // which templates a source on a target follows decides which rules it sees
+  const followsTemplates = level === "target" && !template;
+  const pairState = useLoad(() => loadPair(source, repoId), [source, repoId], { enabled: followsTemplates });
+  const used = (pairState.data?.templates ?? []).filter((t) => t.applied);
   const { repos } = useRepoNames();
   const notice = useNotice();
   const { busy, run } = useAction(notice);
@@ -562,6 +565,10 @@ export function RulesPanel({ source = "", repoId = "", level = "target", templat
       then: changed,
     }).then(() => setRemoving(null));
 
+  if (followsTemplates && pairState.data === undefined && !pairState.error) {
+    return null;
+  }
+
   return (
     <Loaded state={exState}>
       {(ex) => (
@@ -578,12 +585,19 @@ export function RulesPanel({ source = "", repoId = "", level = "target", templat
             onChanged={changed}
             onEdit={setEditing}
             onRemove={setRemoving}
+            used={used}
           />
           {!template && (
             <>
               <h2 className="fs-6">In effect</h2>
               {/* keyed by the rules so that flipping a respect switch above is read again here */}
-              <EffectiveRules key={JSON.stringify(ex.rules)} source={source} repoId={repoId} rules={ex.rules} />
+              <EffectiveRules
+                key={JSON.stringify([ex.rules, used])}
+                source={source}
+                repoId={repoId}
+                rules={ex.rules}
+                used={used}
+              />
             </>
           )}
           <RemovedRules
@@ -631,11 +645,9 @@ export function RulesPanel({ source = "", repoId = "", level = "target", templat
 }
 
 const TEMPLATE_RULES_HELP = {
-  global:
-    "Sources set up from templates get these Exclude and Include rules when you propagate; other sources follow them right away. Ignore errors rules always apply right away.",
-  source:
-    "Targets set up from templates get these Exclude and Include rules when you propagate; others follow them right away. Ignore errors rules always apply right away.",
-  target: "These reach a source on this target only when it is generated or you propagate.",
+  global: "Every source on every target follows these Exclude and Include rules, at once.",
+  source: "Every target that uses this Source template follows these Exclude and Include rules, at once.",
+  target: "Every source on this target that uses this Target template follows these rules, at once.",
 };
 
 /** A policy template's own rules. */
@@ -650,53 +662,6 @@ export function TemplateRulesPanel({ level, source, repoId, onChanged }) {
         template
         onChanged={onChanged}
       />
-    </>
-  );
-}
-
-/** Says when Kopia's stored policies no longer match the rules, and writes them again on request. */
-export function DriftNotice() {
-  const state = useLoad(loadExclusions, []);
-  const [confirming, setConfirming] = useState(false);
-  const notice = useNotice();
-  const { busy, run } = useAction(notice);
-  const drift = state.data?.drift ?? [];
-
-  const fix = () =>
-    run(reconcileExclusions, {
-      ok: (r) => `Kopia's policies now follow the rules (${r.changes.length} changed).`,
-      fail: "Not fixed",
-    }).then(() => {
-      setConfirming(false);
-      state.reload();
-    });
-
-  return (
-    <>
-      {drift.length > 0 && (
-        <Notice kind="warning" title="Kopia does not follow these rules yet.">
-          <div className="nx-row">
-            <span>{driftHeadline(drift)}</span>
-            <Button size="sm" variant="primary" className="nx-end" onClick={() => setConfirming(true)}>
-              Fix
-            </Button>
-          </div>
-          <ExclusionDriftList drift={drift} />
-        </Notice>
-      )}
-      <NoticeBar notice={notice} />
-      <ConfirmDialog
-        show={confirming}
-        title="Write the rules into Kopia's policies?"
-        confirmLabel="Fix"
-        busy={busy}
-        onCancel={() => setConfirming(false)}
-        onConfirm={fix}
-      >
-        <p>These policies change so that Kopia leaves out exactly what the rules say:</p>
-        <ExclusionDriftList drift={drift} />
-        <p>The next snapshot of those sources follows the new lists.</p>
-      </ConfirmDialog>
     </>
   );
 }

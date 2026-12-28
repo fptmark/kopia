@@ -6,7 +6,6 @@ import axios from "axios";
 import { MemoryRouter } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
 import { PairTemplates } from "../../../src/next/policy/PairTemplates";
-import { RuleOrigin } from "../../../src/next/policy/TemplateChips";
 import { bucketTemplate, hasTemplate, pairCandidates, sameTemplate } from "../../../src/next/templates";
 
 vi.mock("axios");
@@ -17,7 +16,6 @@ const pair = (states) => ({
     { level: "source", key: "/home", exists: states.sourceExists, applied: states.source },
     { level: "target", key: "default", exists: true, applied: states.target },
   ],
-  fieldOrigins: {},
 });
 
 function renderPair(states) {
@@ -44,15 +42,16 @@ const rowOf = (name) => screen.getAllByText(name)[0].closest("tr");
 describe("a source on a target: its templates, by name", () => {
   beforeEach(() => {
     axios.get.mockReset();
-    axios.put.mockReset().mockResolvedValue({ data: { ruleChanges: [], policyFields: [] } });
-    axios.post.mockReset().mockResolvedValue({ data: { ruleChanges: [], policyFields: [] } });
+    axios.put.mockReset().mockResolvedValue({ data: {} });
+    axios.post.mockReset().mockResolvedValue({ data: {} });
   });
 
   it("says which templates are in use, available, or not created yet", async () => {
     renderPair({ global: true, source: false, sourceExists: false, target: false });
     await waitFor(() => expect(rowOf("Global")).toBeInTheDocument());
 
-    expect(within(rowOf("Global")).getByText("In use")).toBeInTheDocument();
+    expect(within(rowOf("Global")).getByText("Always used")).toBeInTheDocument();
+    expect(within(rowOf("Global")).queryByText("Remove")).not.toBeInTheDocument();
     expect(within(rowOf("Source /home")).getByText("Not created")).toBeInTheDocument();
     expect(within(rowOf("Target NAS")).getByText("Not used")).toBeInTheDocument();
   });
@@ -78,7 +77,7 @@ describe("a source on a target: its templates, by name", () => {
     await waitFor(() => expect(rowOf("Source /home")).toBeInTheDocument());
 
     fireEvent.click(within(rowOf("Source /home")).getByText("Remove"));
-    await waitFor(() => expect(screen.getByText(/anything set by hand stays/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/stops applying here/)).toBeInTheDocument());
     expect(axios.put).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("confirm"));
@@ -100,26 +99,9 @@ describe("a source on a target: its templates, by name", () => {
     );
     await waitFor(() => expect(axios.put).toHaveBeenCalled());
   });
-
-  it("propagates only the templates picked", async () => {
-    renderPair({ global: true, source: true, sourceExists: true, target: false });
-    await waitFor(() => expect(screen.getByTestId("propagate-pair")).toBeEnabled());
-
-    fireEvent.click(screen.getByTestId("propagate-pair"));
-    await waitFor(() => expect(screen.getByText("Re-apply all")).toBeInTheDocument());
-
-    fireEvent.click(screen.getByLabelText("Global"));
-    fireEvent.click(screen.getByTestId("confirm"));
-    await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/default/policy-pairs/propagate", {
-        source: "/home",
-        templates: [{ level: "source", key: "/home" }],
-      }),
-    );
-  });
 });
 
-describe("template names and where a rule came from", () => {
+describe("template names", () => {
   it("names a pair's candidates and compares templates by level and key", () => {
     const c = pairCandidates("/home", "nas");
     expect(c).toEqual([
@@ -136,16 +118,5 @@ describe("template names and where a rule came from", () => {
     expect(bucketTemplate({ source: "/home", repoId: "" })).toEqual({ level: "source", key: "/home" });
     expect(bucketTemplate({ source: "", repoId: "nas" })).toEqual({ level: "target", key: "nas" });
     expect(bucketTemplate({ source: "/home", repoId: "nas" })).toBeNull();
-  });
-
-  it("shows the template a rule came from, or manual", () => {
-    render(
-      <MemoryRouter>
-        <RuleOrigin rule={{ templateLevel: "source", templateKey: "/home" }} repos={[]} />
-        <RuleOrigin rule={{}} repos={[]} />
-      </MemoryRouter>,
-    );
-    expect(screen.getByText("Source /home")).toBeInTheDocument();
-    expect(screen.getByText("manual")).toBeInTheDocument();
   });
 });

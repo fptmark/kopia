@@ -4,23 +4,17 @@ import { Link } from "react-router";
 import { policyEditorURL } from "../../utils/policyutil";
 import { useAction, useNotice } from "../hooks";
 import { repoNameIn } from "../repos";
-import { pairChangeText } from "../policy/PairTemplates";
-import {
-  hasTemplate,
-  LEVEL_LABEL,
-  pairCandidates,
-  propagatePair,
-  sameTemplate,
-  setPairTemplates,
-  templateExists,
-} from "../templates";
+import { hasTemplate, LEVEL_LABEL, pairCandidates, sameTemplate, setPairTemplates, templateExists } from "../templates";
 import { Check, Chip, DataTable, Muted, NoticeBar, SourceChip } from "../ui";
 
 /**
- * One template of one active policy: a tick that includes it (the template's values are applied when it is
- * first included; dropping it removes what it wrote) and a refresh that re-applies its current values.
+ * One template of one active policy: a tick that makes it follow that template, live. Global has no tick: it always
+ * applies.
  */
-function TemplateCell({ pair, template, templates, busy, onInclude, onRefresh }) {
+function TemplateCell({ pair, template, templates, busy, onInclude }) {
+  if (template.level === "global") {
+    return <Muted>always</Muted>;
+  }
   if (!templateExists(templates, template)) {
     return <Muted title={`No ${LEVEL_LABEL[template.level]} template yet`}>–</Muted>;
   }
@@ -36,26 +30,11 @@ function TemplateCell({ pair, template, templates, busy, onInclude, onRefresh })
         disabled={busy}
         onChange={() => onInclude(pair, template, !included)}
       />
-      <Button
-        size="sm"
-        variant="secondary"
-        className="nx-icon-btn"
-        aria-label={`Update ${name}`}
-        title={
-          included
-            ? `Re-apply the ${name} template here, overwriting what it wrote, including changes made by hand`
-            : `Tick ${name} to include it first`
-        }
-        disabled={!included || busy}
-        onClick={() => onRefresh(pair, template)}
-      >
-        {"\u21BB"}
-      </Button>
     </div>
   );
 }
 
-/** Every source on a target -- its active policy -- with the templates it includes, each updatable on its own. */
+/** Every source on a target -- its active policy -- with the templates it follows. */
 export function PairList({ data, reload }) {
   const { repos, pairs, templates } = data;
   const notice = useNotice();
@@ -69,15 +48,8 @@ export function PairList({ data, reload }) {
           p.repoId,
           on ? [...p.templates, t] : p.templates.filter((x) => !sameTemplate(x, t)),
         ),
-      { ok: (r) => pairChangeText(r), fail: "Not changed", then: reload },
+      { fail: "Not changed", then: reload },
     );
-
-  const refresh = (p, t) =>
-    run(() => propagatePair(p.source.path, p.repoId, [t]), {
-      ok: (r) => "Updated. " + pairChangeText(r),
-      fail: "Not updated",
-      then: reload,
-    });
 
   const templateColumn = (level) => ({
     id: "template-" + level,
@@ -91,7 +63,6 @@ export function PairList({ data, reload }) {
         templates={templates}
         busy={busy}
         onInclude={include}
-        onRefresh={refresh}
       />
     ),
   });
