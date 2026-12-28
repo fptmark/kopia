@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
+import Collapse from "react-bootstrap/Collapse";
 import InputGroup from "react-bootstrap/InputGroup";
 import { Link } from "react-router";
 import { joinPath, RESTORE_DEFAULTS, restoreRequest, startRestore } from "../browse";
@@ -36,10 +37,12 @@ const OVERWRITES = ["overwriteFiles", "overwriteDirectories", "overwriteSymlinks
 /**
  * Restores a snapshot folder, or the entries ticked in it (items), to another folder, a .zip or .tar file -- or, when
  * the snapshot's source is known (originalPath), back where it was taken from, replacing what is there. Replacing
- * is asked about first. what names it in that question ("the snapshot of Dec 27").
+ * is asked about first. what names it in that question ("the snapshot of Dec 27"). summary says in a line what is
+ * being restored and from when; the many switches stay folded away under Options until asked for.
  */
-export function RestoreForm({ oid, repoID, items = [], originalPath, what = "this snapshot" }) {
+export function RestoreForm({ oid, repoID, items = [], originalPath, what = "this snapshot", summary }) {
   const [form, setForm] = useState(RESTORE_DEFAULTS);
+  const [showOptions, setShowOptions] = useState(false);
   const [started, setStarted] = useState([]);
   const [asking, setAsking] = useState(false);
   const notice = useNotice();
@@ -107,6 +110,11 @@ export function RestoreForm({ oid, repoID, items = [], originalPath, what = "thi
   return (
     <FormBox onSubmit={submit}>
       <Panel>
+        {summary && (
+          <p data-testid="restore-summary">
+            <strong>{summary}</strong>
+          </p>
+        )}
         {originalPath && (
           <FormSection title="Restore to">
             <Check
@@ -158,13 +166,6 @@ export function RestoreForm({ oid, repoID, items = [], originalPath, what = "thi
           </Field>
         )}
         {original && notice.message && <Notice kind={notice.message.kind}>{notice.message.text}</Notice>}
-        <div className="row">
-          {SWITCHES.map(([k, label, help]) => (
-            <div className="col-md-6" key={k}>
-              <SwitchField label={label} help={help} checked={form[k]} onChange={set(k)} />
-            </div>
-          ))}
-        </div>
         {zip && (
           <SwitchField
             label="Disable ZIP compression"
@@ -173,39 +174,61 @@ export function RestoreForm({ oid, repoID, items = [], originalPath, what = "thi
             onChange={set("uncompressedZip")}
           />
         )}
-        <FormSection title="Shallow restore">
-          <div className="row">
-            <div className="col-md-6">
-              <Field label="Shallow restore at depth">
-                {(id) => (
-                  <TextInput
-                    id={id}
-                    type="number"
-                    min="0"
-                    value={form.restoreDirEntryAtDepth}
-                    onChange={set("restoreDirEntryAtDepth")}
-                  />
-                )}
-              </Field>
+        <div>
+          <Button
+            variant="outline-secondary"
+            size="sm"
+            aria-expanded={showOptions}
+            onClick={() => setShowOptions((v) => !v)}
+            data-testid="restore-options"
+          >
+            {showOptions ? "Hide" : "Show"} options
+          </Button>
+        </div>
+        <Collapse in={showOptions}>
+          <div className="nx-stack">
+            <div className="row">
+              {SWITCHES.map(([k, label, help]) => (
+                <div className="col-md-6" key={k}>
+                  <SwitchField label={label} help={help} checked={form[k]} onChange={set(k)} />
+                </div>
+              ))}
             </div>
-            <div className="col-md-6">
-              <Field label="Minimal file size for shallow restore">
-                {(id) => (
-                  <TextInput
-                    id={id}
-                    type="number"
-                    min="0"
-                    value={form.minSizeForPlaceholder}
-                    onChange={set("minSizeForPlaceholder")}
-                  />
-                )}
-              </Field>
-            </div>
+            <FormSection title="Shallow restore">
+              <div className="row">
+                <div className="col-md-6">
+                  <Field label="Shallow restore at depth">
+                    {(id) => (
+                      <TextInput
+                        id={id}
+                        type="number"
+                        min="0"
+                        value={form.restoreDirEntryAtDepth}
+                        onChange={set("restoreDirEntryAtDepth")}
+                      />
+                    )}
+                  </Field>
+                </div>
+                <div className="col-md-6">
+                  <Field label="Minimal file size for shallow restore">
+                    {(id) => (
+                      <TextInput
+                        id={id}
+                        type="number"
+                        min="0"
+                        value={form.minSizeForPlaceholder}
+                        onChange={set("minSizeForPlaceholder")}
+                      />
+                    )}
+                  </Field>
+                </div>
+              </div>
+            </FormSection>
           </div>
-        </FormSection>
+        </Collapse>
       </Panel>
       <Button variant="primary" type="submit" disabled={busy} data-testid="submit-button">
-        Begin restore
+        Restore
       </Button>
       <ConfirmDialog
         show={asking}

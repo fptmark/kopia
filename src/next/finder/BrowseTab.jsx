@@ -7,7 +7,8 @@ import { resolveChoice, SnapshotPicker, useSnapshotList } from "./SnapshotPicker
 
 /**
  * One snapshot's top-level folders, listed under the pickers (the newest snapshot unless another is chosen).
- * A folder opens its own page, with breadcrumbs back here.
+ * A folder opens its own page, with breadcrumbs back here. Restore is the button above the list: the whole snapshot,
+ * or what is ticked.
  */
 export function BrowseTab({ scopes, choice, onChoice }) {
   const { source, target } = resolveChoice(scopes, choice);
@@ -45,6 +46,7 @@ export function BrowseTab({ scopes, choice, onChoice }) {
               </Field>
               <FolderView
                 key={snapshot.rootID + target.repoId}
+                root
                 oid={snapshot.rootID}
                 repoID={target.repoId}
                 state={snapshotBrowse(source, snapshot, snapshots[i + 1]?.id, target.repoId).state}

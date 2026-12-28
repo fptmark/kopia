@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
 import { RouterProvider, createMemoryRouter } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
+import { SnapshotRestore } from "../../../src/next/pages/SnapshotRestore";
 import { Snapshots } from "../../../src/next/pages/Snapshots";
 
 vi.mock("axios");
@@ -76,14 +77,29 @@ function serve() {
 }
 
 const renderAt = (view) => {
-  const router = createMemoryRouter([{ path: "*", element: <Snapshots /> }], {
-    initialEntries: ["/snapshots?view=" + view],
-  });
+  const router = createMemoryRouter(
+    [
+      { path: "/snapshots/dir/:oid/restore", element: <SnapshotRestore /> },
+      { path: "*", element: <Snapshots /> },
+    ],
+    { initialEntries: ["/snapshots?view=" + view] },
+  );
   return render(
     <UIPreferencesContext.Provider value={{ pageSize: 25, bytesStringBase2: false }}>
       <RouterProvider router={router} />
     </UIPreferencesContext.Provider>,
   );
+};
+
+// the restores that were started (Browse also posts rule lookups)
+const restores = () => axios.post.mock.calls.filter(([url]) => url.endsWith("/restore"));
+
+// Browse's Restore button, which leads to the one restore form
+const openRestore = async () => {
+  renderAt("browse");
+  await screen.findByText("Docs/");
+  fireEvent.click(screen.getByTestId("restore"));
+  await screen.findByTestId("submit-button");
 };
 
 describe("Snapshots page: Browse and Restore", () => {
@@ -92,14 +108,13 @@ describe("Snapshots page: Browse and Restore", () => {
     serve();
   });
 
-  it("opens on Search and switches between the three tabs", async () => {
+  it("opens on Search and switches to Browse; there is no Restore or Mount tab", async () => {
     renderAt("search");
     await waitFor(() => expect(screen.getByTestId("search-form")).toBeInTheDocument());
     expect(screen.queryByTestId("tab-mount")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("tab-browse"));
     await waitFor(() => expect(screen.getByLabelText("Source")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("tab-restore"));
-    await waitFor(() => expect(screen.getByTestId("submit-button")).toBeInTheDocument());
+    expect(screen.queryByTestId("tab-restore")).not.toBeInTheDocument();
   });
 
   it("browse lists the newest snapshot's top-level folders, and another when it is picked", async () => {
@@ -112,6 +127,7 @@ describe("Snapshots page: Browse and Restore", () => {
     const folder = await screen.findByText("Docs/");
     expect(folder.closest("a")).toHaveAttribute("href", "/snapshots/dir/kdocs?repo=r1");
     expect(screen.getByTestId("restore")).toHaveAttribute("href", "/snapshots/dir/k2/restore?repo=r1");
+    expect(screen.getByTestId("restore")).toHaveTextContent("Restore this snapshot");
 
     fireEvent.change(screen.getByLabelText("Snapshot"), { target: { value: "s1" } });
     await waitFor(() =>
@@ -151,34 +167,48 @@ describe("Snapshots page: Browse and Restore", () => {
     expect(screen.getAllByTestId("open-file")).toHaveLength(1);
   });
 
+  it("the restore form says what is restored, and keeps the switches folded away until asked for", async () => {
+    await openRestore();
+    expect(screen.getByTestId("restore-summary")).toHaveTextContent(/^Restoring \/a from the snapshot of .* on NAS\.$/);
+    const options = screen.getByTestId("restore-options");
+    expect(options).toHaveTextContent("Show options");
+    expect(options).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(options);
+    expect(options).toHaveTextContent("Hide options");
+    expect(options).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("restores the newest snapshot to another folder by default", async () => {
-    renderAt("restore");
-    await waitFor(() => expect(screen.getByLabelText("Snapshot")).toHaveValue("s2"));
+    await openRestore();
     expect(screen.getByLabelText("Destination")).toBeInTheDocument();
     expect(screen.getByLabelText("Another folder, or a .zip or .tar file")).toBeChecked();
 
     fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "/tmp/out" } });
     fireEvent.click(screen.getByTestId("submit-button"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalled());
-    const [url, req] = axios.post.mock.calls[0];
+    await waitFor(() => expect(restores()).toHaveLength(1));
+    const [url, req] = restores()[0];
     expect(url).toBe("/api/v1/repos/r1/restore");
     expect(req.root).toBe("k2");
     expect(req.fsOutput).toMatchObject({ targetPath: "/tmp/out", overwriteFiles: false });
     await waitFor(() => expect(screen.getByRole("link", { name: "Open the task" })).toBeInTheDocument());
   });
 
-  it("restores an older snapshot when it is picked", async () => {
-    renderAt("restore");
+  it("restores an older snapshot when it is picked in Browse", async () => {
+    renderAt("browse");
     await waitFor(() => expect(screen.getByLabelText("Snapshot")).toHaveValue("s2"));
     fireEvent.change(screen.getByLabelText("Snapshot"), { target: { value: "s1" } });
+    await waitFor(() =>
+      expect(screen.getByTestId("restore")).toHaveAttribute("href", "/snapshots/dir/k1/restore?repo=r1"),
+    );
+    fireEvent.click(screen.getByTestId("restore"));
+    await screen.findByTestId("submit-button");
     fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "/tmp/out" } });
     fireEvent.click(screen.getByTestId("submit-button"));
-    await waitFor(() => expect(axios.post.mock.calls[0][1].root).toBe("k1"));
+    await waitFor(() => expect(restores()[0]?.[1].root).toBe("k1"));
   });
 
   it("putting it back at the original location overwrites, but only after it is confirmed", async () => {
-    renderAt("restore");
-    await waitFor(() => expect(screen.getByLabelText("Snapshot")).toHaveValue("s2"));
+    await openRestore();
     fireEvent.click(screen.getByLabelText("The original location, replacing what is there"));
     expect(screen.getByTestId("original-path")).toHaveTextContent("/a");
     expect(screen.queryByLabelText("Destination")).not.toBeInTheDocument();
@@ -186,16 +216,16 @@ describe("Snapshots page: Browse and Restore", () => {
 
     fireEvent.click(screen.getByTestId("submit-button"));
     expect(await screen.findByText("Restore over the original?")).toBeInTheDocument();
-    expect(axios.post).not.toHaveBeenCalled();
+    expect(restores()).toHaveLength(0);
 
     // cancelling starts nothing
     fireEvent.click(screen.getByText("Cancel"));
-    expect(axios.post).not.toHaveBeenCalled();
+    expect(restores()).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId("submit-button"));
     fireEvent.click(await screen.findByTestId("confirm"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalled());
-    const [url, req] = axios.post.mock.calls[0];
+    await waitFor(() => expect(restores()).toHaveLength(1));
+    const [url, req] = restores()[0];
     expect(url).toBe("/api/v1/repos/r1/restore");
     expect(req.root).toBe("k2");
     expect(req.fsOutput).toMatchObject({
@@ -207,8 +237,7 @@ describe("Snapshots page: Browse and Restore", () => {
   });
 
   it("going back to another folder turns the overwriting off again", async () => {
-    renderAt("restore");
-    await waitFor(() => expect(screen.getByLabelText("Snapshot")).toHaveValue("s2"));
+    await openRestore();
     fireEvent.click(screen.getByLabelText("The original location, replacing what is there"));
     fireEvent.click(screen.getByLabelText("Another folder, or a .zip or .tar file"));
     expect(screen.getByLabelText("Overwrite files")).not.toBeChecked();

@@ -1,36 +1,38 @@
 import React from "react";
 import { useLocation, useParams } from "react-router";
-import { plural } from "../format";
 import { browseTrail, currentFolderPath, joinPath, repoOf } from "../browse";
-import { formatDateTime } from "../format";
 import { RestoreForm } from "../finder/RestoreForm";
+import { formatDateTime, plural } from "../format";
+import { repoNameIn, useRepoNames } from "../repos";
 import { Page } from "../ui";
 
-/** Restores a folder of a snapshot, or the entries ticked in it, from the folder page. */
+/**
+ * Restores a snapshot, a folder of one, or the entries ticked in it -- the page every Restore button of Browse
+ * leads to. It opens with a line saying what is being restored, from when and from which target.
+ */
 export function SnapshotRestore() {
   const { oid } = useParams();
   const location = useLocation();
   const items = location.state?.items ?? []; // the ticked entries; none means the whole folder
   const repoID = repoOf(location.search);
   const snapshot = location.state?.snapshot;
+  const { repos } = useRepoNames();
   // this folder's place in the source, when the snapshot is known
   const originalPath = snapshot?.source?.path
     ? joinPath(snapshot.source.path, currentFolderPath(location.state))
     : undefined;
+  const when = snapshot ? "the snapshot of " + formatDateTime(snapshot.startTime) : undefined;
+  const target = repoID && repos.length ? " on " + repoNameIn(repos, repoID) : "";
+  const subject = items.length ? plural(items.length, "selected item") + " from " : "";
+  const summary = originalPath
+    ? `Restoring ${subject}${originalPath} from ${when}${target}.`
+    : items.length
+      ? `Restoring ${plural(items.length, "selected item")}.`
+      : undefined;
 
   return (
-    <Page
-      title="Restore"
-      trail={browseTrail(location.state, oid, { repoID })}
-      subtitle={items.length ? plural(items.length, "item") + " selected" : undefined}
-    >
-      <RestoreForm
-        oid={oid}
-        repoID={repoID}
-        items={items}
-        originalPath={originalPath}
-        what={snapshot ? "the snapshot of " + formatDateTime(snapshot.startTime) : undefined}
-      />
+    <Page title="Restore" trail={browseTrail(location.state, oid, { repoID })}>
+      <RestoreForm oid={oid} repoID={repoID} items={items} originalPath={originalPath} what={when} summary={summary} />
     </Page>
   );
 }

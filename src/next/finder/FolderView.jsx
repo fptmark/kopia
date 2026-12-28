@@ -92,9 +92,10 @@ function SnapshotFacts({ snapshot, taskId, repoID }) {
 /**
  * The contents of one folder of a snapshot: facts about the snapshot, Restore, and the entries (a folder opens
  * the page for it, a file can be opened or shown). state is what the breadcrumbs and links are drawn from -- the
- * router state of the page that opened this folder ({label, oid, prevState, snapshot}).
+ * router state of the page that opened this folder ({label, oid, prevState, snapshot}). root marks the top of the
+ * snapshot, where Restore means the whole snapshot.
  */
-export function FolderView({ oid, repoID, state }) {
+export function FolderView({ oid, repoID, state, root = false }) {
   const source = state?.snapshot?.source;
   const dir = useLoad(() => loadDirectory(oid, source?.path, repoID), [oid, source?.path, repoID]);
   const snapshotId = state?.snapshot?.id;
@@ -208,7 +209,11 @@ export function FolderView({ oid, repoID, state }) {
             state={{ ...state, items: ticked.map((x) => ({ obj: x.obj, name: x.name })) }}
             data-testid="restore"
           >
-            {ticked.length ? `Restore ${ticked.length} selected` : "Restore all"}
+            {ticked.length
+              ? `Restore ${ticked.length} selected`
+              : root
+                ? "Restore this snapshot"
+                : "Restore this folder"}
           </Button>
         </Toolbar.Group>
       </Toolbar>

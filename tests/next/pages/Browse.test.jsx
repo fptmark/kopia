@@ -178,7 +178,7 @@ describe("SnapshotDirectory", () => {
   it("restores everything listed, or only the ticked entries", async () => {
     renderBrowse();
     await waitFor(() => expect(screen.getByText("Docs/")).toBeInTheDocument());
-    expect(screen.getByTestId("restore")).toHaveTextContent("Restore all");
+    expect(screen.getByTestId("restore")).toHaveTextContent("Restore this folder");
     expect(screen.getByTestId("restore")).toHaveAttribute("href", "/snapshots/dir/kroot/restore");
 
     fireEvent.click(screen.getAllByRole("checkbox")[2]);
@@ -271,7 +271,7 @@ describe("SnapshotRestore", () => {
       { initialEntries: [{ pathname: "/snapshots/dir/kroot/restore", state: { items } }] },
     );
     render(<RouterProvider router={router} />);
-    expect(screen.getByText("2 items selected")).toBeInTheDocument();
+    expect(screen.getByTestId("restore-summary")).toHaveTextContent("Restoring 2 selected items.");
     fireEvent.change(screen.getByLabelText("Destination folder"), { target: { value: "/tmp/out/" } });
     fireEvent.click(screen.getByTestId("submit-button"));
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
