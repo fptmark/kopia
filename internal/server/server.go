@@ -364,6 +364,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/repo/throttle", s.handleUI(handleRepoSetThrottle), http.MethodPut)
 
 	registerAPI(m, "/api/v1/mounts", s.handleUI(handleMountCreate), http.MethodPost)
+	registerAPI(m, "/api/v1/mounts/{rootObjectID}/open", s.handleUI(handleMountOpen), http.MethodPost)
 	registerAPI(m, "/api/v1/mounts/{rootObjectID}", s.handleUI(handleMountDelete), http.MethodDelete)
 	registerAPI(m, "/api/v1/mounts/{rootObjectID}", s.handleUI(handleMountGet), http.MethodGet)
 	registerAPI(m, "/api/v1/mounts", s.handleUI(handleMountList), http.MethodGet)
