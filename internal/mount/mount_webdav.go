@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -27,6 +28,22 @@ func webdavServerLogger(r *http.Request, err error) {
 	}
 }
 
+// limitPropfindDepth answers a PROPFIND that asks for the whole tree (Depth: infinity, which is also what a request
+// with no Depth header means) as if it had asked for one level. Served as asked, one such request walks every file
+// of the snapshot -- hundreds of thousands, each read from the repository -- and keeps the mount busy for minutes,
+// so it could not even be unmounted. A client that wants more asks for the next level itself.
+func limitPropfindDepth(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PROPFIND" {
+			if d := r.Header.Get("Depth"); d == "" || strings.EqualFold(d, "infinity") {
+				r.Header.Set("Depth", "1")
+			}
+		}
+
+		h.ServeHTTP(w, r)
+	})
+}
+
 // DirectoryWebDAV exposes the provided filesystem directory via WebDAV on a random port on localhost
 // and returns a controller.
 func DirectoryWebDAV(ctx context.Context, entry fs.Directory) (Controller, error) {
@@ -40,11 +57,11 @@ func DirectoryWebDAV(ctx context.Context, entry fs.Directory) (Controller, error
 		logger = webdavServerLogger
 	}
 
-	mux.Handle("/", &webdav.Handler{
+	mux.Handle("/", limitPropfindDepth(&webdav.Handler{
 		FileSystem: webdavmount.WebDAVFS(entry),
 		LockSystem: webdav.NewMemLS(),
 		Logger:     logger,
-	})
+	}))
 
 	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
