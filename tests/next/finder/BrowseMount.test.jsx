@@ -58,6 +58,9 @@ function serve() {
     return Promise.reject(Object.assign(new Error("unknown " + url), { response: { status: 404 } }));
   });
   axios.post.mockReset().mockImplementation((url, body) => {
+    if (/\/open$/.test(url)) {
+      return Promise.resolve({ data: {} });
+    }
     const m = url.match(/^\/api\/v1\/repos\/(r\d)\/mounts$/);
     if (m) {
       mounts[m[1]].push({ root: body.root, path: "/Volumes/kopia/" + body.root });
@@ -132,9 +135,14 @@ describe("Snapshots page: Browse and Mount", () => {
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/r1/mounts", { root: "k2" }));
 
     const table = await screen.findByRole("table", { name: "mounted snapshots" });
-    await waitFor(() => expect(within(table).getByText("/Volumes/kopia/k2")).toBeInTheDocument());
+    await waitFor(() => expect(within(table).getByText("View snapshot")).toBeInTheDocument());
+    expect(within(table).queryByText("/Volumes/kopia/k2")).not.toBeInTheDocument();
     // the row says which source and target it is
     expect(within(table).getByText("NAS")).toBeInTheDocument();
+
+    // View snapshot opens it in the file manager, through the server
+    fireEvent.click(within(table).getByText("View snapshot"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/r1/mounts/k2/open", {}));
 
     fireEvent.click(within(table).getByText("Unmount"));
     await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/repos/r1/mounts/k2"));

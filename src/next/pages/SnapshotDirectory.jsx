@@ -10,6 +10,7 @@ import {
   loadMount,
   loadSnapshotTask,
   mountDirectory,
+  openMount,
   repoOf,
   unmountDirectory,
   browseUrl,
@@ -31,7 +32,6 @@ import {
   NoticeBar,
   Page,
   SizeText,
-  TextInput,
   Toolbar,
 } from "../ui";
 
@@ -225,11 +225,11 @@ export function SnapshotDirectory() {
           )}
         </Toolbar.Group>
         {mounted && (
-          <Toolbar.Group label="Mounted at" grow>
-            <TextInput size="sm" readOnly aria-label="Mounted path" className="mounted-path" value={mounted} />
+          <Toolbar.Group label="Mounted" grow>
             <MountButtons
               path={mounted}
               busy={busy}
+              onView={() => run(() => openMount(oid, repoID), { fail: "Not opened" })}
               onUnmount={() => change(() => unmountDirectory(oid, repoID), "Not unmounted")}
             />
           </Toolbar.Group>

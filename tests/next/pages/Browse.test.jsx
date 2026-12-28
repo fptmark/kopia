@@ -203,13 +203,16 @@ describe("SnapshotDirectory", () => {
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/mounts", { root: "kroot" }));
   });
 
-  it("shows an existing mount and unmounts it", async () => {
+  it("shows an existing mount, opens it in the file manager and unmounts it", async () => {
     axios.get.mockImplementation((url) =>
       Promise.resolve({ data: url.startsWith("/api/v1/mounts/") ? { path: "/Volumes/kopia" } : { entries } }),
     );
     axios.delete.mockResolvedValue({ data: {} });
     renderBrowse();
-    await waitFor(() => expect(screen.getByLabelText("Mounted path")).toHaveValue("/Volumes/kopia"));
+    axios.post.mockResolvedValue({ data: {} });
+    await waitFor(() => expect(screen.getByText("View snapshot")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("View snapshot"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/mounts/kroot/open", {}));
     fireEvent.click(screen.getByText("Unmount"));
     await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/mounts/kroot"));
   });

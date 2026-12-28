@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import Button from "react-bootstrap/Button";
-import { loadMountedSnapshots, mountDirectory, unmountDirectory } from "../browse";
+import { loadMountedSnapshots, mountDirectory, openMount, unmountDirectory } from "../browse";
 import { formatDateTime } from "../format";
 import { useAction, useLoad, useNotice } from "../hooks";
-import { Chip, DataTable, DateTimeText, Field, Loaded, Muted, NoticeBar, PathText, Select, SourceChip } from "../ui";
+import { Chip, DataTable, DateTimeText, Field, Loaded, Muted, NoticeBar, Select, SourceChip } from "../ui";
 import { MountButtons } from "./MountButtons";
 import { resolveChoice, SnapshotPicker, useSnapshotList } from "./SnapshotPicker";
 
@@ -38,7 +38,6 @@ export function MountTab({ scopes, choice, onChoice }) {
       accessor: (m) => m.snapshot?.startTime ?? "",
       cell: (m) => (m.snapshot ? <DateTimeText value={m.snapshot.startTime} /> : <Muted />),
     },
-    { id: "path", header: "Mounted at", cell: (m) => <PathText>{m.path}</PathText> },
     {
       id: "actions",
       header: "",
@@ -49,6 +48,7 @@ export function MountTab({ scopes, choice, onChoice }) {
           <MountButtons
             path={m.path}
             busy={busy}
+            onView={() => run(() => openMount(m.root, m.repoId), { fail: "Not opened" })}
             onUnmount={() =>
               run(() => unmountDirectory(m.root, m.repoId), {
                 ok: "Unmounted.",

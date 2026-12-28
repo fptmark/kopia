@@ -28,6 +28,8 @@ export const loadMount = (oid, repoID) =>
   );
 export const mountDirectory = (oid, repoID) =>
   api.post(repoPath(repoID, "/api/v1/mounts"), { root: oid }).then((r) => r.data);
+/** Shows a mounted snapshot in the file manager (Finder, Explorer, ...) of the machine Kopia runs on. */
+export const openMount = (oid, repoID) => api.post(repoPath(repoID, "/api/v1/mounts/" + oid + "/open"), {});
 export const unmountDirectory = (oid, repoID) => api.delete(repoPath(repoID, "/api/v1/mounts/" + oid));
 /** What one target has mounted: [{path, root}]. */
 export const loadMounts = (repoID) => api.get(repoPath(repoID, "/api/v1/mounts")).then((r) => r.data.items ?? []);

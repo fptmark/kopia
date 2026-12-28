@@ -59,12 +59,13 @@ export function trailAfter(current, entry, navType, fallback = []) {
   return [...current, entry];
 }
 
-/** What identifies a page: its path and query, except the section or tab shown on it. */
+/** What identifies a page: its path and query, except the section, tab or view shown on it. */
 export function pageKey(to) {
   const [path, query = ""] = to.split("?");
   const q = new URLSearchParams(query);
   q.delete("section");
   q.delete("tab");
+  q.delete("view");
   q.sort();
   const rest = q.toString();
   return rest ? path + "?" + rest : path;
