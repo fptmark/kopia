@@ -153,11 +153,11 @@ function actionFor(check, { onRun }) {
     case "Snapshots finish without error":
       return check.sources?.length === 1
         ? { label: "Snapshot now", run: () => startSnapshot(check.sources[0], check.repoID) }
-        : { label: "View sources", to: "/snapshots" };
+        : { label: "View sources", to: "/sources" };
     case "Snapshots skip no unexpected files":
       return check.sources?.length === 1
         ? { label: "Review files", to: historyUrl(check.sources[0], check.repoID) }
-        : { label: "View sources", to: "/snapshots" };
+        : { label: "View sources", to: "/sources" };
     default:
       return { label: "Run full check", run: onRun };
   }

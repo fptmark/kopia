@@ -689,7 +689,7 @@ export function Repository() {
     repoDescription: "",
     repositoryUpdated: (connected) => {
       shell.refreshRepo();
-      window.location.replace(connected ? "/snapshots" : "/repo");
+      window.location.replace(connected ? "/sources" : "/repo");
     },
     repositoryDescriptionUpdated: () => shell.refreshRepo(),
   };

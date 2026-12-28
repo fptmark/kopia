@@ -60,7 +60,7 @@ export function Spec() {
     <Page
       title="Components"
       subtitle="Everything the pages are built from"
-      back="/snapshots"
+      back="/sources"
       actions={
         <>
           <Button variant="secondary">Secondary</Button>

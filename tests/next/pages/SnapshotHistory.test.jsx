@@ -178,7 +178,7 @@ describe("SnapshotHistory", () => {
     fireEvent.click(screen.getByLabelText("Also remove this folder and its policy."));
     fireEvent.click(screen.getByTestId("confirm"));
     await waitFor(() => expect(changes()[0]?.[1].deleteSourceAndPolicy).toBe(true));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/snapshots"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/sources"));
   });
 
   it("edits a note and removes a pin", async () => {

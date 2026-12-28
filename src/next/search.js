@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { browseUrl, objectUrl } from "./browse";
 import { POLL, useLoad } from "./hooks";
+import { loadRepos, repoLabel } from "./repos";
 import { repoPath } from "./repository";
 import { sourcePathFromString } from "./snapshots";
 
@@ -90,6 +91,21 @@ export const loadSearchRange = (repoID) => api.get(repoPath(repoID, "/api/v1/sea
 export const startSearch = (body, repoID) => api.post(repoPath(repoID, "/api/v1/search"), body).then((r) => r.data);
 export const loadSearch = (id) => api.get("/api/v1/search/" + id).then((r) => r.data);
 export const cancelSearch = (id) => api.delete("/api/v1/search/" + id);
+
+/** Every connected target's own range of snapshots, [{repoId, name, range}]: what Search, Browse and Mount choose from. */
+export const loadScopeTargets = () =>
+  loadRepos().then((repos) =>
+    Promise.all(
+      repos
+        .filter((r) => r.connected !== false)
+        .map((r) =>
+          loadSearchRange(r.id).then(
+            (range) => ({ repoId: r.id, name: repoLabel(r), range }),
+            () => ({ repoId: r.id, name: repoLabel(r), range: null }),
+          ),
+        ),
+    ),
+  );
 
 /** The key one source on one target is selected under. */
 export const scopeKey = (source, repoId) => source + "|" + repoId;

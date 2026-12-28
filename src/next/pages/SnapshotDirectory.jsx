@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { copyText } from "../format";
 import Button from "react-bootstrap/Button";
 import { Link, useLocation, useParams } from "react-router";
 import {
@@ -17,6 +16,7 @@ import {
   useSnapshotDiff,
 } from "../browse";
 import { useAction, useLoad, useNotice } from "../hooks";
+import { MountButtons } from "../finder/MountButtons";
 import { loadRulesStatus } from "../rules";
 import {
   CountText,
@@ -117,8 +117,6 @@ export function SnapshotDirectory() {
   const rulesStatus = useDirRulesStatus(source?.path, location.state, entries);
 
   const change = (action, failure) => run(action, { fail: failure, then: mount.reload });
-
-  const copy = () => copyText(mount.data.path);
 
   const columns = [
     {
@@ -229,22 +227,11 @@ export function SnapshotDirectory() {
         {mounted && (
           <Toolbar.Group label="Mounted at" grow>
             <TextInput size="sm" readOnly aria-label="Mounted path" className="mounted-path" value={mounted} />
-            <Button size="sm" variant="secondary" onClick={copy} data-testid="copy-path-button">
-              Copy
-            </Button>
-            {window.kopiaUI && (
-              <Button size="sm" variant="secondary" onClick={() => window.kopiaUI.browseDirectory(mounted)}>
-                Open
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => change(() => unmountDirectory(oid, repoID), "Not unmounted")}
-            >
-              Unmount
-            </Button>
+            <MountButtons
+              path={mounted}
+              busy={busy}
+              onUnmount={() => change(() => unmountDirectory(oid, repoID), "Not unmounted")}
+            />
           </Toolbar.Group>
         )}
       </Toolbar>

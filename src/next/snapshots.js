@@ -81,6 +81,18 @@ export function sourceString(source) {
   return ownerName(source) + ":" + source.path;
 }
 
+/** A source string (user@host:/path) back into {userName, host, path}. */
+export function parseSourceString(s) {
+  const i = s.indexOf(":");
+  const owner = i < 0 ? "" : s.slice(0, i);
+  const at = owner.lastIndexOf("@");
+  return {
+    userName: owner.slice(0, at < 0 ? 0 : at),
+    host: at < 0 ? owner : owner.slice(at + 1),
+    path: i < 0 ? s : s.slice(i + 1),
+  };
+}
+
 /** The path out of a source string the server already wrote as user@host:/path (the inverse of sourceString,
  * for the few places -- a failing verification -- that get the string instead of {userName, host, path}). */
 export function sourcePathFromString(s) {

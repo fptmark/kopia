@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
 import { RouterProvider, createMemoryRouter } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
-import { Files } from "../../../src/next/pages/Files";
+import { Snapshots } from "../../../src/next/pages/Snapshots";
 import {
   allScopeKeys,
   availableRanges,
@@ -82,7 +82,7 @@ const searching = (...repoIds) =>
   sessionStorage.setItem("nextSearches", JSON.stringify(repoIds.map((repoId) => ({ repoId, id: "s-" + repoId }))));
 
 const renderPage = () => {
-  const router = createMemoryRouter([{ path: "*", element: <Files /> }]);
+  const router = createMemoryRouter([{ path: "*", element: <Snapshots /> }]);
   return render(
     <UIPreferencesContext.Provider value={{ pageSize: 25, bytesStringBase2: false }}>
       <RouterProvider router={router} />
@@ -92,7 +92,7 @@ const renderPage = () => {
 
 const chips = () => screen.getAllByTestId("scope-chip");
 
-describe("Files page", () => {
+describe("Snapshots page: Search", () => {
   beforeEach(() => {
     sessionStorage.clear();
     serve();

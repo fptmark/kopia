@@ -10,11 +10,11 @@ import { TaskStatus } from "./tasks";
 import { HealthBanner } from "./ui";
 import { UIPreferenceProvider, UIPreferencesContext } from "../contexts/UIPreferencesContext";
 import { Spec } from "./pages/Spec";
+import { Sources } from "./pages/Sources";
 import { Snapshots } from "./pages/Snapshots";
 import { SnapshotHistory } from "./pages/SnapshotHistory";
 import { SnapshotDiff } from "./pages/SnapshotDiff";
 import { About } from "./pages/About";
-import { Files } from "./pages/Files";
 import { Preferences } from "./pages/Preferences";
 import { Repository } from "./pages/Repository";
 import { Policies } from "./pages/Policies";
@@ -29,8 +29,8 @@ import { TaskSnapshot } from "./pages/TaskSnapshot";
 setupApi();
 
 const TABS = [
-  { to: "/snapshots", label: "Sources", needsRepo: true },
-  { to: "/files", label: "Files", needsRepo: true },
+  { to: "/sources", label: "Sources", needsRepo: true },
+  { to: "/snapshots", label: "Snapshots", needsRepo: true },
   { to: "/policies", label: "Policies", needsRepo: true },
   { to: "/tasks", label: "Tasks", needsRepo: true },
   { to: "/repo", label: "Targets" },
@@ -103,7 +103,7 @@ function Shell() {
       <div className="nx" data-bs-theme={bsTheme(theme)}>
         <nav className="nx-nav" aria-label="Main">
           <div className="nx-nav-inner">
-            <Link className="nx-brand" to="/snapshots">
+            <Link className="nx-brand" to="/sources">
               <img src="/kopia-flat.svg" alt="Kopia" />
             </Link>
             <div>
@@ -141,12 +141,12 @@ const router = createBrowserRouter([
     element: <Shell />,
     children: [
       { path: "spec", element: <Spec /> },
+      { path: "sources", element: <Sources /> },
       { path: "snapshots", element: <Snapshots /> },
       { path: "snapshots/single-source", element: <SnapshotHistory /> },
       { path: "snapshots/diff", element: <SnapshotDiff /> },
       // Backup Rules now live in each policy's and template's Rules tab
       { path: "exclusions", element: <Navigate to="/policies" replace /> },
-      { path: "files", element: <Files /> },
       { path: "preferences", element: <Preferences /> },
       { path: "about", element: <About /> },
       { path: "repo", element: <Repository /> },
@@ -158,7 +158,7 @@ const router = createBrowserRouter([
       { path: "tasks", element: <Tasks /> },
       { path: "tasks/:tid", element: <Task /> },
       { path: "snapshots/of-task/:tid", element: <TaskSnapshot /> },
-      { path: "/", element: <Navigate to="/snapshots" replace /> },
+      { path: "/", element: <Navigate to="/sources" replace /> },
       { path: "*", element: <div className="nx-empty">Not built yet.</div> },
     ],
   },

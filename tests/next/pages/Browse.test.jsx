@@ -179,7 +179,7 @@ describe("SnapshotDirectory", () => {
       },
     });
     await waitFor(() => expect(screen.getAllByRole("link", { name: "/Users/me" })).toHaveLength(2));
-    expect(screen.getByRole("link", { name: "Sources" })).toHaveAttribute("href", "/snapshots");
+    expect(screen.getByRole("link", { name: "Sources" })).toHaveAttribute("href", "/sources");
     expect(screen.getAllByRole("link", { name: "/Users/me" })[0].getAttribute("href")).toMatch(
       /^\/snapshots\/single-source\?/,
     );

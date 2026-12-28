@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
 import { RouterProvider, createMemoryRouter, useLocation } from "react-router";
 import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext";
-import { Snapshots } from "../../../src/next/pages/Snapshots";
+import { Sources } from "../../../src/next/pages/Sources";
 import { sizeJump, uploadProgress } from "../../../src/next/snapshots";
 
 vi.mock("axios");
@@ -43,7 +43,7 @@ const sources = (over = {}) => ({
 });
 
 const renderPage = (prefs = {}) => {
-  const router = createMemoryRouter([{ path: "*", element: <Snapshots /> }]);
+  const router = createMemoryRouter([{ path: "*", element: <Sources /> }]);
   return render(
     <UIPreferencesContext.Provider
       value={{ pageSize: 25, bytesStringBase2: false, setDefaultSnapshotViewAll: vi.fn(), ...prefs }}
@@ -63,7 +63,7 @@ function LocationProbe() {
 const renderWithHistoryRoute = (prefs = {}) => {
   const router = createMemoryRouter(
     [
-      { path: "/snapshots", element: <Snapshots /> },
+      { path: "/snapshots", element: <Sources /> },
       { path: "/snapshots/single-source", element: <LocationProbe /> },
     ],
     { initialEntries: ["/snapshots"] },
@@ -85,7 +85,7 @@ const expand = async (path) => {
   await waitFor(() => expect(screen.getAllByTestId("repo-status-row").length).toBeGreaterThan(0));
 };
 
-describe("Snapshots page", () => {
+describe("Sources page", () => {
   beforeEach(() => {
     axios.get.mockReset().mockResolvedValue({ data: sources() });
     axios.post.mockReset().mockResolvedValue({ data: {} });

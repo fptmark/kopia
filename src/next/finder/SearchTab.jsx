@@ -8,7 +8,6 @@ import {
   cancelSearch,
   dateInputValue,
   hitLinks,
-  loadSearchRange,
   resultRows,
   scopeKey,
   searchPlan,
@@ -18,8 +17,7 @@ import {
   startSearch,
   useSearches,
 } from "../search";
-import { useAction, useLoad, useNotice } from "../hooks";
-import { loadRepos, repoLabel } from "../repos";
+import { useAction, useNotice } from "../hooks";
 import { loadRulesStatus } from "../rules";
 import { sourcePathFromString } from "../snapshots";
 import {
@@ -35,7 +33,6 @@ import {
   Muted,
   Notice,
   NoticeBar,
-  Page,
   Panel,
   PathText,
   Select,
@@ -207,7 +204,8 @@ function Scopes({ scopes, selected, onToggle, onToggleSource, onAll, onNone, tot
   );
 }
 
-export function Files() {
+/** Finds files by name in the chosen snapshots. targets is the load of loadScopeTargets, shared with Browse and Mount. */
+export function SearchTab({ targets }) {
   const saved = useRef(savedForm()).current;
   const [pattern, setPattern] = useState(saved.pattern || "");
   const [range, setRange] = useState(saved.range || "30");
@@ -222,23 +220,6 @@ export function Files() {
   const notice = useNotice();
   const { busy: starting, run } = useAction(notice);
 
-  // every connected target's own snapshots: a search runs on one target at a time
-  const targets = useLoad(
-    () =>
-      loadRepos().then((repos) =>
-        Promise.all(
-          repos
-            .filter((r) => r.connected !== false)
-            .map((r) =>
-              loadSearchRange(r.id).then(
-                (range) => ({ repoId: r.id, name: repoLabel(r), range }),
-                () => ({ repoId: r.id, name: repoLabel(r), range: null }),
-              ),
-            ),
-        ),
-      ),
-    [],
-  );
   const scopes = useMemo(() => searchScopes(targets.data ?? []), [targets.data]);
   const allKeys = useMemo(() => allScopeKeys(scopes), [scopes]);
   const selected = useMemo(() => new Set(allKeys.filter((k) => !off.has(k))), [allKeys, off]);
@@ -487,7 +468,7 @@ export function Files() {
   ];
 
   return (
-    <Page title="Files">
+    <div className="nx-stack">
       <form onSubmit={start} data-testid="search-form" className="nx-row-stack">
         <Panel title="Find files">
           <Field label="File or folder name">
@@ -678,6 +659,6 @@ export function Files() {
           )}
         </>
       )}
-    </Page>
+    </div>
   );
 }

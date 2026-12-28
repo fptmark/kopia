@@ -147,7 +147,7 @@ export function SnapshotDiff() {
     <Page
       title="Compare snapshots"
       trail={[
-        { label: "Sources", to: "/snapshots" },
+        { label: "Sources", to: "/sources" },
         ...(state.data ? [{ label: state.data.source.path, to: historyUrl(state.data.source) }] : []),
       ]}
       subtitle={

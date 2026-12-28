@@ -1,7 +1,7 @@
 import { api } from "./api";
 import { formatDateTime } from "./format";
 import { useLoad } from "./hooks";
-import { historyUrl, loadDiff, loadHistory, newestFirst } from "./snapshots";
+import { historyUrl, loadDiff, loadHistory, newestFirst, parseSourceString } from "./snapshots";
 import { repoPath } from "./repository";
 
 /**
@@ -29,6 +29,41 @@ export const loadMount = (oid, repoID) =>
 export const mountDirectory = (oid, repoID) =>
   api.post(repoPath(repoID, "/api/v1/mounts"), { root: oid }).then((r) => r.data);
 export const unmountDirectory = (oid, repoID) => api.delete(repoPath(repoID, "/api/v1/mounts/" + oid));
+/** What one target has mounted: [{path, root}]. */
+export const loadMounts = (repoID) => api.get(repoPath(repoID, "/api/v1/mounts")).then((r) => r.data.items ?? []);
+
+/**
+ * Every snapshot mounted on any target, with the source and snapshot each is of. scopes is searchScopes' list (the
+ * server only knows a mount by its root folder, so the snapshot is found among the histories of what the target has).
+ * Returns [{repoId, target, root, path, source, snapshot}], where source and snapshot are absent when not found.
+ */
+export async function loadMountedSnapshots(scopes) {
+  const targets = new Map();
+  for (const s of scopes) {
+    for (const t of s.targets) {
+      targets.set(t.repoId, t.name);
+    }
+  }
+  const out = [];
+  for (const [repoId, target] of targets) {
+    const mounts = await loadMounts(repoId).catch(() => []);
+    for (const m of mounts) {
+      let found = null;
+      for (const s of scopes.filter((x) => x.targets.some((t) => t.repoId === repoId))) {
+        const source = parseSourceString(s.source);
+        const { snapshots } = await loadHistory(source, true, repoId).catch(() => ({ snapshots: [] }));
+        const snapshot = (snapshots ?? []).find((x) => x.rootID === m.root);
+        if (snapshot) {
+          found = { source, snapshot };
+          break;
+        }
+      }
+      out.push({ repoId, target, root: m.root, path: m.path, ...found });
+    }
+  }
+  return out;
+}
+
 export const loadSnapshotTask = (snapshotId, repoID) =>
   api.get(repoPath(repoID, "/api/v1/snapshots/task"), { params: { snapshotId } }).then((r) => r.data.taskId);
 
@@ -61,7 +96,7 @@ export function useSnapshotDiff(snapshot, repoID) {
 
 export const startRestore = (req, repoID) => api.post(repoPath(repoID, "/api/v1/restore"), req).then((r) => r.data);
 
-const SNAPSHOTS = { label: "Sources", to: "/snapshots" };
+const SNAPSHOTS = { label: "Sources", to: "/sources" };
 
 /**
  * The breadcrumbs for a page inside a snapshot: Sources, the source (its history), then each folder opened on the

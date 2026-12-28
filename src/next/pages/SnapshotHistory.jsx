@@ -133,7 +133,7 @@ export function SnapshotHistory() {
           !alsoSource &&
           `Deleted ${chosen.length} ${chosen.length === 1 ? "snapshot" : "snapshots"}. The space is freed when maintenance next runs.`,
         fail: "Not deleted",
-        then: () => (alsoSource ? navigate("/snapshots") : afterChange()),
+        then: () => (alsoSource ? navigate("/sources") : afterChange()),
       },
     ).then(() => setConfirmDelete(false));
 
@@ -319,7 +319,7 @@ export function SnapshotHistory() {
   );
 
   return (
-    <Page trail={[{ label: "Sources", to: "/snapshots" }, { label: source.path }]}>
+    <Page trail={[{ label: "Sources", to: "/sources" }, { label: source.path }]}>
       <NoticeBar notice={notice} />
       <Loaded state={state}>
         {(d) => (
