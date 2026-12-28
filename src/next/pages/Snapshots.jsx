@@ -25,7 +25,7 @@ export function Snapshots() {
   const [choice, setChoice] = useState({});
 
   return (
-    <Page title="Snapshots" subtitle="Find what was backed up, browse it, or restore it.">
+    <Page title="Snapshots" subtitle="Search for files/dirs or browse/restore a snapshot">
       <TabNav tabs={TABS} active={view} onChange={(id) => setParams({ view: id }, { replace: true })} />
       {view === "search" ? (
         <SearchTab targets={targets} />
