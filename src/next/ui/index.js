@@ -14,6 +14,7 @@ export {
   SizeText,
   CountText,
   DateTimeText,
+  MiddleText,
   PathText,
 } from "./Cells";
 export { NoTarget } from "./NoTarget";

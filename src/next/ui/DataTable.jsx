@@ -60,7 +60,8 @@ function Pager({ index, pageCount, setPageIndex }) {
  * The one table of the UI: sorting by clicking a header, paging, optional row selection with a header
  * checkbox for the current page, and an empty message.
  *
- * columns: [{ id, header, accessor?, cell?, sortable?, align?: "end" | "center", width?, sortFn? }]
+ * columns: [{ id, header, accessor?, cell?, sortable?, align?: "end" | "center", width?, className?, sortFn? }]
+ *   className is added to the column's header and cells (e.g. "nx-elastic": the column that takes the room the others leave)
  *   accessor(row) gives the value that is sorted and passed to cell(row, value); without it the column
  *   is not sortable. A row whose accessor gives undefined (a cell showing "—") sorts after the others
  *   in both directions. cell defaults to showing the value.
@@ -68,6 +69,7 @@ function Pager({ index, pageCount, setPageIndex }) {
  * initialSort: { id, desc }
  * interactive: true on a column keeps clicks in its cells from reaching the row's own onClick (buttons, links).
  * paged: false shows every row at once with no footer (a short list, or one whose order is its meaning).
+ * tight: less space between the columns, for a table with many that must fit on one line (use with oneLine).
  * compact: tighter rows, for a table inside a panel. indent: set in from the left, for a table nested under a row.
  * rowProps(row): extra props for that row's <tr> (className, onClick, data-testid, ...).
  * rowDetail(row): a node shown in a full-width row under that row, or nothing.
@@ -83,6 +85,7 @@ export function DataTable({
   footer = true,
   label = "table",
   oneLine = false,
+  tight = false,
   head = true,
   paged = true,
   compact = false,
@@ -208,6 +211,7 @@ export function DataTable({
             (compact ? " nx-table-compact" : "") +
             (indent ? " nx-table-indent" : "") +
             (oneLine ? " nx-one-line" : "") +
+            (tight ? " nx-table-tight" : "") +
             (widths ? " fixed" : "")
           }
           aria-label={label}
@@ -246,7 +250,7 @@ export function DataTable({
                 return (
                   <th
                     key={h.id}
-                    className={(canSort ? "sortable " : "") + (c.align ?? "")}
+                    className={[canSort && "sortable", c.align, c.className].filter(Boolean).join(" ")}
                     style={c.width ? { width: c.width } : undefined}
                     aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
                     onClick={canSort ? h.column.getToggleSortingHandler() : undefined}
@@ -290,7 +294,7 @@ export function DataTable({
                       return (
                         <td
                           key={cell.id}
-                          className={c.align}
+                          className={[c.align, c.className].filter(Boolean).join(" ") || undefined}
                           onClick={c.interactive ? (e) => e.stopPropagation() : undefined}
                         >
                           {c.cell ? c.cell(row.original, value) : (value ?? "")}

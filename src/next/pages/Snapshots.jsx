@@ -21,8 +21,20 @@ export function Snapshots() {
   // what each target has, loaded once for all the tabs
   const targets = useLoad(loadScopeTargets, []);
   const scopes = useMemo(() => searchScopes(targets.data ?? []), [targets.data]);
+  // a link into Browse (a search hit's "Browse snap") names the snapshot: source, Target and snapshot id
+  const linked = params.get("snapshot")
+    ? { source: params.get("source"), repoId: params.get("repo"), snapshot: params.get("snapshot") }
+    : null;
+  const linkKey = linked ? [linked.source, linked.repoId, linked.snapshot].join("\u0000") : "";
   // the source and target stay chosen when you move between Search and Browse
-  const [choice, setChoice] = useState({});
+  const [choice, setChoice] = useState(linked ? { source: linked.source, repoId: linked.repoId } : {});
+  const [seenLink, setSeenLink] = useState(linkKey);
+  if (seenLink !== linkKey) {
+    setSeenLink(linkKey);
+    if (linked) {
+      setChoice({ source: linked.source, repoId: linked.repoId });
+    }
+  }
 
   return (
     <Page title="Snapshots" subtitle="Search for files/dirs or browse/restore a snapshot">
@@ -30,7 +42,17 @@ export function Snapshots() {
       {view === "search" ? (
         <SearchTab targets={targets} />
       ) : (
-        <Loaded state={targets}>{() => <BrowseTab scopes={scopes} choice={choice} onChoice={setChoice} />}</Loaded>
+        <Loaded state={targets}>
+          {() => (
+            <BrowseTab
+              key={linkKey}
+              scopes={scopes}
+              choice={choice}
+              snapshotId={linked?.snapshot}
+              onChoice={setChoice}
+            />
+          )}
+        </Loaded>
       )}
     </Page>
   );

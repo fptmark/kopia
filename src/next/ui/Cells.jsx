@@ -136,6 +136,23 @@ export function DateTimeText({ value, ago = false, long = false, ...rest }) {
 }
 
 /** A file path or pattern, in the code font. wrap lets a long path break after a "/", for a table cell that must shrink. */
+/**
+ * One line of text that is cut in the middle ("annual-rep…nal.xlsx") when it does not fit, keeping its last `tail`
+ * characters (a file's extension; a path's last folders). The whole text is the hover text and is still what gets
+ * copied. Give it a width to fit in (a cell, or max-width): on its own it takes what it needs.
+ */
+export function MiddleText({ text, tail = 12, className = "", ...rest }) {
+  // a short name still keeps its end (the extension) when it is squeezed: never more than the back half
+  const keep = Math.min(tail, Math.floor(text.length / 2));
+  const cut = text.length - keep;
+  return (
+    <span className={"nx-mid " + className} title={text} {...rest}>
+      <span className="nx-mid-head">{text.slice(0, cut)}</span>
+      {keep > 0 && <span className="nx-mid-tail">{text.slice(cut)}</span>}
+    </span>
+  );
+}
+
 export function PathText({ children, dir = false, wrap = false, ...rest }) {
   const text =
     wrap && typeof children === "string"

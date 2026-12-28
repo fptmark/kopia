@@ -30,6 +30,7 @@ import {
   Field,
   FromLink,
   HandlingBadge,
+  MiddleText,
   Muted,
   Notice,
   NoticeBar,
@@ -355,6 +356,7 @@ export function SearchTab({ targets }) {
     {
       id: "name",
       header: "Name",
+      className: "nx-elastic",
       cell: (it) => {
         if (it.kind === "child") {
           return <span className="nx-hit-name nx-muted">{"↳"}</span>;
@@ -362,16 +364,14 @@ export function SearchTab({ targets }) {
         const { row } = it;
         const source = sourcePathFromString(row.source);
         return (
-          <span className="nx-hit-name" data-testid="result-path" title={row.path}>
+          <span className="nx-hit-name" data-testid="result-path">
             <span className="nx-hit-twisty" aria-hidden="true">
               {it.kind === "parent" ? (isOpen(row.key) ? "▾" : "▸") : ""}
             </span>
-            <span>
-              <PathText dir={row.isDir} wrap>
-                {row.name}
-              </PathText>
-              <div className="nx-muted small">
-                <PathText wrap>{row.dir}</PathText>{" "}
+            <span className="nx-hit-text">
+              <MiddleText className="nx-path" text={row.isDir ? row.name + "/" : row.name} />
+              <div className="nx-muted small nx-hit-sub">
+                <MiddleText className="nx-path" text={row.dir} tail={32} />
                 <HandlingBadge
                   source={source}
                   path={row.path}
@@ -440,11 +440,35 @@ export function SearchTab({ targets }) {
         }
         const l = hitLinks(it.row, it.hit);
         const state = { label: it.row.name };
+        // what each button acts on: the snapshot the hit was found in, or the hit itself (a file or a folder)
+        const what = it.row.isDir ? "dir" : "file";
+        const where = repoNames[it.hit.repoId] ?? it.hit.repoId;
         return (
           <span className="nx-hit-actions">
+            {l.snapshot && (
+              <Button
+                as={FromLink}
+                size="sm"
+                variant="secondary"
+                className="nx-hit-snap"
+                to={l.snapshot}
+                title={"Browse the snapshot of " + formatDateTime(it.hit.startTime) + " on " + where}
+                data-testid="browse-snapshot"
+              >
+                Browse snap
+              </Button>
+            )}
             {l.browse ? (
-              <Button as={FromLink} size="sm" variant="secondary" to={l.browse} state={state} data-testid="view-result">
-                Browse
+              <Button
+                as={FromLink}
+                size="sm"
+                variant="secondary"
+                to={l.browse}
+                state={state}
+                title={"View " + what}
+                data-testid="view-result"
+              >
+                View
               </Button>
             ) : (
               <Button
@@ -453,12 +477,21 @@ export function SearchTab({ targets }) {
                 href={l.view}
                 target="_blank"
                 rel="noreferrer"
+                title={"View " + what}
                 data-testid="view-result"
               >
                 View
               </Button>
             )}
-            <Button as={FromLink} size="sm" variant="primary" to={l.restore} state={state} data-testid="restore-result">
+            <Button
+              as={FromLink}
+              size="sm"
+              variant="primary"
+              to={l.restore}
+              state={state}
+              title={"Restore " + what}
+              data-testid="restore-result"
+            >
               Restore
             </Button>
           </span>
@@ -624,6 +657,8 @@ export function SearchTab({ targets }) {
         <>
           <DataTable
             label="search results"
+            oneLine
+            tight
             data={items}
             columns={columns}
             getRowId={(it) => it.id}

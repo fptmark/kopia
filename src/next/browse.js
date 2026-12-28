@@ -13,6 +13,18 @@ export const repoOf = (search) => new URLSearchParams(search).get("repo") || und
 /** Every Target an address names (?repo=a&repo=b), once each. */
 export const reposOf = (search) => [...new Set(new URLSearchParams(search).getAll("repo").filter(Boolean))];
 
+/**
+ * The Snapshots page's Browse tab with one snapshot chosen: its source ("user@host:/path", as search results and the
+ * pickers name it), the Target it is on, and the snapshot's id.
+ */
+export const browseSnapshotUrl = (source, repoID, snapshotID) =>
+  "/snapshots?view=browse&source=" +
+  encodeURIComponent(source) +
+  "&repo=" +
+  encodeURIComponent(repoID) +
+  "&snapshot=" +
+  encodeURIComponent(snapshotID);
+
 /** The address of a folder of a snapshot (suffix "/restore" for its restore page), on the given Target. */
 export const browseUrl = (oid, repoID, suffix = "") =>
   "/snapshots/dir/" + oid + suffix + (repoID ? "?repo=" + encodeURIComponent(repoID) : "");

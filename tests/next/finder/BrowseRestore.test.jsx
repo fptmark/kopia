@@ -76,13 +76,13 @@ function serve() {
   });
 }
 
-const renderAt = (view) => {
+const renderAt = (view, query = "") => {
   const router = createMemoryRouter(
     [
       { path: "/snapshots/dir/:oid/restore", element: <SnapshotRestore /> },
       { path: "*", element: <Snapshots /> },
     ],
-    { initialEntries: ["/snapshots?view=" + view] },
+    { initialEntries: ["/snapshots?view=" + view + query] },
   );
   return render(
     <UIPreferencesContext.Provider value={{ pageSize: 25, bytesStringBase2: false }}>
@@ -115,6 +115,22 @@ describe("Snapshots page: Browse and Restore", () => {
     fireEvent.click(screen.getByTestId("tab-browse"));
     await waitFor(() => expect(screen.getByLabelText("Source")).toBeInTheDocument());
     expect(screen.queryByTestId("tab-restore")).not.toBeInTheDocument();
+  });
+
+  it("opens Browse on the snapshot a link names, on its source and target", async () => {
+    renderAt("browse", "&source=" + encodeURIComponent("me@box:/a") + "&repo=r2&snapshot=s4");
+    await waitFor(() => expect(screen.getByLabelText("Snapshot")).toHaveValue("s4"));
+    expect(screen.getByLabelText("Source")).toHaveValue("me@box:/a");
+    expect(screen.getByLabelText("Target")).toHaveValue("r2");
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/r2/objects/k4", { params: { source: "/a" } }),
+    );
+  });
+
+  it("says so, and shows the newest, when the snapshot a link names is gone", async () => {
+    renderAt("browse", "&source=" + encodeURIComponent("me@box:/a") + "&repo=r1&snapshot=gone");
+    await waitFor(() => expect(screen.getByLabelText("Snapshot")).toHaveValue("s2"));
+    expect(screen.getByText(/no longer there/)).toBeInTheDocument();
   });
 
   it("browse lists the newest snapshot's top-level folders, and another when it is picked", async () => {

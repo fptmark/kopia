@@ -222,6 +222,8 @@ describe("Snapshots page: Search", () => {
       expect(within(table).getByText("NAS")).toBeInTheDocument();
       expect(screen.getByText("5 kB".replace("k", "K"))).toBeInTheDocument();
       expect(screen.getByTestId("view-result")).toHaveTextContent("View");
+      expect(screen.getByTestId("view-result")).toHaveAttribute("title", "View file");
+      expect(screen.getByTestId("restore-result")).toHaveAttribute("title", "Restore file");
       expect(screen.getByTestId("view-result")).toHaveAttribute(
         "href",
         "/api/v1/repos/r1/objects/obj1?fname=report.xls",
@@ -229,12 +231,45 @@ describe("Snapshots page: Search", () => {
       expect(screen.getByTestId("restore-result")).toHaveAttribute("href", "/snapshots/dir/obj1/restore?repo=r1");
     });
 
-    it("browses a folder, not views it", async () => {
+    it("opens a found folder in the browser, and says it is a folder", async () => {
       searching("r1");
       serve({ "s-r1": finished([result({ path: "Pictures", name: "Pictures", objectId: "k9", isDir: true })]) });
       renderPage();
-      await waitFor(() => expect(screen.getByTestId("view-result")).toHaveTextContent("Browse"));
+      await waitFor(() => expect(screen.getByTestId("view-result")).toHaveTextContent("View"));
+      expect(screen.getByTestId("view-result")).toHaveAttribute("title", "View dir");
+      expect(screen.getByTestId("restore-result")).toHaveAttribute("title", "Restore dir");
       expect(screen.getByTestId("view-result")).toHaveAttribute("href", "/snapshots/dir/k9?repo=r1");
+    });
+
+    it("has a Browse snap button that opens the Browse tab on the snapshot the hit was found in", async () => {
+      searching("r1");
+      serve({ "s-r1": finished([result()]) });
+      renderPage();
+      const button = await screen.findByTestId("browse-snapshot");
+
+      expect(button).toHaveTextContent("Browse snap");
+      expect(button).toHaveAttribute("href", "/snapshots?view=browse&source=u%40h%3A%2Fa&repo=r1&snapshot=snap1");
+      expect(button.getAttribute("title")).toMatch(/^Browse the snapshot of .* on NAS$/);
+    });
+
+    it("has no Browse snap button for a hit that doesn't say which snapshot it is in", async () => {
+      searching("r1");
+      serve({ "s-r1": finished([result({ snapshots: [] })]) });
+      renderPage();
+      await screen.findByTestId("view-result");
+      expect(screen.queryByTestId("browse-snapshot")).not.toBeInTheDocument();
+    });
+
+    it("cuts a long name in the middle, keeping its end, and the whole name on hover", async () => {
+      const name = "a-very-long-name-for-the-annual-report-final.xlsx";
+      searching("r1");
+      serve({ "s-r1": finished([result({ name, path: "Documents/" + name })]) });
+      renderPage();
+      const cell = await screen.findByTestId("result-path");
+
+      const text = within(cell).getByTitle(name);
+      expect(text).toHaveTextContent(name); // still all there for copying
+      expect(text.querySelector(".nx-mid-tail")).toHaveTextContent(name.slice(-12));
     });
 
     it("folds a file in several snapshots into one row that opens to list them", async () => {
@@ -403,6 +438,7 @@ describe("search model", () => {
   it("links a hit to its own target", () => {
     const [row] = resultRows([{ repoId: "r2", results: [result({ name: "a b.txt" })] }]);
     expect(hitLinks(row, row.hits[0])).toEqual({
+      snapshot: "/snapshots?view=browse&source=u%40h%3A%2Fa&repo=r2&snapshot=snap1",
       view: "/api/v1/repos/r2/objects/obj1?fname=a%20b.txt",
       browse: null,
       restore: "/snapshots/dir/obj1/restore?repo=r2",

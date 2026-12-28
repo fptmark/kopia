@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { snapshotBrowse } from "../browse";
 import { formatDateTime } from "../format";
-import { Field, Loaded, Muted, Select } from "../ui";
+import { Field, Loaded, Muted, Notice, Select } from "../ui";
 import { FolderView } from "./FolderView";
 import { resolveChoice, SnapshotPicker, useSnapshotList } from "./SnapshotPicker";
 
@@ -10,10 +10,10 @@ import { resolveChoice, SnapshotPicker, useSnapshotList } from "./SnapshotPicker
  * A folder opens its own page, with breadcrumbs back here. Restore is the button above the list: the whole snapshot,
  * or what is ticked.
  */
-export function BrowseTab({ scopes, choice, onChoice }) {
+export function BrowseTab({ scopes, choice, onChoice, snapshotId = "" }) {
   const { source, target } = resolveChoice(scopes, choice);
   const list = useSnapshotList(source, target?.repoId);
-  const [picked, setPicked] = useState("");
+  const [picked, setPicked] = useState(snapshotId);
 
   if (!source) {
     return <Muted>There are no snapshots to browse yet.</Muted>;
@@ -24,13 +24,14 @@ export function BrowseTab({ scopes, choice, onChoice }) {
       <SnapshotPicker scopes={scopes} choice={choice} onChange={(c) => (setPicked(""), onChoice(c))} />
       <Loaded state={list}>
         {(snapshots) => {
-          const i = Math.max(
-            0,
-            snapshots.findIndex((s) => s.id === picked),
-          );
+          const found = snapshots.findIndex((s) => s.id === picked);
+          const i = Math.max(0, found);
           const snapshot = snapshots[i];
           return snapshot ? (
             <>
+              {picked && found < 0 && (
+                <Notice kind="warning">That snapshot is no longer there. Showing the newest one.</Notice>
+              )}
               <Field label="Snapshot">
                 {(id) => (
                   <Select

@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { browseUrl, objectUrl } from "./browse";
+import { browseSnapshotUrl, browseUrl, objectUrl } from "./browse";
 import { POLL, useLoad } from "./hooks";
 import { loadRepos, repoLabel } from "./repos";
 import { repoPath } from "./repository";
@@ -216,9 +216,13 @@ export function resultRows(statuses) {
   );
 }
 
-/** Where View, Browse and Restore go for one hit: a file is read from its target, a folder opens there. */
+/**
+ * Where the buttons of one hit go. view: a file is read from its target; browse: a folder opens there; restore;
+ * snapshot: the Browse tab with the snapshot the hit was found in chosen (none when the hit doesn't say which).
+ */
 export function hitLinks(row, hit) {
   return {
+    snapshot: hit.snapshotId ? browseSnapshotUrl(hit.source, hit.repoId, hit.snapshotId) : null,
     view: row.isDir ? null : objectUrl(hit.objectId, row.name, hit.repoId),
     browse: row.isDir ? browseUrl(hit.objectId, hit.repoId) : null,
     restore: browseUrl(hit.objectId, hit.repoId, "/restore"),
