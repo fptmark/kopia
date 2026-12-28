@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	stderrors "errors"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"net"
 	"net/http"
@@ -46,6 +47,7 @@ type commandServerStart struct {
 
 	serverStartRefreshInterval time.Duration
 	serverStartInsecure        bool
+	serveRepositoryClients     bool
 	serverStartMaxConcurrency  int
 
 	serverStartWithoutPassword bool
@@ -100,6 +102,7 @@ func (c *commandServerStart) setup(svc advancedAppServices, parent commandParent
 	cmd.Flag("control-api", "Start the control API").Default("true").BoolVar(&c.serverStartControlAPI)
 
 	cmd.Flag("refresh-interval", "Frequency for refreshing repository status").Default("4h").DurationVar(&c.serverStartRefreshInterval)
+	cmd.Flag("serve-repository-clients", "Serve the repository this server was started with (--config-file) to repository clients (kopia repo connect server); without it none are accepted").BoolVar(&c.serveRepositoryClients)
 	cmd.Flag("insecure", "Allow insecure configurations (do not use in production)").Hidden().BoolVar(&c.serverStartInsecure)
 	cmd.Flag("max-concurrency", "Maximum number of server goroutines").Default("0").IntVar(&c.serverStartMaxConcurrency)
 
@@ -196,7 +199,7 @@ func (c *commandServerStart) seedRepoRegistry(db *taskstore.Store) ([]taskstore.
 	}
 
 	seed := taskstore.RegisteredRepo{
-		ID:          server.LegacyRepoID,
+		ID:          uuid.NewString(),
 		DisplayName: placeholderDisplayName(c.svc.repositoryConfigFileName()),
 		ConfigFile:  c.svc.repositoryConfigFileName(),
 	}
@@ -228,7 +231,7 @@ func placeholderDisplayName(configFile string) string {
 	return name
 }
 
-func (c *commandServerStart) serverStartOptions(ctx context.Context, db *taskstore.Store, dbFile string) (*server.Options, error) {
+func (c *commandServerStart) serverStartOptions(ctx context.Context, db *taskstore.Store, dbFile string, repos []taskstore.RegisteredRepo) (*server.Options, error) {
 	authn, err := c.getAuthenticator(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "unable to initialize authentication")
@@ -250,13 +253,14 @@ func (c *commandServerStart) serverStartOptions(ctx context.Context, db *tasksto
 	}
 
 	return &server.Options{
-		EnableVerifier:        c.verifier,
-		TaskHistory:           history,
-		TaskHistoryRetention:  time.Duration(c.taskHistoryDays) * 24 * time.Hour, //nolint:mnd
-		TaskHistoryBackupFile: historyBackup,
-		ConfigBackupFile:      configBackup,
-		LocalDB:               db,                   // always set, independent of --task-history -- see openLocalServerDB
-		LocalStateDir:         filepath.Dir(dbFile), // notification-destinations.json, exclusion-rules.json, ignored-errors.json
+		RepositoryServerRepoID: c.repositoryClientsRepoID(repos),
+		EnableVerifier:         c.verifier,
+		TaskHistory:            history,
+		TaskHistoryRetention:   time.Duration(c.taskHistoryDays) * 24 * time.Hour, //nolint:mnd
+		TaskHistoryBackupFile:  historyBackup,
+		ConfigBackupFile:       configBackup,
+		LocalDB:                db,                   // always set, independent of --task-history -- see openLocalServerDB
+		LocalStateDir:          filepath.Dir(dbFile), // notification-destinations.json, exclusion-rules.json, ignored-errors.json
 
 		ConfigFile:           c.svc.repositoryConfigFileName(),
 		ConnectOptions:       c.co.toRepoConnectOptions(),
@@ -326,7 +330,29 @@ func refreshRepoConfigBackup(ctx context.Context, db *taskstore.Store, entry tas
 	}
 }
 
-// repoInitializer returns entry's InitRepositoryFunc. server.LegacyRepoID keeps using
+// isStartupRepo says whether entry is the repository the server was started with (--config-file): the one the
+// registry was seeded from. Nothing else about it is special.
+func (c *commandServerStart) isStartupRepo(entry taskstore.RegisteredRepo) bool {
+	return entry.ConfigFile == c.svc.repositoryConfigFileName()
+}
+
+// repositoryClientsRepoID is the target repository clients are served from: the startup repository when
+// --serve-repository-clients is given, otherwise none.
+func (c *commandServerStart) repositoryClientsRepoID(repos []taskstore.RegisteredRepo) string {
+	if !c.serveRepositoryClients {
+		return ""
+	}
+
+	for _, entry := range repos {
+		if c.isStartupRepo(entry) {
+			return entry.ID
+		}
+	}
+
+	return ""
+}
+
+// repoInitializer returns entry's InitRepositoryFunc. The repository the server was started with keeps using
 // c.svc.openRepository's exact existing semantics (in particular, required=false's tolerance of "no
 // repository.config yet" on a brand first run -- the registry seeds an entry pointing at that path before
 // it necessarily exists). Every other registered repo was only ever added after its config file was
@@ -335,7 +361,7 @@ func refreshRepoConfigBackup(ctx context.Context, db *taskstore.Store, entry tas
 // successful open refreshes that backup in turn.
 func (c *commandServerStart) repoInitializer(db *taskstore.Store, entry taskstore.RegisteredRepo) server.InitRepositoryFunc {
 	open := func(ctx context.Context) (repo.Repository, error) {
-		if entry.ID == server.LegacyRepoID {
+		if c.isStartupRepo(entry) {
 			return c.svc.openRepository(ctx, false)
 		}
 
@@ -356,14 +382,14 @@ func (c *commandServerStart) repoInitializer(db *taskstore.Store, entry taskstor
 
 // initRepositoriesPossiblyAsync connects every registered repo concurrently -- one goroutine each, so a
 // slow or unreachable repo never delays another's connection -- and, in the default synchronous mode
-// (!c.asyncRepoConnect), waits for all of them before returning. Only server.LegacyRepoID's own failure
-// aborts server startup, preserving today's exact single-repo behavior; a non-legacy repo's failure is
+// (!c.asyncRepoConnect), waits for all of them before returning. Only the startup repository's own failure
+// aborts server startup, preserving today's exact single-repo behavior; any other repo's failure is
 // logged and leaves it simply not connected (visible as such via GET /api/v1/repos), the same way a
 // repo-add gone wrong would show up later.
 func (c *commandServerStart) initRepositoriesPossiblyAsync(ctx context.Context, srv *server.Server, db *taskstore.Store, repos []taskstore.RegisteredRepo) error {
 	var (
-		wg        sync.WaitGroup
-		legacyErr error
+		wg         sync.WaitGroup
+		startupErr error
 	)
 
 	for _, entry := range repos {
@@ -383,8 +409,8 @@ func (c *commandServerStart) initRepositoriesPossiblyAsync(ctx context.Context, 
 				return
 			}
 
-			if entry.ID == server.LegacyRepoID {
-				legacyErr = err
+			if c.isStartupRepo(entry) {
+				startupErr = err
 				return
 			}
 
@@ -394,7 +420,7 @@ func (c *commandServerStart) initRepositoriesPossiblyAsync(ctx context.Context, 
 
 	wg.Wait()
 
-	return errors.Wrap(legacyErr, "unable to initialize repository")
+	return errors.Wrap(startupErr, "unable to initialize repository")
 }
 
 // currentRepos re-reads the registry for shutdown's disconnect loop -- a read error here must not stop
@@ -431,7 +457,7 @@ func (c *commandServerStart) run(ctx context.Context) (reterr error) {
 		return err
 	}
 
-	opts, err := c.serverStartOptions(ctx, db, dbFile)
+	opts, err := c.serverStartOptions(ctx, db, dbFile, repos)
 	if err != nil {
 		return err
 	}

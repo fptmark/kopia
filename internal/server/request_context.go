@@ -17,6 +17,8 @@ import (
 
 //nolint:interfacebloat
 type serverInterface interface {
+	configFileFor(id string) string
+	knownRepoIDs() []string
 	deleteSourceManager(ctx context.Context, id string, src snapshot.SourceInfo) bool
 	generateShortTermAuthCookie(username string, now time.Time) (string, error)
 	isAuthCookieValid(username, cookieValue string) bool
@@ -49,9 +51,8 @@ type requestContext struct {
 	rep  repo.Repository
 	srv  serverInterface
 
-	// repoID is the connected-repo id this request resolved to: whatever {repoID} the matched route
-	// supplied, or LegacyRepoID when the route carries none (every route does, until a later step
-	// registers the /api/v1/repos/{repoID}/... alias -- see captureRequestContext).
+	// repoID is the target this request names, from the {repoID} of its route; empty when the route names none.
+	// There is no default target: a request that names none has no repository (rep is nil).
 	repoID string
 }
 

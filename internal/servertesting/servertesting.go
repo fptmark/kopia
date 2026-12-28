@@ -31,6 +31,9 @@ const (
 
 	TestUIUsername = "ui-user"
 	TestUIPassword = "123456"
+
+	// TestRepoID is the id the test server connects its repository under (and serves repository clients from).
+	TestRepoID = "test-target"
 )
 
 // StartServer starts a test server and returns APIServerInfo.
@@ -62,17 +65,19 @@ func StartServerContext(ctx context.Context, t *testing.T, env *repotesting.Envi
 		UIUser:          TestUIUsername,
 		LocalDB:         db,
 		LocalStateDir:   dir,
+
+		RepositoryServerRepoID: TestRepoID,
 	})
 
 	require.NoError(t, err)
 
-	s.ConnectRepo(ctx, server.LegacyRepoID, env.Repository)
+	s.ConnectRepo(ctx, TestRepoID, env.Repository)
 
 	// ensure we disconnect the repository, then stop the scheduler (started by server.New, running for the
 	// whole process/test lifetime since Stage 1 of multi-repo support -- see connectedRepo's doc comment),
 	// before shutting down the server.
 	t.Cleanup(func() {
-		s.DisconnectRepo(ctx, server.LegacyRepoID)
+		s.DisconnectRepo(ctx, TestRepoID)
 		_ = s.Close(ctx)
 	})
 

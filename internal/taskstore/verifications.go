@@ -30,7 +30,7 @@ type VerificationFailure struct {
 // Verification is the outcome of reading back one snapshot.
 type Verification struct {
 	ID int64 `json:"id"`
-	// RepoID is the connected-repo id this verification ran against (see server.LegacyRepoID). Carried on the
+	// RepoID is the connected-repo id this verification ran against. Carried on the
 	// struct rather than a separate parameter since RecordVerification's signature stays as-is.
 	RepoID     string    `json:"repoId,omitempty"`
 	SnapshotID string    `json:"snapshotId"`
@@ -49,7 +49,7 @@ type Verification struct {
 	// not counted in ErrorCount and never what makes OK false.
 	InterruptedCount int64  `json:"interruptedCount,omitempty"`
 	Error            string `json:"error,omitempty"`
-	TaskSeq    int       `json:"taskSeq,omitempty"`
+	TaskSeq          int    `json:"taskSeq,omitempty"`
 	// TaskID is TaskSeq as the task is named in the UI and the API.
 	TaskID      string `json:"taskId,omitempty"`
 	FailureKept int64  `json:"failuresKept"`

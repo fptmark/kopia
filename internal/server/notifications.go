@@ -221,27 +221,36 @@ func (s *Server) buildSummary(_ context.Context, from, to time.Time, _ string) (
 		return sum, errors.Wrap(err, "maintenance activity")
 	}
 
-	// LegacyRepoID: notifyHub's own repo-tagging is deferred to Stage 3c.
-	if usage, uerr := h.StorageUsageHistory(LegacyRepoID, 500); uerr == nil && len(usage) > 0 {
-		sum.HaveRepo, sum.RepoBytes = true, usage[0].TotalBytes
+	// the size and health across every connected target
+	sum.Health = "not run"
+	passed := false
 
-		for _, u := range usage { // newest first: the first one at or before the start of the period
-			if !u.ComputedAt.After(from) {
-				sum.HaveGrowth, sum.RepoGrowth = true, usage[0].TotalBytes-u.TotalBytes
-				break
+	for _, id := range s.knownRepoIDs() {
+		if usage, uerr := h.StorageUsageHistory(id, 500); uerr == nil && len(usage) > 0 {
+			sum.HaveRepo = true
+			sum.RepoBytes += usage[0].TotalBytes
+
+			for _, u := range usage { // newest first: the first one at or before the start of the period
+				if !u.ComputedAt.After(from) {
+					sum.HaveGrowth = true
+					sum.RepoGrowth += usage[0].TotalBytes - u.TotalBytes
+
+					break
+				}
+			}
+		}
+
+		if v := s.currentVerifier(id); v != nil {
+			if st := v.getStatus(); st.State == "failing" {
+				sum.Health = "failing"
+			} else if st.LastDeep != nil {
+				passed = true
 			}
 		}
 	}
 
-	sum.Health = "not run"
-
-	// LegacyRepoID: notifyHub's own repo-tagging is deferred to Stage 3c.
-	if v := s.currentVerifier(LegacyRepoID); v != nil {
-		if st := v.getStatus(); st.State == "failing" {
-			sum.Health = "failing"
-		} else if st.LastDeep != nil {
-			sum.Health = "passed"
-		}
+	if sum.Health == "not run" && passed {
+		sum.Health = "passed"
 	}
 
 	return sum, nil

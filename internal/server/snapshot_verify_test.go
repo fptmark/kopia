@@ -284,7 +284,7 @@ func TestEnsureBaselineVerifiedQueuesASampleVerifyThroughTheSharedPath(t *testin
 	s, h, _ := newHistoryServer(t)
 	installTestRepo(s, env.Repository)
 
-	v := &verifier{id: LegacyRepoID, srv: s, rep: env.Repository}
+	v := &verifier{id: testRepoID, srv: s, rep: env.Repository}
 
 	v.ensureBaselineVerified(ctx, map[snapshot.SourceInfo]*snapshot.Manifest{m.Source: m})
 
@@ -310,10 +310,10 @@ func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
 	installTestRepo(s, env.Repository)
 
 	waitIdle := func() {
-		require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+		require.Eventually(t, func() bool { return len(s.snapVerifsFor(testRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 	}
 
-	require.True(t, s.startSnapshotVerify(ctx, LegacyRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
+	require.True(t, s.startSnapshotVerify(ctx, testRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
 	waitIdle()
 
 	got, err := h.LatestVerifications([]string{string(m.ID)})
@@ -327,7 +327,7 @@ func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
 		require.NoError(t, env.RootStorage().DeleteBlob(ctx, id))
 	}
 
-	require.True(t, s.startSnapshotVerify(ctx, LegacyRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
+	require.True(t, s.startSnapshotVerify(ctx, testRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
 	waitIdle()
 
 	got, err = h.LatestVerifications([]string{string(m.ID)})
@@ -344,12 +344,12 @@ func TestSnapshotVerifyTaskRecordsTheResultAndEveryFailure(t *testing.T) {
 	require.Len(t, res.(*verificationFailuresResponse).Failures, manyFiles)
 
 	// the same verification cannot be queued twice at once
-	reg := s.snapVerifsFor(LegacyRepoID)
+	reg := s.snapVerifsFor(testRepoID)
 	reg.mu.Lock()
 	reg.running = map[string]*runningVerify{string(m.ID) + "/full": {SnapshotID: string(m.ID), Mode: taskstore.VerifyModeFull}}
 	reg.mu.Unlock()
 
-	require.False(t, s.startSnapshotVerify(ctx, LegacyRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
+	require.False(t, s.startSnapshotVerify(ctx, testRepoID, env.Repository, m, taskstore.VerifyModeFull, 100))
 }
 
 // TestVerifyRegistryKeyDistinguishesSamplePercent is the registry's own test for a bug found 2026-11-15: a
@@ -418,7 +418,7 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 	installTestRepo(s, env.Repository)
 
 	idle := func() {
-		require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+		require.Eventually(t, func() bool { return len(s.snapVerifsFor(testRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 	}
 
 	recorded := func() []taskstore.Verification {
@@ -430,7 +430,7 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 
 	// explicitly off: nothing happens, whatever the outcome of the snapshot
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyOff, 0)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
+	s.verifyNewData(ctx, testRepoID, env.Repository, m, true, nil)
 	idle()
 	require.Empty(t, recorded())
 
@@ -438,13 +438,13 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyNew, 0)
 	unsaved := *m
 	unsaved.ID = ""
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, &unsaved, false, nil)
+	s.verifyNewData(ctx, testRepoID, env.Repository, &unsaved, false, nil)
 	idle()
 	require.Empty(t, recorded())
 
 	// on, and the manifest WAS saved, but the run errored afterward (e.g. a stall applying retention) --
 	// the new data is real and still gets checked; the run's own error doesn't erase that.
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, errTest)
+	s.verifyNewData(ctx, testRepoID, env.Repository, m, true, errTest)
 	idle()
 
 	got := recorded()
@@ -455,7 +455,7 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 
 	// on, in sample mode: the share the policy names is read back instead
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifySample, 50)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
+	s.verifyNewData(ctx, testRepoID, env.Repository, m, true, nil)
 	idle()
 
 	got = recorded() // the new-data result from above stays beside the sample one (one slot each, see
@@ -466,7 +466,7 @@ func TestNewlyWrittenDataIsReadBackAfterASnapshotWhenThePolicyAsksForIt(t *testi
 
 	// explicitly off again: no further verification, even though a policy was set before
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyOff, 0)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
+	s.verifyNewData(ctx, testRepoID, env.Repository, m, true, nil)
 	idle()
 	require.Len(t, recorded(), 2, "still just the two from before -- off means off")
 }
@@ -484,7 +484,7 @@ func TestSkippedIdenticalSnapshotStillVerifiesEveryMode(t *testing.T) {
 	installTestRepo(s, env.Repository)
 
 	idle := func() {
-		require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+		require.Eventually(t, func() bool { return len(s.snapVerifsFor(testRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 	}
 	recorded := func() []taskstore.Verification {
 		got, err := h.LatestVerifications([]string{string(m.ID)})
@@ -495,7 +495,7 @@ func TestSkippedIdenticalSnapshotStillVerifiesEveryMode(t *testing.T) {
 
 	// "new" mode re-checks the same existing snapshot's own window instead of skipping
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyNew, 0)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, nil)
+	s.verifyNewData(ctx, testRepoID, env.Repository, m, false, nil)
 	idle()
 
 	got := recorded()
@@ -504,7 +504,7 @@ func TestSkippedIdenticalSnapshotStillVerifiesEveryMode(t *testing.T) {
 
 	// "full" still re-checks the existing, unchanged snapshot
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyFull, 0)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, nil)
+	s.verifyNewData(ctx, testRepoID, env.Repository, m, false, nil)
 	idle()
 
 	got = recorded() // the new-mode result from above stays beside the full one (one slot each)
@@ -513,7 +513,7 @@ func TestSkippedIdenticalSnapshotStillVerifiesEveryMode(t *testing.T) {
 
 	// "sample" too (LatestVerifications keeps one full-or-sample result per snapshot, so this replaces "full")
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifySample, 50)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, nil)
+	s.verifyNewData(ctx, testRepoID, env.Repository, m, false, nil)
 	idle()
 
 	got = recorded()
@@ -522,21 +522,21 @@ func TestSkippedIdenticalSnapshotStillVerifiesEveryMode(t *testing.T) {
 
 	// a genuine failure still suppresses all of this, skip or not
 	setAfterSnapshotVerify(t, env, m.Source, policy.AfterSnapshotVerifyFull, 0)
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, false, errTest)
+	s.verifyNewData(ctx, testRepoID, env.Repository, m, false, errTest)
 	idle()
 	require.Len(t, recorded(), 2, "still just the two from before -- the error suppressed this one")
 }
 
 func TestVerifiedCheckFailsForADayAfterABadReadBack(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
-	v := &verifier{id: LegacyRepoID, srv: s}
+	v := &verifier{id: testRepoID, srv: s}
 
 	_, ok := v.verifiedCheck()
 	require.False(t, ok, "no results: no row")
 
 	rec := func(mode string, good bool) {
 		_, _, err := h.RecordVerification(taskstore.Verification{
-			RepoID: LegacyRepoID, SnapshotID: "s", Source: "u@h:/x", Mode: mode, StartedAt: time.Now(), FinishedAt: time.Now(), OK: good,
+			RepoID: testRepoID, SnapshotID: "s", Source: "u@h:/x", Mode: mode, StartedAt: time.Now(), FinishedAt: time.Now(), OK: good,
 		}, nil)
 		require.NoError(t, err)
 	}
@@ -558,10 +558,10 @@ func TestVerifiedCheckFailsForADayAfterABadReadBack(t *testing.T) {
 
 func TestVerifiedCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
-	v := &verifier{id: LegacyRepoID, srv: s}
+	v := &verifier{id: testRepoID, srv: s}
 
 	id, _, err := h.RecordVerification(taskstore.Verification{
-		RepoID: LegacyRepoID, SnapshotID: "s1", Source: "u@h:/Applications", Mode: taskstore.VerifyModeNew,
+		RepoID: testRepoID, SnapshotID: "s1", Source: "u@h:/Applications", Mode: taskstore.VerifyModeNew,
 		StartedAt: time.Now(), FinishedAt: time.Now(), OK: false, ErrorCount: 3, Files: 10,
 	}, []taskstore.VerificationFailure{{Path: "/a", Error: "bad"}})
 	require.NoError(t, err)
@@ -577,7 +577,7 @@ func TestVerifiedCheckNamesTheFailingSourceAndLinksItsFailures(t *testing.T) {
 
 	// a second failing source: still named, but no single verification to link to
 	_, _, err = h.RecordVerification(taskstore.Verification{
-		RepoID: LegacyRepoID, SnapshotID: "s2", Source: "u@h:/Users/mark", Mode: taskstore.VerifyModeNew,
+		RepoID: testRepoID, SnapshotID: "s2", Source: "u@h:/Users/mark", Mode: taskstore.VerifyModeNew,
 		StartedAt: time.Now(), FinishedAt: time.Now(), OK: false, ErrorCount: 1,
 	}, nil)
 	require.NoError(t, err)
@@ -597,8 +597,8 @@ func TestNothingConfiguredStillSpotChecksTheSnapshot(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
 	installTestRepo(s, env.Repository)
 
-	s.verifyNewData(ctx, LegacyRepoID, env.Repository, m, true, nil)
-	require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+	s.verifyNewData(ctx, testRepoID, env.Repository, m, true, nil)
+	require.Eventually(t, func() bool { return len(s.snapVerifsFor(testRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 
 	got, err := h.LatestVerifications([]string{string(m.ID)})
 	require.NoError(t, err)

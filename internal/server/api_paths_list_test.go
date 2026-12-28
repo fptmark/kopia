@@ -15,7 +15,9 @@ import (
 	"github.com/kopia/kopia/internal/testutil"
 )
 
-func postPathList(t *testing.T, m interface{ ServeHTTP(http.ResponseWriter, *http.Request) }, path string) (*httptest.ResponseRecorder, serverapi.ListDirectoryResponse) {
+func postPathList(t *testing.T, m interface {
+	ServeHTTP(http.ResponseWriter, *http.Request)
+}, path string) (*httptest.ResponseRecorder, serverapi.ListDirectoryResponse) {
 	t.Helper()
 
 	b, err := json.Marshal(serverapi.ListDirectoryRequest{Path: path})
@@ -71,7 +73,9 @@ func TestPathsListRejectsNonexistentPath(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-func postPathCreate(t *testing.T, m interface{ ServeHTTP(http.ResponseWriter, *http.Request) }, parent, name string) *httptest.ResponseRecorder {
+func postPathCreate(t *testing.T, m interface {
+	ServeHTTP(http.ResponseWriter, *http.Request)
+}, parent, name string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	b, err := json.Marshal(serverapi.CreateDirectoryRequest{Parent: parent, Name: name})

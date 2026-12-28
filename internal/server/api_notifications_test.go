@@ -24,14 +24,16 @@ func notificationServer(t *testing.T) *Server {
 	require.NoError(t, err)
 	t.Cleanup(func() { hist.Close() }) //nolint:errcheck
 
-	s := &Server{options: Options{LocalStateDir: t.TempDir(), TaskHistory: hist}}
+	require.NoError(t, hist.AddRepo(taskstore.RegisteredRepo{ID: testRepoID, DisplayName: "Test", ConfigFile: filepath.Join(dir, "repository.config")}))
+
+	s := &Server{options: Options{LocalStateDir: t.TempDir(), TaskHistory: hist, LocalDB: hist}}
 	s.setupNotifications(context.Background())
 	require.NotNil(t, s.notifyHub)
 
 	return s
 }
 
-// rcFor mirrors captureRequestContext's own {repoID} resolution (falls back to LegacyRepoID when the
+// rcFor mirrors captureRequestContext's own {repoID} resolution (falls back to testRepoID when the
 // route has no repoID var, same as every real request), so a handler reading rc.repoID sees what
 // production would.
 func rcFor(s *Server, method, target, body string, vars map[string]string) requestContext {
@@ -40,7 +42,7 @@ func rcFor(s *Server, method, target, body string, vars map[string]string) reque
 
 	id := vars["repoID"]
 	if id == "" {
-		id = LegacyRepoID
+		id = testRepoID
 	}
 
 	return requestContext{srv: s, req: req, body: []byte(body), repoID: id}

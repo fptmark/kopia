@@ -25,6 +25,7 @@ func TestSnapshotCounters(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,
@@ -111,6 +112,7 @@ func TestSourceLastSnapshotRefreshesAfterUpload(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,
@@ -150,6 +152,7 @@ func TestSourceRefreshesAfterPolicy(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,

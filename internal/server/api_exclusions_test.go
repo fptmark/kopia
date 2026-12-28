@@ -45,8 +45,8 @@ type addResp struct {
 	} `json:"existing"`
 }
 
-// exclusionsEnv has two sources with snapshots: /home (it gets its own ignore list, which hides the global
-// one, the way a source policy does in real life) and /apps (which has no policy at all).
+// exclusionsEnv has two sources with snapshots: /home (it has a rule of its own and follows its Source template)
+// and /apps (which has no rule of its own).
 func exclusionsEnv(t *testing.T) (context.Context, *apiclient.KopiaAPIClient, *repotesting.Environment) {
 	t.Helper()
 
@@ -82,30 +82,30 @@ func exclusionsEnv(t *testing.T) (context.Context, *apiclient.KopiaAPIClient, *r
 			}
 		}
 
-		// global rules, and a home policy with a list of its own that hides them
-		g := &policy.Policy{}
-		g.FilesPolicy.IgnoreRules = []string{"node_modules/", ".Trash/"}
-
-		if err := policy.SetPolicy(ctx, w, policy.GlobalPolicySourceInfo, g); err != nil {
-			return err
-		}
-
-		h := &policy.Policy{}
-		h.FilesPolicy.IgnoreRules = []string{"/milo.db-wal"}
-
-		return policy.SetPolicy(ctx, w, home, h)
+		return nil
 	}))
 
 	srvInfo := servertesting.StartServer(t, env, false)
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,
 	})
 	require.NoError(t, err)
 	require.NoError(t, cli.FetchCSRFTokenForTesting(ctx))
+
+	// two global rules, and one for /home that the /home pair follows
+	require.NoError(t, cli.Post(ctx, "exclusions", map[string]any{
+		"rules": []map[string]string{
+			{"pattern": "node_modules/"},
+			{"pattern": ".Trash/"},
+			{"source": "/home", "pattern": "/milo.db-wal"},
+		},
+	}, &struct{}{}))
+	useSourceTemplate(ctx, t, cli, "/home")
 
 	return ctx, cli, env
 }
@@ -129,31 +129,16 @@ func effective(ctx context.Context, t *testing.T, env *repotesting.Environment, 
 	return p.FilesPolicy.IgnoreRules
 }
 
-func TestExclusionsImportMovesTheListsIntoTheRules(t *testing.T) {
+func TestExclusionsListShowsTheRules(t *testing.T) {
 	ctx, cli, env := exclusionsEnv(t)
 
 	var list exclusionsResp
 	require.NoError(t, cli.Get(ctx, "exclusions", nil, &list))
-
-	// the existing lists became rules: two global, one for /home
-	require.True(t, list.Imported)
 	require.Len(t, list.Rules, 3)
-	require.Equal(t, "", list.Rules[0].Source)
-	require.Equal(t, "node_modules/", list.Rules[0].Pattern, "Order now preserves the policy's own list order, not an alphabetical re-sort")
-	require.Equal(t, "import", list.Rules[0].AddedBy)
-	require.Equal(t, "/home", list.Rules[2].Source)
 
-	// the rules are the only copy now, so /home follows the global rules too and its policy holds no list
+	// the rules reach /home through its Source template and /apps through the global ones
 	require.ElementsMatch(t, []string{"/milo.db-wal", ".Trash/", "node_modules/"}, effective(ctx, t, env, "/home"))
 	require.ElementsMatch(t, []string{".Trash/", "node_modules/"}, effective(ctx, t, env, "/apps"))
-
-	home, err := policy.GetDefinedPolicy(ctx, env.Repository, env.LocalPathSourceInfo("/home"))
-	require.NoError(t, err)
-	require.Empty(t, home.FilesPolicy.IgnoreRules)
-
-	// importing again changes nothing
-	require.NoError(t, cli.Get(ctx, "exclusions", nil, &list))
-	require.Len(t, list.Rules, 3)
 }
 
 func TestExclusionsAddAndRemoveTakeEffectAtOnce(t *testing.T) {

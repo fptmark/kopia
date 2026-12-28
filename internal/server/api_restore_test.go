@@ -51,6 +51,7 @@ func TestRestoreSnapshots(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,

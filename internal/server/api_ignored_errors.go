@@ -53,8 +53,16 @@ func handleIgnoredErrorsList(_ context.Context, rc requestContext) (any, *apiErr
 
 	var sources []string
 
-	if h := rc.srv.getOptions().TaskHistory; h != nil {
-		if errs, err := h.LatestSnapshotErrors(rc.repoID); err == nil {
+	// the rules are shared by every target, so what they hide is counted over all of them
+	opts := rc.srv.getOptions()
+
+	if h := opts.TaskHistory; h != nil {
+		for _, id := range rc.srv.knownRepoIDs() {
+			errs, err := h.LatestSnapshotErrors(id)
+			if err != nil {
+				continue
+			}
+
 			for _, e := range errs {
 				latest = append(latest, rules.Failure{Path: e.Path, Error: e.Error})
 				sources = append(sources, sourcePath(e.Source))

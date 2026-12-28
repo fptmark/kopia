@@ -12,6 +12,7 @@ import (
 
 type commandServerThrottleSet struct {
 	sf serverClientFlags
+	tf serverTargetFlag
 
 	cts commonThrottleSet
 }
@@ -19,12 +20,19 @@ type commandServerThrottleSet struct {
 func (c *commandServerThrottleSet) setup(svc appServices, parent commandParent) {
 	cmd := parent.Command("set", "Set throttling parameters for a running server")
 	c.sf.setup(svc, cmd)
+	c.tf.setup(cmd, true) // limits differ per target (LAN vs internet), so one target at a time
 	c.cts.setup(cmd)
 
 	cmd.Action(svc.serverAction(&c.sf, c.run))
 }
 
 func (c *commandServerThrottleSet) run(ctx context.Context, cli *apiclient.KopiaAPIClient) error {
+	return c.tf.forEachTarget(ctx, cli, func(ctx context.Context, tcli *apiclient.KopiaAPIClient, _ serverapi.RegisteredRepoStatus, _ bool) error {
+		return c.setOne(ctx, tcli)
+	})
+}
+
+func (c *commandServerThrottleSet) setOne(ctx context.Context, cli *apiclient.KopiaAPIClient) error {
 	var limits throttling.Limits
 
 	if err := cli.Get(ctx, "control/throttle", nil, &limits); err != nil {

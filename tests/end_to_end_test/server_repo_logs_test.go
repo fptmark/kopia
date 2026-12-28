@@ -1,11 +1,8 @@
 package endtoend_test
 
 import (
-	"net/http"
 	"testing"
-	"time"
 
-	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/apiclient"
@@ -58,24 +55,7 @@ func TestServerRepoLogsUploadedOnShutdown(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	checkServerStartedOrFailed := func() bool {
-		var hs apiclient.HTTPStatusError
-
-		_, err := serverapi.Status(ctx, controlCli)
-
-		if errors.As(err, &hs) {
-			switch hs.HTTPStatusCode {
-			case http.StatusBadRequest:
-				return false
-			case http.StatusForbidden:
-				return false
-			}
-		}
-
-		return true
-	}
-
-	require.Eventually(t, checkServerStartedOrFailed, 10*time.Second, 100*time.Millisecond)
+	waitUntilServerStarted(ctx, t, controlCli)
 	require.NoError(t, controlCli.FetchCSRFTokenForTesting(ctx))
 
 	keepDaily := policy.OptionalInt(3)

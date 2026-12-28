@@ -53,14 +53,16 @@ func TestServerRepoRegistry(t *testing.T) {
 
 	ctl := []string{"--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword}
 
-	// migration: the one pre-existing repo shows up as "default", already connected, seeded with a
+	// migration: the one pre-existing repo shows up already connected under a fresh id, seeded with a
 	// placeholder display name derived from its config directory (never the literal string "Default" --
 	// see placeholderDisplayName in command_server_start.go).
 	var repos []serverapi.RegisteredRepoStatus
 	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append([]string{"server", "repo", "list", "--json"}, ctl...)...), &repos)
-	require.Equal(t, []serverapi.RegisteredRepoStatus{
-		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
-	}, repos)
+	require.Len(t, repos, 1)
+	startupID := repos[0].ID
+	require.NotEmpty(t, startupID)
+	require.NotEqual(t, "default", startupID, "a new registry is seeded with a generated id, not a well-known one")
+	require.Equal(t, serverapi.RegisteredRepoStatus{ID: startupID, DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30}, repos[0])
 
 	// add the second repo.
 	env.RunAndExpectSuccess(t, append([]string{
@@ -73,17 +75,17 @@ func TestServerRepoRegistry(t *testing.T) {
 
 	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append([]string{"server", "repo", "list", "--json"}, ctl...)...), &repos)
 	require.ElementsMatch(t, []serverapi.RegisteredRepoStatus{
-		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
+		{ID: startupID, DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
 		{ID: "second", DisplayName: "Second", ConfigFile: secondConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
 	}, repos)
 
-	// remove the second repo -- must not touch its data, and must not disturb "default".
+	// remove the second repo -- must not touch its data, and must not disturb the first.
 	env.RunAndExpectSuccess(t, append([]string{"server", "repo", "remove", "second"}, ctl...)...)
 
 	testutil.MustParseJSONLines(t, env.RunAndExpectSuccess(t, append([]string{"server", "repo", "list", "--json"}, ctl...)...), &repos)
 	require.Equal(t, []serverapi.RegisteredRepoStatus{
-		{ID: "default", DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
-	}, repos, "removing \"second\" must leave \"default\" untouched and still connected")
+		{ID: startupID, DisplayName: filepath.Base(env.ConfigDir), ConfigFile: defaultConfigFile, Connected: true, StorageType: "filesystem", EffectiveStallTimeoutSeconds: 30},
+	}, repos, "removing \"second\" must leave the first untouched and still connected")
 
 	// the removed repo's own config/data must be intact -- connecting to it again (outside the server)
 	// must still work, with its original password, proving disconnect() resolved ITS config file, not

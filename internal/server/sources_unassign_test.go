@@ -24,6 +24,7 @@ func TestSourcesUnassignKeepSnapshots(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,
@@ -75,6 +76,7 @@ func TestSourcesUnassignDeleteSnapshots(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,
@@ -110,6 +112,7 @@ func TestSourcesUnassignUnknownSourceErrors(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,

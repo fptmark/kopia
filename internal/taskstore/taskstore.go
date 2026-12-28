@@ -369,9 +369,8 @@ ALTER TABLE tasks ADD COLUMN cancel_reason TEXT NOT NULL DEFAULT '';
 // a row belongs to: tasks, snapshot_verifications, and storage_usage (see multi-repo-implementation-plan.md's
 // Stage 3b notes for why these three and not the other seven -- the rest are FK-scoped to one of these
 // three, or are notifyHub's own exclusive tables left for a later stage). Existing rows backfill to
-// "default" -- server.LegacyRepoID's literal value, hardcoded here rather than imported to avoid a
-// taskstore -> server import cycle; it's the one repo id that has ever written anything before this
-// migration. storage_usage's natural key changes from computed_at alone to (repo_id, computed_at), since
+// "default" -- the id the one repo that had written anything before this migration was registered under (an
+// ordinary id now, with no special meaning). storage_usage's natural key changes from computed_at alone to (repo_id, computed_at), since
 // two repos recording at the same instant would otherwise still collide -- SQLite's ALTER TABLE can't
 // change a PRIMARY KEY, so that table is rebuilt instead.
 const schemaV10 = `
@@ -986,7 +985,7 @@ func (s *Store) SnapshotErrors(taskID string) ([]SnapshotError, error) {
 
 // StorageUsage is the size of the repository at one point in time.
 type StorageUsage struct {
-	// RepoID is the connected-repo id this size was computed for (see server.LegacyRepoID). Part of the
+	// RepoID is the connected-repo id this size was computed for . Part of the
 	// table's own primary key alongside ComputedAt -- see schemaV10.
 	RepoID     string    `json:"repoId,omitempty"`
 	ComputedAt time.Time `json:"computedAt"`

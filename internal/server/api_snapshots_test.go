@@ -77,6 +77,7 @@ func TestListAndDeleteSnapshots(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,
@@ -206,6 +207,7 @@ func TestEditSnapshots(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,
@@ -295,6 +297,7 @@ func TestSnapshotStorageStats(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,
@@ -365,6 +368,7 @@ func TestSnapshotDiff(t *testing.T) {
 
 	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             srvInfo.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: srvInfo.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,

@@ -567,7 +567,7 @@ func TestVerifierChecksDismissHidesUntilItChangesOrClears(t *testing.T) {
 // changes".
 func TestProblemFoundTaskCountersNameTheFailingSource(t *testing.T) {
 	s, _, _ := newHistoryServer(t)
-	v := &verifier{id: LegacyRepoID, srv: s, known: map[string]verifyCheck{}}
+	v := &verifier{id: testRepoID, srv: s, known: map[string]verifyCheck{}}
 	v.status.State = "unknown"
 
 	ctx := context.Background()

@@ -51,23 +51,23 @@ const (
 // Info represents information about a task (running or finished).
 type Info struct {
 	TaskID string `json:"id"`
-	// RepoID is the connected-repo id this task ran against (see server.LegacyRepoID/requestContext.repoID
-	// in internal/server -- uitask has no dependency on that package, so this is just a plain string here).
-	RepoID       string                  `json:"repoId,omitempty"`
-	StartTime    time.Time               `json:"startTime"`
-	EndTime      *time.Time              `json:"endTime,omitempty"`
-	Kind         string                  `json:"kind"` // Maintenance, Snapshot, Restore, etc.
-	Description  string                  `json:"description"`
-	Status       Status                  `json:"status"`
-	ProgressInfo string                  `json:"progressInfo"`
-	ErrorMessage string                  `json:"errorMessage,omitempty"`
+	// RepoID is the connected-repo id this task ran against (uitask has no dependency on the server
+	// package, so this is just a plain string here).
+	RepoID       string     `json:"repoId,omitempty"`
+	StartTime    time.Time  `json:"startTime"`
+	EndTime      *time.Time `json:"endTime,omitempty"`
+	Kind         string     `json:"kind"` // Maintenance, Snapshot, Restore, etc.
+	Description  string     `json:"description"`
+	Status       Status     `json:"status"`
+	ProgressInfo string     `json:"progressInfo"`
+	ErrorMessage string     `json:"errorMessage,omitempty"`
 	// CancelReason is set when the server itself canceled this task (not a user clicking Stop), e.g. because
 	// storage stopped responding. Empty for a plain user cancellation. A non-empty CancelReason turns the
 	// task's result into a failure (see Manager.completeTask) even if the task wound down through the same
 	// graceful-cancel path a user Stop uses and returned no error of its own -- a user Stop is a deliberate,
 	// successful stop; a reasoned cancellation is the server giving up, which should retry like any other
 	// failure.
-	CancelReason string `json:"cancelReason,omitempty"`
+	CancelReason string                  `json:"cancelReason,omitempty"`
 	Counters     map[string]CounterValue `json:"counters"`
 	// FailedFiles is how many files a finished snapshot could not back up (from the task history).
 	FailedFiles int `json:"failedFiles,omitempty"`

@@ -59,12 +59,6 @@ func handleRulesStatus(ctx context.Context, rc requestContext) (any, *apiError) 
 		return nil, requestError(serverapi.ErrorNotConnected, "not connected")
 	}
 
-	if srv.rules != nil {
-		if err := srv.ensureExclusionsImported(ctx, rc.repoID, rc.rep); err != nil {
-			return nil, internalServerError(err)
-		}
-	}
-
 	out := &rulesStatusResponse{Statuses: make([]ruleStatus, len(req.Paths))}
 
 	for i, pr := range req.Paths {

@@ -29,19 +29,10 @@ func exclusionServer(rc requestContext) (*Server, *apiError) {
 	return nil, requestError(serverapi.ErrorNotConnected, "exclusion rules are not set up")
 }
 
-type exclusionSourceRow struct {
-	Path     string `json:"path"`
-	Host     string `json:"host"`
-	UserName string `json:"userName"`
-	Own      int    `json:"ownRules"`
-	Net      int    `json:"netRules"`
-}
-
 type exclusionsResponse struct {
-	Rules    []rules.Rule         `json:"rules"`
-	Removed  []rules.RemovedRule  `json:"removed"`
-	Sources  []exclusionSourceRow `json:"sources"`
-	Imported bool                 `json:"imported"`
+	Rules    []rules.Rule        `json:"rules"`
+	Removed  []rules.RemovedRule `json:"removed"`
+	Imported bool                `json:"imported"`
 }
 
 func handleExclusionsList(ctx context.Context, rc requestContext) (any, *apiError) {
@@ -50,32 +41,12 @@ func handleExclusionsList(ctx context.Context, rc requestContext) (any, *apiErro
 		return nil, apiErr
 	}
 
-	if err := srv.ensureExclusionsImported(ctx, rc.repoID, rc.rep); err != nil {
-		return nil, internalServerError(err)
-	}
-
-	sources, err := srv.exclusionSources(ctx, rc.repoID, rc.rep)
-	if err != nil {
-		return nil, internalServerError(err)
-	}
-
 	store := srv.rules
 
 	out := &exclusionsResponse{
 		Rules:    store.Rules(),
 		Removed:  store.Removed(),
-		Sources:  []exclusionSourceRow{},
 		Imported: store.Imported(),
-	}
-
-	for _, si := range sources {
-		out.Sources = append(out.Sources, exclusionSourceRow{
-			Path:     si.Path,
-			Host:     si.Host,
-			UserName: si.UserName,
-			Own:      len(store.SourcePatterns(si.Path)),
-			Net:      len(store.NetPatterns(si.Path)),
-		})
 	}
 
 	return out, nil
@@ -187,10 +158,6 @@ func handleExclusionsAdd(ctx context.Context, rc requestContext) (any, *apiError
 		if _, err := rules.NewMatcher(r.Pattern); err != nil {
 			return nil, requestError(serverapi.ErrorMalformedRequest, r.Pattern+": "+err.Error())
 		}
-	}
-
-	if err := srv.ensureExclusionsImported(ctx, rc.repoID, rc.rep); err != nil {
-		return nil, internalServerError(err)
 	}
 
 	out := &exclusionAddResponse{Added: []rules.Rule{}, Existing: []rules.Rule{}}
@@ -544,10 +511,6 @@ func handleExclusionsCovered(ctx context.Context, rc requestContext) (any, *apiE
 	src := rules.NormalizeSource(req.Source)
 	if src == "" || len(req.Paths) > maxExclusionCoveredPaths {
 		return nil, requestError(serverapi.ErrorMalformedRequest, "a source and up to 2000 paths are required")
-	}
-
-	if err := srv.ensureExclusionsImported(ctx, rc.repoID, rc.rep); err != nil {
-		return nil, internalServerError(err)
 	}
 
 	out := &exclusionCoveredResponse{Covered: []exclusionCoveredEntry{}}

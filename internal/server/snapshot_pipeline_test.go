@@ -48,10 +48,10 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testi
 	}
 
 	src := snapshot.SourceInfo{Host: env.Repository.ClientOptions().Hostname, UserName: env.Repository.ClientOptions().Username, Path: dir}
-	sm := newSourceManager(src, s, LegacyRepoID, env.Repository)
+	sm := newSourceManager(src, s, testRepoID, env.Repository)
 
 	idle := func() {
-		require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+		require.Eventually(t, func() bool { return len(s.snapVerifsFor(testRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 	}
 
 	snapshotIDs := func() []string {
@@ -68,7 +68,7 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testi
 
 	// explicitly off: the snapshot is saved, nothing is verified
 	setAfterSnapshotVerify(t, env, src, policy.AfterSnapshotVerifyOff, 0)
-	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
+	require.NoError(t, s.runSnapshotTask(ctx, testRepoID, src, env.Repository, true, sm.snapshotInternal))
 	idle()
 
 	first := snapshotIDs()
@@ -81,9 +81,9 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testi
 	// policy on: the next snapshot is verified, under its own ID
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "d.txt"), []byte("a new file"), 0o600))
 	setAfterSnapshotVerify(t, env, src, policy.AfterSnapshotVerifyNew, 0)
-	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
+	require.NoError(t, s.runSnapshotTask(ctx, testRepoID, src, env.Repository, true, sm.snapshotInternal))
 
-	require.Eventually(t, func() bool { return len(s.snapVerifsFor(LegacyRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return len(s.snapVerifsFor(testRepoID).list(nil)) == 0 }, 30*time.Second, 20*time.Millisecond)
 
 	var second string
 
@@ -104,7 +104,7 @@ func TestScheduledSnapshotKeepsItsIDAndIsVerifiedWhenThePolicyAsksForIt(t *testi
 	// sample mode: the policy's share is read back instead
 	setAfterSnapshotVerify(t, env, src, policy.AfterSnapshotVerifySample, 50)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "e.txt"), []byte("another"), 0o600))
-	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
+	require.NoError(t, s.runSnapshotTask(ctx, testRepoID, src, env.Repository, true, sm.snapshotInternal))
 	idle()
 
 	var third string
@@ -135,7 +135,7 @@ func TestIdenticalSnapshotIsSkippedAndFlaggedNoChanges(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("content of a"), 0o600))
 
 	src := snapshot.SourceInfo{Host: env.Repository.ClientOptions().Hostname, UserName: env.Repository.ClientOptions().Username, Path: dir}
-	sm := newSourceManager(src, s, LegacyRepoID, env.Repository)
+	sm := newSourceManager(src, s, testRepoID, env.Repository)
 
 	// a stored policy that still says "keep identical snapshots" must make no difference
 	require.NoError(t, policy.SetPolicy(ctx, env.RepositoryWriter, src, &policy.Policy{
@@ -164,7 +164,7 @@ func TestIdenticalSnapshotIsSkippedAndFlaggedNoChanges(t *testing.T) {
 	}
 
 	// first snapshot: nothing to compare against, so it's saved as usual, no "No changes" flag.
-	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
+	require.NoError(t, s.runSnapshotTask(ctx, testRepoID, src, env.Repository, true, sm.snapshotInternal))
 	require.Len(t, snapshotIDs(), 1)
 	require.NotContains(t, lastSnapshotTask().Counters, "No changes")
 
@@ -173,7 +173,7 @@ func TestIdenticalSnapshotIsSkippedAndFlaggedNoChanges(t *testing.T) {
 	sm.refreshStatus(ctx)
 
 	// nothing in the directory changed: the second attempt must not save a new manifest...
-	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
+	require.NoError(t, s.runSnapshotTask(ctx, testRepoID, src, env.Repository, true, sm.snapshotInternal))
 	require.Len(t, snapshotIDs(), 1, "no new manifest should be saved when nothing changed")
 
 	// ...and the task recording that attempt must say so.
@@ -182,10 +182,10 @@ func TestIdenticalSnapshotIsSkippedAndFlaggedNoChanges(t *testing.T) {
 	require.Equal(t, int64(1), task.Counters["No changes"].Value)
 
 	// ...and the run is kept against the snapshot it proved identical, once however often it repeats.
-	require.NoError(t, s.runSnapshotTask(ctx, LegacyRepoID, src, env.Repository, true, sm.snapshotInternal))
+	require.NoError(t, s.runSnapshotTask(ctx, testRepoID, src, env.Repository, true, sm.snapshotInternal))
 	require.Len(t, snapshotIDs(), 1)
 
-	checks := s.snapshotChecks(ctx, LegacyRepoID, src, mustLoad(t, ctx, env, src))
+	checks := s.snapshotChecks(ctx, testRepoID, src, mustLoad(t, ctx, env, src))
 	require.Len(t, checks, 1)
 	require.Equal(t, snapshotIDs()[0], string(checks[0].SnapshotID))
 	require.Equal(t, 2, checks[0].Checks)

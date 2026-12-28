@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -95,8 +96,10 @@ type Server struct {
 	// +checklocks:parallelSnapshotsMutex
 	maxParallelSnapshots int
 
+	// the snapshots finished since the last report, per target: each target's report goes out through its own
+	// notification profiles.
 	// +checklocks:parallelSnapshotsMutex
-	pendingMultiSnapshotStatus notifydata.MultiSnapshotStatus
+	pendingMultiSnapshotStatus map[string]notifydata.MultiSnapshotStatus
 
 	// verify holds one *verifier per connected repo id, keyed the same way s.repos is. It is its own
 	// verifierRegistry (a dedicated RWMutex, never serverMutex) rather than a field on connectedRepo,
@@ -234,181 +237,232 @@ func (r *verifierRegistry) delete(id string) *verifier {
 	return v
 }
 
-// LegacyRepoID is the fixed ID every repo connects under today, since nothing yet lets more than one repo
-// be connected at once (the entire HTTP/gRPC routing layer, and anything else not yet threaded through
-// connectedRepo, resolves through this one well-known ID). Stops being needed once Stage 2 threads a real
-// repo ID through HTTP requests. // TODO(stage-2): remove once request routing carries its own repo ID.
-const LegacyRepoID = "default"
+// connectedRepoIDs lists the ids of the targets that are connected now.
+func (s *Server) connectedRepoIDs() []string {
+	s.serverMutex.RLock()
+	defer s.serverMutex.RUnlock()
 
-// legacyRepo returns the one repo connected under LegacyRepoID, or nil if none is connected.
-// +checklocksread:s.serverMutex
-func (s *Server) legacyRepo() *connectedRepo {
-	return s.repos[LegacyRepoID]
+	ids := make([]string, 0, len(s.repos))
+	for id, cr := range s.repos {
+		if cr != nil && cr.rep != nil {
+			ids = append(ids, id)
+		}
+	}
+
+	sort.Strings(ids)
+
+	return ids
 }
 
-// registerAPI registers h at path for methods, and again at the same path nested under
-// /api/v1/repos/{repoID}/... -- the alias Stage 4/5 will use once a persisted registry and GUI exist.
-// captureRequestContext resolves {repoID} when present and falls back to LegacyRepoID when it isn't, so
-// this registration's own behavior at path is byte-for-byte unchanged.
-func registerAPI(m *mux.Router, path string, h http.HandlerFunc, methods ...string) {
+// knownRepoIDs lists the ids of every registered target, connected or not, and of any connected one the registry
+// does not know.
+func (s *Server) knownRepoIDs() []string {
+	seen := map[string]bool{}
+
+	if s.options.LocalDB != nil {
+		if entries, err := s.options.LocalDB.Repos(); err == nil {
+			for _, e := range entries {
+				seen[e.ID] = true
+			}
+		}
+	}
+
+	for _, id := range s.connectedRepoIDs() {
+		seen[id] = true
+	}
+
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+
+	sort.Strings(ids)
+
+	return ids
+}
+
+// registerRepoAPI registers h for one target's own data, at /api/v1/repos/{repoID}/... only. The request names its
+// target; there is no default one. The same path without a target is registered to refuse with a clear message,
+// so a client that forgot the target gets told so instead of a 404.
+func (s *Server) registerRepoAPI(m *mux.Router, path string, h http.HandlerFunc, methods ...string) {
+	m.HandleFunc("/api/v1/repos/{repoID}"+strings.TrimPrefix(path, "/api/v1"), h).Methods(methods...)
+	m.HandleFunc(path, s.noTarget).Methods(methods...)
+}
+
+// registerAppAPI registers h for something that belongs to the whole server and needs no target (the list of
+// targets, tasks across all of them, the rule and template stores, ...), at path. It is also reachable nested
+// under /api/v1/repos/{repoID}/..., which is what lets one client bound to a target use a single URL form;
+// a handler that cares (the task list, the target-level rules) reads the target from there.
+func registerAppAPI(m *mux.Router, path string, h http.HandlerFunc, methods ...string) {
 	m.HandleFunc(path, h).Methods(methods...)
 	m.HandleFunc("/api/v1/repos/{repoID}"+strings.TrimPrefix(path, "/api/v1"), h).Methods(methods...)
+}
+
+// noTarget answers a request for one target's data that did not say which target.
+func (s *Server) noTarget(w http.ResponseWriter, r *http.Request) {
+	s.requireAuth(csrfTokenNotRequired, func(ctx context.Context, rc requestContext) {
+		rc.w.Header().Set("Content-Type", "application/json")
+		rc.w.WriteHeader(http.StatusBadRequest)
+
+		_ = json.NewEncoder(rc.w).Encode(&serverapi.ErrorResponse{
+			Code:  serverapi.ErrorNoTarget,
+			Error: "no target given: this is a request for one target's data, use /api/v1/repos/{repoID}" + strings.TrimPrefix(rc.req.URL.Path, "/api/v1"),
+		})
+	})(w, r)
 }
 
 // SetupHTMLUIAPIHandlers registers API requests required by the HTMLUI.
 func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	// sources
-	registerAPI(m, "/api/v1/sources", s.handleUI(handleSourcesList), http.MethodGet)
-	registerAPI(m, "/api/v1/sources", s.handleUI(handleSourcesCreate), http.MethodPost)
-	registerAPI(m, "/api/v1/sources/remember", s.handleUI(handleSourcesRemember), http.MethodPost)
-	registerAPI(m, "/api/v1/sources/upload", s.handleUI(handleUpload), http.MethodPost)
-	registerAPI(m, "/api/v1/sources/cancel", s.handleUI(handleCancel), http.MethodPost)
-	registerAPI(m, "/api/v1/sources/verifications", s.handleUI(handleSourceVerifications), http.MethodPost)
-	registerAPI(m, "/api/v1/sources/unassign", s.handleUI(handleSourcesUnassign), http.MethodPost)
-	registerAPI(m, "/api/v1/sources-all", s.handleUIPossiblyNotConnected(handleSourcesAllList), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/sources", s.handleUI(handleSourcesList), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/sources", s.handleUI(handleSourcesCreate), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/sources/remember", s.handleUI(handleSourcesRemember), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/sources/upload", s.handleUI(handleUpload), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/sources/cancel", s.handleUI(handleCancel), http.MethodPost)
+	registerAppAPI(m, "/api/v1/sources/verifications", s.handleUIPossiblyNotConnected(handleSourceVerifications), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/sources/unassign", s.handleUI(handleSourcesUnassign), http.MethodPost)
+	registerAppAPI(m, "/api/v1/sources-all", s.handleUIPossiblyNotConnected(handleSourcesAllList), http.MethodGet)
 	// Forgetting a source is repo-agnostic, like listing them all -- it only ever touches LocalDB, never a
 	// specific connected repo, so it's registered once here rather than through registerAPI's per-repo
 	// {repoID} alias.
 	m.HandleFunc("/api/v1/sources/forget", s.handleUIPossiblyNotConnected(handleSourcesForget)).Methods(http.MethodPost)
 
 	// snapshots
-	registerAPI(m, "/api/v1/snapshots", s.handleUI(handleListSnapshots), http.MethodGet)
-	registerAPI(m, "/api/v1/snapshots/storage-stats", s.handleUI(handleSnapshotStorageStats), http.MethodGet)
-	registerAPI(m, "/api/v1/snapshots/task", s.handleUI(handleSnapshotTask), http.MethodGet)
-	registerAPI(m, "/api/v1/snapshots/diff", s.handleUI(handleSnapshotDiff), http.MethodGet)
-	registerAPI(m, "/api/v1/snapshots/verify", s.handleUI(handleSnapshotsVerify), http.MethodPost)
-	registerAPI(m, "/api/v1/verifies/queued", s.handleUI(handleQueuedVerifies), http.MethodGet)
-	registerAPI(m, "/api/v1/verifies/queued/cancel", s.handleUI(handleCancelQueuedVerify), http.MethodPost)
-	registerAPI(m, "/api/v1/snapshots/verifications", s.handleUI(handleSnapshotVerifications), http.MethodPost)
-	registerAPI(m, "/api/v1/snapshots/verifications/{id}/failures", s.handleUI(handleVerificationFailures), http.MethodGet)
-	registerAPI(m, "/api/v1/snapshots/delete", s.handleUI(handleDeleteSnapshots), http.MethodPost)
-	registerAPI(m, "/api/v1/snapshots/edit", s.handleUI(handleEditSnapshots), http.MethodPost)
-	registerAPI(m, "/api/v1/policy", s.handleUI(handlePolicyGet), http.MethodGet)
-	registerAPI(m, "/api/v1/policy", s.handleUI(handlePolicyPut), http.MethodPut)
-	registerAPI(m, "/api/v1/policy", s.handleUI(handlePolicyDelete), http.MethodDelete)
-	registerAPI(m, "/api/v1/policy/resolve", s.handleUI(handlePolicyResolve), http.MethodPost)
-	registerAPI(m, "/api/v1/policies", s.handleUI(handlePolicyList), http.MethodGet)
-	registerAPI(m, "/api/v1/refresh", s.handleUI(handleRefresh), http.MethodPost)
-	registerAPI(m, "/api/v1/objects/{objectID}", s.requireAuth(csrfTokenNotRequired, handleObjectGet), http.MethodGet)
-	registerAPI(m, "/api/v1/objects/{objectID}/open", s.handleUI(handleObjectOpen), http.MethodPost)
-	registerAPI(m, "/api/v1/restore", s.handleUI(handleRestore), http.MethodPost)
-	registerAPI(m, "/api/v1/estimate", s.handleUI(handleEstimate), http.MethodPost)
-	registerAPI(m, "/api/v1/paths/resolve", s.handleUI(handlePathResolve), http.MethodPost)
-	registerAPI(m, "/api/v1/paths/list", s.handleUIPossiblyNotConnected(handlePathList), http.MethodPost)
-	registerAPI(m, "/api/v1/paths/create", s.handleUIPossiblyNotConnected(handlePathCreate), http.MethodPost)
-	registerAPI(m, "/api/v1/cli", s.handleUI(handleCLIInfo), http.MethodGet)
-	registerAPI(m, "/api/v1/repo/status", s.handleUIPossiblyNotConnected(handleRepoStatus), http.MethodGet)
-	registerAPI(m, "/api/v1/repo/storage-usage", s.handleUI(handleRepoStorageUsage), http.MethodGet)
-	registerAPI(m, "/api/v1/repo/content-stats", s.handleUI(handleRepoContentStats), http.MethodGet)
-	registerAPI(m, "/api/v1/repo/pending-delete", s.handleUI(handleRepoPendingDelete), http.MethodGet)
-	registerAPI(m, "/api/v1/verify/status", s.handleUIPossiblyNotConnected(handleVerifyStatus), http.MethodGet)
-	registerAPI(m, "/api/v1/verify/run", s.handleUI(handleVerifyRun), http.MethodPost)
-	registerAPI(m, "/api/v1/verify/failing/dismiss", s.handleUI(handleVerifyDismiss), http.MethodPost)
-	registerAPI(m, "/api/v1/verify/checks/dismiss", s.handleUI(handleVerifyChecksDismiss), http.MethodPost)
-	registerAPI(m, "/api/v1/verify/test-notification", s.handleUI(handleVerifyTestNotification), http.MethodPost)
-	registerAPI(m, "/api/v1/exclusions", s.handleUI(handleExclusionsList), http.MethodGet)
-	registerAPI(m, "/api/v1/exclusions", s.handleUI(handleExclusionsAdd), http.MethodPost)
-	registerAPI(m, "/api/v1/exclusions/net", s.handleUI(handleExclusionsNet), http.MethodGet)
-	registerAPI(m, "/api/v1/exclusions/covered", s.handleUI(handleExclusionsCovered), http.MethodPost)
-	registerAPI(m, "/api/v1/exclusions/preview", s.handleUI(handleExclusionsPreview), http.MethodPost)
-	registerAPI(m, "/api/v1/exclusions/{id}", s.handleUI(handleExclusionsRemove), http.MethodDelete)
-	registerAPI(m, "/api/v1/exclusions/{id}", s.handleUI(handleExclusionsEdit), http.MethodPut)
-	registerAPI(m, "/api/v1/exclusions/{id}/move", s.handleUI(handleExclusionsMove), http.MethodPut)
-	registerAPI(m, "/api/v1/exclusions/{id}/restore", s.handleUI(handleExclusionsRestore), http.MethodPost)
-	registerAPI(m, "/api/v1/exclusions/respect-upstream", s.handleUI(handleExclusionsRespectUpstreamGet), http.MethodGet)
-	registerAPI(m, "/api/v1/exclusions/respect-upstream", s.handleUI(handleExclusionsRespectUpstreamSet), http.MethodPut)
-	registerAPI(m, "/api/v1/policy-templates", s.handleUI(handlePolicyTemplatesGet), http.MethodGet)
-	registerAPI(m, "/api/v1/policy-templates", s.handleUI(handlePolicyTemplatesPut), http.MethodPut)
-	registerAPI(m, "/api/v1/databases", s.handleUI(handleDatabasesList), http.MethodGet)
-	registerAPI(m, "/api/v1/caches", s.handleUI(handleCachesList), http.MethodGet)
-	registerAPI(m, "/api/v1/caches/clear", s.handleUI(handleCacheClear), http.MethodPost)
-	registerAPI(m, "/api/v1/databases/compact", s.handleUI(handleDatabaseCompact), http.MethodPost)
-	registerAPI(m, "/api/v1/databases/check", s.handleUI(handleDatabaseCheck), http.MethodPost)
-	registerAPI(m, "/api/v1/policy-templates/list", s.handleUI(handlePolicyTemplatesList), http.MethodGet)
-	registerAPI(m, "/api/v1/policy-templates", s.handleUI(handlePolicyTemplatesCreate), http.MethodPost)
-	registerAPI(m, "/api/v1/policy-templates", s.handleUI(handlePolicyTemplatesDelete), http.MethodDelete)
-	registerAPI(m, "/api/v1/policy-pairs", s.handleUI(handlePolicyPairGet), http.MethodGet)
-	registerAPI(m, "/api/v1/policy-pairs/list", s.handleUI(handlePolicyPairsList), http.MethodGet)
-	registerAPI(m, "/api/v1/policy-pairs/templates", s.handleUI(handlePolicyPairSetTemplates), http.MethodPut)
-	registerAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsList), http.MethodGet)
-	registerAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsAdd), http.MethodPost)
-	registerAPI(m, "/api/v1/ignored-errors/{id}", s.handleUIPossiblyNotConnected(handleIgnoredErrorsRemove), http.MethodDelete)
-	registerAPI(m, "/api/v1/ignored-errors/{id}", s.handleUIPossiblyNotConnected(handleIgnoredErrorsEdit), http.MethodPut)
-	registerAPI(m, "/api/v1/rules/status", s.handleUI(handleRulesStatus), http.MethodPost)
-	registerAPI(m, "/api/v1/rules/overlap", s.handleUI(handleRulesOverlap), http.MethodPost)
-	registerAPI(m, "/api/v1/notifications/destinations", s.handleUIPossiblyNotConnected(handleNotificationDestinationsGet), http.MethodGet)
-	registerAPI(m, "/api/v1/notifications/destinations", s.handleUIPossiblyNotConnected(handleNotificationDestinationsPut), http.MethodPut)
-	registerAPI(m, "/api/v1/notifications/destinations/{id}/test", s.handleUIPossiblyNotConnected(handleNotificationDestinationTest), http.MethodPost)
-	registerAPI(m, "/api/v1/notifications/smtp-test", s.handleUIPossiblyNotConnected(handleNotificationSMTPTest), http.MethodPost)
-	registerAPI(m, "/api/v1/notifications/preview", s.handleUIPossiblyNotConnected(handleNotificationPreview), http.MethodGet)
-	registerAPI(m, "/api/v1/notifications/log", s.handleUIPossiblyNotConnected(handleNotificationLog), http.MethodGet)
-	registerAPI(m, "/api/v1/search-range", s.handleUI(handleSearchRange), http.MethodGet)
-	registerAPI(m, "/api/v1/search", s.handleUI(handleSearchStart), http.MethodPost)
-	registerAPI(m, "/api/v1/search/{id}", s.handleUI(handleSearchStatus), http.MethodGet)
-	registerAPI(m, "/api/v1/search/{id}", s.handleUI(handleSearchCancel), http.MethodDelete)
-	registerAPI(m, "/api/v1/repo/sync", s.handleUI(handleRepoSync), http.MethodPost)
-	registerAPI(m, "/api/v1/repo/connect", s.handleUIPossiblyNotConnected(handleRepoConnect), http.MethodPost)
-	registerAPI(m, "/api/v1/repo/exists", s.handleUIPossiblyNotConnected(handleRepoExists), http.MethodPost)
-	registerAPI(m, "/api/v1/repo/s3/bucket", s.handleUIPossiblyNotConnected(handleCreateS3Bucket), http.MethodPost)
-	registerAPI(m, "/api/v1/repo/create", s.handleUIPossiblyNotConnected(handleRepoCreate), http.MethodPost)
-	registerAPI(m, "/api/v1/repo/description", s.handleUI(handleRepoSetDescription), http.MethodPost)
-	registerAPI(m, "/api/v1/repo/disconnect", s.handleUI(handleRepoDisconnect), http.MethodPost)
-	registerAPI(m, "/api/v1/repos", s.handleUIPossiblyNotConnected(handleReposList), http.MethodGet)
-	registerAPI(m, "/api/v1/repos", s.handleUIPossiblyNotConnected(handleReposAdd), http.MethodPost)
-	registerAPI(m, "/api/v1/repos/create", s.handleUIPossiblyNotConnected(handleReposCreate), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/snapshots", s.handleUI(handleListSnapshots), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/snapshots/storage-stats", s.handleUI(handleSnapshotStorageStats), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/snapshots/task", s.handleUI(handleSnapshotTask), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/snapshots/diff", s.handleUI(handleSnapshotDiff), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/snapshots/verify", s.handleUI(handleSnapshotsVerify), http.MethodPost)
+	registerAppAPI(m, "/api/v1/verifies/queued", s.handleUIPossiblyNotConnected(handleQueuedVerifies), http.MethodGet)
+	registerAppAPI(m, "/api/v1/verifies/queued/cancel", s.handleUIPossiblyNotConnected(handleCancelQueuedVerify), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/snapshots/verifications", s.handleUI(handleSnapshotVerifications), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/snapshots/verifications/{id}/failures", s.handleUI(handleVerificationFailures), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/snapshots/delete", s.handleUI(handleDeleteSnapshots), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/snapshots/edit", s.handleUI(handleEditSnapshots), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/policy", s.handleUI(handlePolicyGet), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/policy", s.handleUI(handlePolicyPut), http.MethodPut)
+	s.registerRepoAPI(m, "/api/v1/policy", s.handleUI(handlePolicyDelete), http.MethodDelete)
+	s.registerRepoAPI(m, "/api/v1/policy/resolve", s.handleUI(handlePolicyResolve), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/policies", s.handleUI(handlePolicyList), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/refresh", s.handleUI(handleRefresh), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/objects/{objectID}", s.requireAuth(csrfTokenNotRequired, handleObjectGet), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/objects/{objectID}/open", s.handleUI(handleObjectOpen), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/restore", s.handleUI(handleRestore), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/estimate", s.handleUI(handleEstimate), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/paths/resolve", s.handleUI(handlePathResolve), http.MethodPost)
+	registerAppAPI(m, "/api/v1/paths/list", s.handleUIPossiblyNotConnected(handlePathList), http.MethodPost)
+	registerAppAPI(m, "/api/v1/paths/create", s.handleUIPossiblyNotConnected(handlePathCreate), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/cli", s.handleUI(handleCLIInfo), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/repo/status", s.handleUIPossiblyNotConnected(handleRepoStatus), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/repo/storage-usage", s.handleUI(handleRepoStorageUsage), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/repo/content-stats", s.handleUI(handleRepoContentStats), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/repo/pending-delete", s.handleUI(handleRepoPendingDelete), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/verify/status", s.handleUIPossiblyNotConnected(handleVerifyStatus), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/verify/run", s.handleUI(handleVerifyRun), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/verify/failing/dismiss", s.handleUI(handleVerifyDismiss), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/verify/checks/dismiss", s.handleUI(handleVerifyChecksDismiss), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/verify/test-notification", s.handleUI(handleVerifyTestNotification), http.MethodPost)
+	registerAppAPI(m, "/api/v1/exclusions", s.handleUIPossiblyNotConnected(handleExclusionsList), http.MethodGet)
+	registerAppAPI(m, "/api/v1/exclusions", s.handleUIPossiblyNotConnected(handleExclusionsAdd), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/exclusions/net", s.handleUI(handleExclusionsNet), http.MethodGet)
+	registerAppAPI(m, "/api/v1/exclusions/covered", s.handleUIPossiblyNotConnected(handleExclusionsCovered), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/exclusions/preview", s.handleUI(handleExclusionsPreview), http.MethodPost)
+	registerAppAPI(m, "/api/v1/exclusions/{id}", s.handleUIPossiblyNotConnected(handleExclusionsRemove), http.MethodDelete)
+	registerAppAPI(m, "/api/v1/exclusions/{id}", s.handleUIPossiblyNotConnected(handleExclusionsEdit), http.MethodPut)
+	registerAppAPI(m, "/api/v1/exclusions/{id}/move", s.handleUIPossiblyNotConnected(handleExclusionsMove), http.MethodPut)
+	registerAppAPI(m, "/api/v1/exclusions/{id}/restore", s.handleUIPossiblyNotConnected(handleExclusionsRestore), http.MethodPost)
+	registerAppAPI(m, "/api/v1/exclusions/respect-upstream", s.handleUIPossiblyNotConnected(handleExclusionsRespectUpstreamGet), http.MethodGet)
+	registerAppAPI(m, "/api/v1/exclusions/respect-upstream", s.handleUIPossiblyNotConnected(handleExclusionsRespectUpstreamSet), http.MethodPut)
+	registerAppAPI(m, "/api/v1/policy-templates", s.handleUIPossiblyNotConnected(handlePolicyTemplatesGet), http.MethodGet)
+	registerAppAPI(m, "/api/v1/policy-templates", s.handleUIPossiblyNotConnected(handlePolicyTemplatesPut), http.MethodPut)
+	registerAppAPI(m, "/api/v1/databases", s.handleUIPossiblyNotConnected(handleDatabasesList), http.MethodGet)
+	registerAppAPI(m, "/api/v1/caches", s.handleUIPossiblyNotConnected(handleCachesList), http.MethodGet)
+	registerAppAPI(m, "/api/v1/caches/clear", s.handleUIPossiblyNotConnected(handleCacheClear), http.MethodPost)
+	registerAppAPI(m, "/api/v1/databases/compact", s.handleUIPossiblyNotConnected(handleDatabaseCompact), http.MethodPost)
+	registerAppAPI(m, "/api/v1/databases/check", s.handleUIPossiblyNotConnected(handleDatabaseCheck), http.MethodPost)
+	registerAppAPI(m, "/api/v1/policy-templates/list", s.handleUIPossiblyNotConnected(handlePolicyTemplatesList), http.MethodGet)
+	registerAppAPI(m, "/api/v1/policy-templates", s.handleUIPossiblyNotConnected(handlePolicyTemplatesCreate), http.MethodPost)
+	registerAppAPI(m, "/api/v1/policy-templates", s.handleUIPossiblyNotConnected(handlePolicyTemplatesDelete), http.MethodDelete)
+	s.registerRepoAPI(m, "/api/v1/policy-pairs", s.handleUI(handlePolicyPairGet), http.MethodGet)
+	registerAppAPI(m, "/api/v1/policy-pairs/list", s.handleUIPossiblyNotConnected(handlePolicyPairsList), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/policy-pairs/templates", s.handleUI(handlePolicyPairSetTemplates), http.MethodPut)
+	registerAppAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsList), http.MethodGet)
+	registerAppAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsAdd), http.MethodPost)
+	registerAppAPI(m, "/api/v1/ignored-errors/{id}", s.handleUIPossiblyNotConnected(handleIgnoredErrorsRemove), http.MethodDelete)
+	registerAppAPI(m, "/api/v1/ignored-errors/{id}", s.handleUIPossiblyNotConnected(handleIgnoredErrorsEdit), http.MethodPut)
+	registerAppAPI(m, "/api/v1/rules/status", s.handleUIPossiblyNotConnected(handleRulesStatus), http.MethodPost)
+	registerAppAPI(m, "/api/v1/rules/overlap", s.handleUIPossiblyNotConnected(handleRulesOverlap), http.MethodPost)
+	registerAppAPI(m, "/api/v1/notifications/destinations", s.handleUIPossiblyNotConnected(handleNotificationDestinationsGet), http.MethodGet)
+	registerAppAPI(m, "/api/v1/notifications/destinations", s.handleUIPossiblyNotConnected(handleNotificationDestinationsPut), http.MethodPut)
+	registerAppAPI(m, "/api/v1/notifications/destinations/{id}/test", s.handleUIPossiblyNotConnected(handleNotificationDestinationTest), http.MethodPost)
+	registerAppAPI(m, "/api/v1/notifications/smtp-test", s.handleUIPossiblyNotConnected(handleNotificationSMTPTest), http.MethodPost)
+	registerAppAPI(m, "/api/v1/notifications/preview", s.handleUIPossiblyNotConnected(handleNotificationPreview), http.MethodGet)
+	registerAppAPI(m, "/api/v1/notifications/log", s.handleUIPossiblyNotConnected(handleNotificationLog), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/search-range", s.handleUI(handleSearchRange), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/search", s.handleUI(handleSearchStart), http.MethodPost)
+	registerAppAPI(m, "/api/v1/search/{id}", s.handleUIPossiblyNotConnected(handleSearchStatus), http.MethodGet)
+	registerAppAPI(m, "/api/v1/search/{id}", s.handleUIPossiblyNotConnected(handleSearchCancel), http.MethodDelete)
+	s.registerRepoAPI(m, "/api/v1/repo/sync", s.handleUI(handleRepoSync), http.MethodPost)
+	registerAppAPI(m, "/api/v1/repo/exists", s.handleUIPossiblyNotConnected(handleRepoExists), http.MethodPost)
+	registerAppAPI(m, "/api/v1/repo/s3/bucket", s.handleUIPossiblyNotConnected(handleCreateS3Bucket), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/repo/description", s.handleUI(handleRepoSetDescription), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/repo/disconnect", s.handleUI(handleRepoDisconnect), http.MethodPost)
+	registerAppAPI(m, "/api/v1/repos", s.handleUIPossiblyNotConnected(handleReposList), http.MethodGet)
+	registerAppAPI(m, "/api/v1/repos", s.handleUIPossiblyNotConnected(handleReposAdd), http.MethodPost)
+	registerAppAPI(m, "/api/v1/repos/create", s.handleUIPossiblyNotConnected(handleReposCreate), http.MethodPost)
 	// Not registerAPI: its own path already contains {repoID} as the registry entry being removed, and
 	// registerAPI's own nested-alias form would otherwise duplicate that same variable name in one route.
 	m.HandleFunc("/api/v1/repos/{repoID}", s.handleUIPossiblyNotConnected(handleReposRemove)).Methods(http.MethodDelete)
 	m.HandleFunc("/api/v1/repos/{repoID}", s.handleUIPossiblyNotConnected(handleReposUpdate)).Methods(http.MethodPatch)
-	registerAPI(m, "/api/v1/repo/algorithms", s.handleUIPossiblyNotConnected(handleRepoSupportedAlgorithms), http.MethodGet)
-	registerAPI(m, "/api/v1/repo/throttle", s.handleUI(handleRepoGetThrottle), http.MethodGet)
-	registerAPI(m, "/api/v1/repo/throttle", s.handleUI(handleRepoSetThrottle), http.MethodPut)
+	registerAppAPI(m, "/api/v1/repo/algorithms", s.handleUIPossiblyNotConnected(handleRepoSupportedAlgorithms), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/repo/throttle", s.handleUI(handleRepoGetThrottle), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/repo/throttle", s.handleUI(handleRepoSetThrottle), http.MethodPut)
 
-	registerAPI(m, "/api/v1/mounts", s.handleUI(handleMountCreate), http.MethodPost)
-	registerAPI(m, "/api/v1/mounts/{rootObjectID}/open", s.handleUI(handleMountOpen), http.MethodPost)
-	registerAPI(m, "/api/v1/mounts/{rootObjectID}", s.handleUI(handleMountDelete), http.MethodDelete)
-	registerAPI(m, "/api/v1/mounts/{rootObjectID}", s.handleUI(handleMountGet), http.MethodGet)
-	registerAPI(m, "/api/v1/mounts", s.handleUI(handleMountList), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/mounts", s.handleUI(handleMountCreate), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/mounts/{rootObjectID}/open", s.handleUI(handleMountOpen), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/mounts/{rootObjectID}", s.handleUI(handleMountDelete), http.MethodDelete)
+	s.registerRepoAPI(m, "/api/v1/mounts/{rootObjectID}", s.handleUI(handleMountGet), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/mounts", s.handleUI(handleMountList), http.MethodGet)
 
-	registerAPI(m, "/api/v1/current-user", s.handleUIPossiblyNotConnected(handleCurrentUser), http.MethodGet)
-	registerAPI(m, "/api/v1/ui-preferences", s.handleUIPossiblyNotConnected(handleGetUIPreferences), http.MethodGet)
-	registerAPI(m, "/api/v1/ui-preferences", s.handleUIPossiblyNotConnected(handleSetUIPreferences), http.MethodPut)
+	registerAppAPI(m, "/api/v1/current-user", s.handleUIPossiblyNotConnected(handleCurrentUser), http.MethodGet)
+	registerAppAPI(m, "/api/v1/ui-preferences", s.handleUIPossiblyNotConnected(handleGetUIPreferences), http.MethodGet)
+	registerAppAPI(m, "/api/v1/ui-preferences", s.handleUIPossiblyNotConnected(handleSetUIPreferences), http.MethodPut)
 
-	registerAPI(m, "/api/v1/tasks-summary", s.handleUIPossiblyNotConnected(handleTaskSummary), http.MethodGet)
-	registerAPI(m, "/api/v1/tasks", s.handleUIPossiblyNotConnected(handleTaskList), http.MethodGet)
-	registerAPI(m, "/api/v1/tasks-all", s.handleUIPossiblyNotConnected(handleTaskListAll), http.MethodGet)
-	registerAPI(m, "/api/v1/tasks/upcoming", s.handleUIPossiblyNotConnected(handleTasksUpcoming), http.MethodGet)
-	registerAPI(m, "/api/v1/tasks/{taskID}", s.handleUIPossiblyNotConnected(handleTaskInfo), http.MethodGet)
-	registerAPI(m, "/api/v1/tasks/{taskID}/errors", s.handleUIPossiblyNotConnected(handleTaskErrors), http.MethodGet)
-	registerAPI(m, "/api/v1/repo/storage-usage-history", s.handleUI(handleStorageUsageHistory), http.MethodGet)
-	registerAPI(m, "/api/v1/tasks/{taskID}/logs", s.handleUIPossiblyNotConnected(handleTaskLogs), http.MethodGet)
-	registerAPI(m, "/api/v1/tasks/{taskID}/cancel", s.handleUIPossiblyNotConnected(handleTaskCancel), http.MethodPost)
+	registerAppAPI(m, "/api/v1/tasks-summary", s.handleUIPossiblyNotConnected(handleTaskSummary), http.MethodGet)
+	registerAppAPI(m, "/api/v1/tasks", s.handleUIPossiblyNotConnected(handleTaskList), http.MethodGet)
+	registerAppAPI(m, "/api/v1/tasks-all", s.handleUIPossiblyNotConnected(handleTaskListAll), http.MethodGet)
+	registerAppAPI(m, "/api/v1/tasks/upcoming", s.handleUIPossiblyNotConnected(handleTasksUpcoming), http.MethodGet)
+	registerAppAPI(m, "/api/v1/tasks/{taskID}", s.handleUIPossiblyNotConnected(handleTaskInfo), http.MethodGet)
+	registerAppAPI(m, "/api/v1/tasks/{taskID}/errors", s.handleUIPossiblyNotConnected(handleTaskErrors), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/repo/storage-usage-history", s.handleUI(handleStorageUsageHistory), http.MethodGet)
+	registerAppAPI(m, "/api/v1/tasks/{taskID}/logs", s.handleUIPossiblyNotConnected(handleTaskLogs), http.MethodGet)
+	registerAppAPI(m, "/api/v1/tasks/{taskID}/cancel", s.handleUIPossiblyNotConnected(handleTaskCancel), http.MethodPost)
 
-	registerAPI(m, "/api/v1/notificationProfiles", s.handleUI(handleNotificationProfileCreate), http.MethodPost)
-	registerAPI(m, "/api/v1/notificationProfiles/{profileName}", s.handleUI(handleNotificationProfileDelete), http.MethodDelete)
-	registerAPI(m, "/api/v1/notificationProfiles/{profileName}", s.handleUI(handleNotificationProfileGet), http.MethodGet)
-	registerAPI(m, "/api/v1/notificationProfiles", s.handleUI(handleNotificationProfileList), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/notificationProfiles", s.handleUI(handleNotificationProfileCreate), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/notificationProfiles/{profileName}", s.handleUI(handleNotificationProfileDelete), http.MethodDelete)
+	s.registerRepoAPI(m, "/api/v1/notificationProfiles/{profileName}", s.handleUI(handleNotificationProfileGet), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/notificationProfiles", s.handleUI(handleNotificationProfileList), http.MethodGet)
 
-	registerAPI(m, "/api/v1/testNotificationProfile", s.handleUI(handleNotificationProfileTest), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/testNotificationProfile", s.handleUI(handleNotificationProfileTest), http.MethodPost)
 }
 
 // SetupControlAPIHandlers registers control API handlers.
 func (s *Server) SetupControlAPIHandlers(m *mux.Router) {
 	// server control API, requires authentication as `server-control` and no CSRF token.
-	registerAPI(m, "/api/v1/control/sources", s.handleServerControlAPI(handleSourcesList), http.MethodGet)
-	registerAPI(m, "/api/v1/control/status", s.handleServerControlAPIPossiblyNotConnected(handleRepoStatus), http.MethodGet)
-	registerAPI(m, "/api/v1/control/flush", s.handleServerControlAPI(handleFlush), http.MethodPost)
-	registerAPI(m, "/api/v1/control/refresh", s.handleServerControlAPI(handleRefresh), http.MethodPost)
-	registerAPI(m, "/api/v1/control/shutdown", s.handleServerControlAPIPossiblyNotConnected(handleShutdown), http.MethodPost)
-	registerAPI(m, "/api/v1/control/trigger-snapshot", s.handleServerControlAPI(handleUpload), http.MethodPost)
-	registerAPI(m, "/api/v1/control/cancel-snapshot", s.handleServerControlAPI(handleCancel), http.MethodPost)
-	registerAPI(m, "/api/v1/control/pause-source", s.handleServerControlAPI(handlePause), http.MethodPost)
-	registerAPI(m, "/api/v1/control/resume-source", s.handleServerControlAPI(handleResume), http.MethodPost)
-	registerAPI(m, "/api/v1/control/throttle", s.handleServerControlAPI(handleRepoGetThrottle), http.MethodGet)
-	registerAPI(m, "/api/v1/control/throttle", s.handleServerControlAPI(handleRepoSetThrottle), http.MethodPut)
-	registerAPI(m, "/api/v1/control/repos", s.handleServerControlAPIPossiblyNotConnected(handleReposList), http.MethodGet)
-	registerAPI(m, "/api/v1/control/repos", s.handleServerControlAPIPossiblyNotConnected(handleReposAdd), http.MethodPost)
-	registerAPI(m, "/api/v1/control/repos/create", s.handleServerControlAPIPossiblyNotConnected(handleReposCreate), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/control/sources", s.handleServerControlAPI(handleSourcesList), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/control/status", s.handleServerControlAPIPossiblyNotConnected(handleRepoStatus), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/control/flush", s.handleServerControlAPI(handleFlush), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/control/refresh", s.handleServerControlAPI(handleRefresh), http.MethodPost)
+	registerAppAPI(m, "/api/v1/control/shutdown", s.handleServerControlAPIPossiblyNotConnected(handleShutdown), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/control/trigger-snapshot", s.handleServerControlAPI(handleUpload), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/control/cancel-snapshot", s.handleServerControlAPI(handleCancel), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/control/pause-source", s.handleServerControlAPI(handlePause), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/control/resume-source", s.handleServerControlAPI(handleResume), http.MethodPost)
+	s.registerRepoAPI(m, "/api/v1/control/throttle", s.handleServerControlAPI(handleRepoGetThrottle), http.MethodGet)
+	s.registerRepoAPI(m, "/api/v1/control/throttle", s.handleServerControlAPI(handleRepoSetThrottle), http.MethodPut)
+	registerAppAPI(m, "/api/v1/control/repos", s.handleServerControlAPIPossiblyNotConnected(handleReposList), http.MethodGet)
+	registerAppAPI(m, "/api/v1/control/repos", s.handleServerControlAPIPossiblyNotConnected(handleReposAdd), http.MethodPost)
+	registerAppAPI(m, "/api/v1/control/repos/create", s.handleServerControlAPIPossiblyNotConnected(handleReposCreate), http.MethodPost)
 	// Not registerAPI -- see the matching UI route's own comment above.
 	m.HandleFunc("/api/v1/control/repos/{repoID}", s.handleServerControlAPIPossiblyNotConnected(handleReposRemove)).Methods(http.MethodDelete)
 	m.HandleFunc("/api/v1/control/repos/{repoID}", s.handleServerControlAPIPossiblyNotConnected(handleReposUpdate)).Methods(http.MethodPatch)
@@ -505,14 +559,12 @@ func (s *Server) captureRequestContext(w http.ResponseWriter, r *http.Request) r
 	s.serverMutex.RLock()
 	defer s.serverMutex.RUnlock()
 
+	// there is no default target: a request that names none has none (and no repository)
 	id := mux.Vars(r)["repoID"]
-	if id == "" {
-		id = LegacyRepoID
-	}
 
 	var rep repo.Repository
 
-	if cr := s.repos[id]; cr != nil {
+	if cr := s.repos[id]; id != "" && cr != nil {
 		rep = cr.rep
 	}
 
@@ -805,7 +857,7 @@ func (s *Server) beginUpload(ctx context.Context, src snapshot.SourceInfo) bool 
 	return true
 }
 
-func (s *Server) endUpload(ctx context.Context, src snapshot.SourceInfo, mwe *notifydata.ManifestWithError) {
+func (s *Server) endUpload(ctx context.Context, repoID string, src snapshot.SourceInfo, mwe *notifydata.ManifestWithError) {
 	s.parallelSnapshotsMutex.Lock()
 	defer s.parallelSnapshotsMutex.Unlock()
 
@@ -815,25 +867,33 @@ func (s *Server) endUpload(ctx context.Context, src snapshot.SourceInfo, mwe *no
 
 	s.currentParallelSnapshots--
 
-	s.pendingMultiSnapshotStatus.Snapshots = append(s.pendingMultiSnapshotStatus.Snapshots, mwe)
+	if s.pendingMultiSnapshotStatus == nil {
+		s.pendingMultiSnapshotStatus = map[string]notifydata.MultiSnapshotStatus{}
+	}
 
-	// send a single snapshot report when last parallel snapshot completes.
+	st := s.pendingMultiSnapshotStatus[repoID]
+	st.Snapshots = append(st.Snapshots, mwe)
+	s.pendingMultiSnapshotStatus[repoID] = st
+
+	// send one snapshot report per target when the last parallel snapshot completes.
 	if s.currentParallelSnapshots == 0 {
-		go s.sendSnapshotReport(s.pendingMultiSnapshotStatus)
+		for id, st := range s.pendingMultiSnapshotStatus {
+			go s.sendSnapshotReport(id, st)
+		}
 
-		s.pendingMultiSnapshotStatus.Snapshots = nil
+		s.pendingMultiSnapshotStatus = nil
 	}
 
 	// notify one of the waiters
 	s.parallelSnapshotsChanged.Signal()
 }
 
-func (s *Server) sendSnapshotReport(st notifydata.MultiSnapshotStatus) {
+func (s *Server) sendSnapshotReport(repoID string, st notifydata.MultiSnapshotStatus) {
 	s.serverMutex.Lock()
 
 	var rep repo.Repository
 
-	if cr := s.legacyRepo(); cr != nil {
+	if cr := s.repos[repoID]; cr != nil {
 		rep = cr.rep
 	}
 
@@ -1002,9 +1062,8 @@ func (s *Server) syncSourcesLocked(ctx context.Context, cr *connectedRepo) error
 		return errors.Wrap(err, "unable to get user policy")
 	}
 
-	// TODO(stage-N): derived from whichever connectedRepo syncs last when more than one is ever actually
-	// connected -- fine today since only LegacyRepoID exists, but needs a real per-N-repos decision
-	// (explicit server-level config vs. min/max across repos) once a second repo can really connect.
+	// TODO: derived from whichever connectedRepo syncs last, which is arbitrary with more than one target
+	// connected -- needs a real decision (explicit server-level config vs. min/max across targets).
 	s.setMaxParallelSnapshotsLocked(userhostPol.UploadPolicy.MaxParallelSnapshots.OrDefault(1))
 
 	for _, ss := range snapshotSources {
@@ -1213,7 +1272,12 @@ func (s *Server) ServeStaticFiles(m *mux.Router, fs http.FileSystem) {
 
 // Options encompasses all API server options.
 type Options struct {
-	ConfigFile               string
+	// ConfigFile is the repository config the server was started with. It is only where a first target is
+	// seeded from and where new targets' config files are placed beside -- no request ever defaults to it.
+	ConfigFile string
+	// RepositoryServerRepoID is the target that repository clients (kopia repo connect server) are served from.
+	// Empty: the server accepts no repository clients.
+	RepositoryServerRepoID   string
 	ConnectOptions           *repo.ConnectOptions
 	RefreshInterval          time.Duration
 	MaxConcurrency           int
@@ -1391,7 +1455,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 
 	result.Manifest.Source = src
 
-	defer s.endUpload(ctx, src, &result)
+	defer s.endUpload(ctx, id, src, &result)
 
 	var taskID string
 
@@ -1667,7 +1731,7 @@ func (s *Server) isLocal(src snapshot.SourceInfo, cr *connectedRepo) bool {
 }
 
 // getOrCreateSourceManager, deleteSourceManager and snapshotAllSourceManagers take the connected-repo id
-// their caller resolved (see requestContext.repoID) instead of always resolving LegacyRepoID themselves.
+// their caller resolved (see requestContext.repoID).
 func (s *Server) getOrCreateSourceManager(ctx context.Context, id string, src snapshot.SourceInfo) *sourceManager {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()

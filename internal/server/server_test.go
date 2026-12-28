@@ -82,6 +82,7 @@ func TestServerUIAccessDeniedToRemoteUser(t *testing.T) {
 
 	remoteUserClient, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             si.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: si.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUsername + "@" + servertesting.TestHostname,
 		Password:                            servertesting.TestPassword,
@@ -90,6 +91,7 @@ func TestServerUIAccessDeniedToRemoteUser(t *testing.T) {
 
 	uiUserWithoutCSRFToken, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             si.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: si.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,
@@ -99,6 +101,7 @@ func TestServerUIAccessDeniedToRemoteUser(t *testing.T) {
 
 	uiUserClient, err := apiclient.NewKopiaAPIClient(apiclient.Options{
 		BaseURL:                             si.BaseURL,
+		RepoID:                              servertesting.TestRepoID,
 		TrustedServerCertificateFingerprint: si.TrustedServerCertificateFingerprint,
 		Username:                            servertesting.TestUIUsername,
 		Password:                            servertesting.TestUIPassword,

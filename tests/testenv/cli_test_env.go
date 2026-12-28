@@ -299,6 +299,11 @@ func (e *CLITest) cmdArgs(args []string) []string {
 		suffix = append(suffix, "--task-history-file", filepath.Join(e.ConfigDir, "kopia-server.db"))
 	}
 
+	// the tests that connect repository clients to a server expect it to serve them
+	if len(args) >= 2 && args[0] == "server" && args[1] == "start" && !containsFlag(args, "--serve-repository-clients") {
+		suffix = append(suffix, "--serve-repository-clients")
+	}
+
 	return append(append(append([]string(nil), e.fixedArgs...), args...), suffix...)
 }
 

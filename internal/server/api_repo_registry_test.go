@@ -28,18 +28,14 @@ func TestConfigFileForIsScopedPerRepo(t *testing.T) {
 	require.Equal(t, "/b/repository.config", s.configFileFor("second"), "a second repo's own config file, not the first's")
 }
 
-// TestConfigFileForFallsBackWithoutRegistry confirms the legacy single-repo default still works when no
-// registry is set at all (LocalDB == nil) -- some tests construct *Server directly without one.
-func TestConfigFileForFallsBackWithoutRegistry(t *testing.T) {
+// TestConfigFileForHasNoFallback confirms an id the registry does not know, or no registry at all, resolves to
+// nothing: there is no default config file to fall back to.
+func TestConfigFileForHasNoFallback(t *testing.T) {
 	s := &Server{options: Options{ConfigFile: "/a/repository.config"}}
 
-	require.Equal(t, "/a/repository.config", s.configFileFor("default"))
-	require.Equal(t, "/a/repository.config", s.configFileFor("anything"), "no registry to consult, always falls back")
-}
+	require.Empty(t, s.configFileFor("default"))
+	require.Empty(t, s.configFileFor("anything"), "no registry to consult")
 
-// TestConfigFileForFallsBackWhenIDNotRegistered confirms an id the registry doesn't know about still
-// resolves to something sane rather than an empty string.
-func TestConfigFileForFallsBackWhenIDNotRegistered(t *testing.T) {
 	dir := t.TempDir()
 	db, err := taskstore.Open(filepath.Join(dir, "config.db"), filepath.Join(dir, "ops.db"), "")
 	require.NoError(t, err)
@@ -47,7 +43,7 @@ func TestConfigFileForFallsBackWhenIDNotRegistered(t *testing.T) {
 
 	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: "default", DisplayName: "Default", ConfigFile: "/a/repository.config"}))
 
-	s := &Server{options: Options{LocalDB: db, ConfigFile: "/a/repository.config"}}
+	s = &Server{options: Options{LocalDB: db, ConfigFile: "/a/repository.config"}}
 
-	require.Equal(t, "/a/repository.config", s.configFileFor("never-registered"))
+	require.Empty(t, s.configFileFor("never-registered"))
 }

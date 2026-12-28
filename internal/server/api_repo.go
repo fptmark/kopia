@@ -103,53 +103,8 @@ func maybeDecodeToken(req *serverapi.ConnectRepositoryRequest) *apiError {
 	return nil
 }
 
-func handleRepoCreate(ctx context.Context, rc requestContext) (any, *apiError) {
-	if rc.rep != nil {
-		return nil, requestError(serverapi.ErrorAlreadyConnected, "already connected")
-	}
-
-	var req serverapi.CreateRepositoryRequest
-
-	if err := json.Unmarshal(rc.body, &req); err != nil {
-		return nil, unableToDecodeRequest(err)
-	}
-
-	if err := maybeDecodeToken(&req.ConnectRepositoryRequest); err != nil {
-		return nil, err
-	}
-
-	st, err := blob.NewStorage(ctx, req.Storage, true)
-	if err != nil {
-		return nil, requestError(serverapi.ErrorStorageConnection, "unable to connect to storage: "+err.Error())
-	}
-	defer st.Close(ctx) //nolint:errcheck
-
-	if err = repo.Initialize(ctx, st, &req.NewRepositoryOptions, req.Password); err != nil {
-		return nil, repoErrorToAPIError(err)
-	}
-
-	opts := rc.srv.getOptions()
-
-	newRepo, err := connectAndOpen(ctx, req.Storage, req.Password, rc.srv.getConnectOptions(req.ClientOptions), opts.ConfigFile, opts)
-	if err != nil {
-		return nil, repoErrorToAPIError(err)
-	}
-
-	err = rc.srv.ConnectRepo(ctx, rc.repoID, newRepo)
-	if err != nil {
-		return nil, repoErrorToAPIError(err)
-	}
-
-	if err := seedNewRepoDefaults(ctx, newRepo); err != nil {
-		return nil, internalServerError(err)
-	}
-
-	return handleRepoStatus(ctx, rc)
-}
-
 // seedNewRepoDefaults writes the default global policy and maintenance params into a freshly initialized
-// repository -- shared by handleRepoCreate (the legacy single-repo path) and handleReposCreate (a new
-// target), since both initialize brand-new storage the same way.
+// repository -- used by handleReposCreate when it initializes a new target.
 func seedNewRepoDefaults(ctx context.Context, rep repo.Repository) error {
 	return repo.WriteSession(ctx, rep, repo.WriteSessionOptions{
 		Purpose: "seedNewRepoDefaults",
@@ -228,51 +183,6 @@ func handleCreateS3Bucket(ctx context.Context, rc requestContext) (any, *apiErro
 	return serverapi.Empty{}, nil
 }
 
-func handleRepoConnect(ctx context.Context, rc requestContext) (any, *apiError) {
-	if rc.rep != nil {
-		return nil, requestError(serverapi.ErrorAlreadyConnected, "already connected")
-	}
-
-	var req serverapi.ConnectRepositoryRequest
-
-	if err := json.Unmarshal(rc.body, &req); err != nil {
-		return nil, unableToDecodeRequest(err)
-	}
-
-	if err := maybeDecodeToken(&req); err != nil {
-		return nil, err
-	}
-
-	connOpts := rc.srv.getConnectOptions(req.ClientOptions)
-	opts := rc.srv.getOptions()
-
-	asyncTaskID, err := rc.srv.InitRepositoryAsync(ctx, rc.repoID, "Connect",
-		func(ctx context.Context) (repo.Repository, error) {
-			if req.APIServer != nil {
-				return connectAPIServerAndOpen(ctx, req.APIServer, req.Password, connOpts, opts.ConfigFile, opts)
-			}
-
-			return connectAndOpen(ctx, req.Storage, req.Password, connOpts, opts.ConfigFile, opts)
-		}, false, false)
-	if err != nil {
-		return nil, repoErrorToAPIError(err)
-	}
-
-	wt := syncConnectWaitTime
-	if sec := req.SyncWaitTimeSeconds; sec != 0 {
-		wt = time.Second * time.Duration(sec)
-	}
-
-	if ti, ok := rc.srv.taskManager().WaitForTask(ctx, asyncTaskID, wt); ok {
-		if ti.Error != nil {
-			// task has already finished synchronously and failed.
-			return nil, repoErrorToAPIError(ti.Error)
-		}
-	}
-
-	return handleRepoStatus(ctx, rc)
-}
-
 func handleRepoSetDescription(ctx context.Context, rc requestContext) (any, *apiError) {
 	var req repo.ClientOptions
 
@@ -283,7 +193,7 @@ func handleRepoSetDescription(ctx context.Context, rc requestContext) (any, *api
 	cliOpt := rc.rep.ClientOptions()
 	cliOpt.Description = req.Description
 
-	if err := repo.SetClientOptions(ctx, rc.srv.getOptions().ConfigFile, cliOpt); err != nil {
+	if err := repo.SetClientOptions(ctx, rc.srv.configFileFor(rc.repoID), cliOpt); err != nil {
 		return nil, internalServerError(err)
 	}
 
@@ -401,9 +311,7 @@ func (s *Server) getConnectOptions(cliOpts repo.ClientOptions) *repo.ConnectOpti
 }
 
 // connectAPIServerAndOpen connects to a repository server and opens it, writing configFile -- callers
-// must pass the right repo id's own config path (see configFileFor): this used to always read
-// opts.ConfigFile, which silently clobbered the legacy repo's config file the moment a second repo id
-// was ever involved.
+// must pass the right repo id's own config path (see configFileFor).
 func connectAPIServerAndOpen(ctx context.Context, si *repo.APIServerInfo, password string, connectOpts *repo.ConnectOptions, configFile string, opts *Options) (repo.Repository, error) {
 	if err := passwordpersist.OnSuccess(
 		ctx, repo.ConnectAPIServer(ctx, configFile, si, password, connectOpts),
@@ -442,11 +350,7 @@ func handleRepoDisconnect(ctx context.Context, rc requestContext) (any, *apiErro
 	return &serverapi.Empty{}, nil
 }
 
-// configFileFor resolves id's own repository.config path via the multi-repo registry, falling back to
-// s.options.ConfigFile (the legacy, single-repo default) when the registry doesn't have it -- LocalDB
-// is nil in some tests that never set up a local database, and a repo connected outside the registry
-// (shouldn't happen via any real code path, but defensively) should still resolve to something sane for
-// id == LegacyRepoID specifically.
+// configFileFor resolves id's own repository.config path via the registry, "" when id is not registered.
 func (s *Server) configFileFor(id string) string {
 	if s.options.LocalDB != nil {
 		if r, ok, err := s.options.LocalDB.GetRepo(id); err == nil && ok {
@@ -454,18 +358,21 @@ func (s *Server) configFileFor(id string) string {
 		}
 	}
 
-	return s.options.ConfigFile
+	return ""
 }
 
 // disconnect tears down id's connection and its on-disk credentials/config -- never its repository data.
-// Resolves id's own config file via the registry: before multi-repo Stage 4, this always used
-// s.options.ConfigFile unconditionally, which was correct with exactly one repo ever connected but would
-// have torn down the WRONG repo's config/password once a second one existed.
+// Resolves id's own config file via the registry.
 func (s *Server) disconnect(ctx context.Context, id string) error {
 	configFile := s.configFileFor(id)
 
 	if err := s.DisconnectRepo(ctx, id); err != nil {
 		return err
+	}
+
+	if configFile == "" {
+		// not registered: nothing on disk is known to belong to it, so nothing is touched
+		return nil
 	}
 
 	if err := repo.Disconnect(ctx, configFile); err != nil {
@@ -526,8 +433,7 @@ func handleReposList(_ context.Context, rc requestContext) (any, *apiError) {
 }
 
 // openRegisteredRepo opens an already-existing repository.config at configFile for registration (multi-repo
-// Stage 4's "repo add"): resolves the password from the server's own keychain first, same as the legacy
-// repo, falling back to explicitPassword if provided -- persisted on success so a future server restart
+// Stage 4's "repo add"): resolves the password from the server's own keychain first, falling back to explicitPassword if provided -- persisted on success so a future server restart
 // resolves it from the keychain too, exactly like any other repo.
 func openRegisteredRepo(ctx context.Context, configFile, explicitPassword string, opts *Options) (repo.Repository, error) {
 	pass, err := opts.PasswordPersist.GetPassword(ctx, configFile)
@@ -608,7 +514,7 @@ func handleReposAdd(ctx context.Context, rc requestContext) (any, *apiError) {
 }
 
 // handleReposRemove unregisters rc.repoID and disconnects it (multi-repo Stage 4's "repo remove"). Never
-// touches that repo's data -- same "disconnect never deletes" principle as the legacy repo's disconnect.
+// touches that repo's data; "disconnect never deletes".
 // handleReposRemove unregisters a repo (never touches its stored data), or, with ?deleteData=true,
 // permanently deletes every blob in its storage first -- a distinct, destructive action: unassigning one
 // source from a repo (handleSourcesUnassign) can already optionally delete that one source's data, but
@@ -773,9 +679,7 @@ func handleReposUpdate(_ context.Context, rc requestContext) (any, *apiError) {
 	return &serverapi.Empty{}, nil
 }
 
-// newTargetConfigFile picks a fresh, unique repository.config path for id -- a sibling of the legacy
-// repo's own config file, one file per id, never shared. Unlike the legacy repo (one hardcoded path for
-// the whole process) each target after the first needs its own path chosen on the spot.
+// newTargetConfigFile picks a fresh, unique repository.config path for id, one file per id, never shared.
 func (s *Server) newTargetConfigFile(id string) string {
 	return filepath.Join(filepath.Dir(s.options.ConfigFile), "repos", id+".config")
 }
@@ -807,8 +711,8 @@ func cleanupFailedTarget(ctx context.Context, opts *Options, configFile string, 
 // handleReposCreate creates or connects a brand-new target under a server-generated id: unlike
 // handleReposAdd (which only registers storage that already has a repository.config written somewhere),
 // this initializes new storage when req.NewRepositoryOptions is set, or connects to already-existing
-// storage otherwise -- then registers and connects the result in one request, mirroring the legacy
-// handleRepoCreate/handleRepoConnect but always against a fresh id and its own dedicated config file.
+// storage otherwise -- then registers and connects the result in one request, always against a fresh id and its
+// own dedicated config file.
 func handleReposCreate(ctx context.Context, rc requestContext) (any, *apiError) {
 	srv, ok := rc.srv.(*Server)
 	if !ok {

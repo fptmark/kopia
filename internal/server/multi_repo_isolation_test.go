@@ -23,17 +23,17 @@ type fakeMountController struct {
 }
 
 func (f *fakeMountController) Unmount(context.Context) error { return nil }
-func (f *fakeMountController) MountPath() string              { return "" }
-func (f *fakeMountController) Done() <-chan struct{}          { return f.done }
+func (f *fakeMountController) MountPath() string             { return "" }
+func (f *fakeMountController) Done() <-chan struct{}         { return f.done }
 
 // TestConnectRepoKeepsTwoReposSourceManagersAndMountsSeparate is Stage 1's actual capstone test: the point
 // of nesting sourceManagers/mounts inside connectedRepo (instead of keying them server-wide) is that
 // snapshot.SourceInfo and object.ID carry no repo identity of their own, so two different repos producing
 // the identical SourceInfo or object.ID must never conflate state. Nothing exercises this today -- the
-// legacy single-repo API/CLI/GUI only ever connects one repo under LegacyRepoID -- so this connects two
+// legacy single-repo API/CLI/GUI only ever connects one repo under testRepoID -- so this connects two
 // repos under two different, non-legacy IDs directly via ConnectRepo and inspects connectedRepo's own
 // per-repo maps, since the public getOrCreateSourceManager/getMountController accessors deliberately only
-// resolve LegacyRepoID until a later stage threads a real repo ID through requests.
+// resolve testRepoID until a later stage threads a real repo ID through requests.
 func TestConnectRepoKeepsTwoReposSourceManagersAndMountsSeparate(t *testing.T) {
 	ctx, env1 := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
 	_, env2 := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
@@ -82,7 +82,7 @@ func TestConnectRepoKeepsTwoReposSourceManagersAndMountsSeparate(t *testing.T) {
 
 	// Deliberately the SAME object.ID in both repos' mounts -- same collision-risk reasoning as above.
 	// Poked directly rather than through getMountController, which only mounts for real (an OS operation
-	// this test has no reason to perform) and only resolves LegacyRepoID, not an arbitrary id.
+	// this test has no reason to perform) and only resolves testRepoID, not an arbitrary id.
 	oid, err := object.ParseID("abcd")
 	require.NoError(t, err)
 

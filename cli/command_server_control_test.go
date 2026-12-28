@@ -99,7 +99,14 @@ func TestServerControl(t *testing.T) {
 	env.RunAndExpectSuccess(t, "server", "pause", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword, dir1)
 	env.RunAndExpectSuccess(t, "server", "resume", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword, dir1)
 
-	env.RunAndExpectSuccess(t, "server", "throttle", "set", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword,
+	// throttle set names its target; the test's one target is named after its config directory
+	target := "--repo=" + filepath.Base(env.ConfigDir)
+
+	// without a target it refuses
+	env.RunAndExpectFailure(t, "server", "throttle", "set", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword,
+		"--upload-bytes-per-second=1000000000")
+
+	env.RunAndExpectSuccess(t, "server", "throttle", "set", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword, target,
 		"--download-bytes-per-second=1000000000",
 		"--upload-bytes-per-second=2000000000",
 		"--read-requests-per-second=300",
@@ -119,12 +126,12 @@ func TestServerControl(t *testing.T) {
 		"Max Concurrent Writes:         400",
 	}, env.RunAndExpectSuccess(t, "server", "throttle", "get", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword))
 
-	env.RunAndExpectSuccess(t, "server", "throttle", "set", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword,
+	env.RunAndExpectSuccess(t, "server", "throttle", "set", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword, target,
 		"--upload-bytes-per-second=unlimited",
 		"--write-requests-per-second=unlimited",
 	)
 
-	env.RunAndExpectFailure(t, "server", "throttle", "set", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword,
+	env.RunAndExpectFailure(t, "server", "throttle", "set", "--address", sp.BaseURL, "--server-control-password", sp.ServerControlPassword, target,
 		"--upload-bytes-per-second=-10",
 	)
 

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"sort"
 
 	"github.com/pkg/errors"
 
@@ -35,65 +34,6 @@ func (s *Server) setupRules(ctx context.Context) {
 	s.rules = store
 }
 
-// exclusionTarget names a policy in the reports: "global" or the source folder.
-func exclusionTarget(si snapshot.SourceInfo) string {
-	if si == policy.GlobalPolicySourceInfo {
-		return "global"
-	}
-
-	return si.Path
-}
-
-// localSources lists the snapshot sources of this host and user that are known to the server or have a policy.
-// A source retired from id (see isRetired) is excluded even though its policy is deliberately left in place --
-// otherwise a retired source's drift would keep failing this check forever with no live source to fix it from.
-func (s *Server) exclusionSources(ctx context.Context, id string, rep repo.Repository) ([]snapshot.SourceInfo, error) {
-	opts := rep.ClientOptions()
-	seen := map[snapshot.SourceInfo]bool{}
-
-	add := func(si snapshot.SourceInfo) {
-		if si.Path != "" && si.Host == opts.Hostname && si.UserName == opts.Username && !isRetired(s, id, si) {
-			seen[si] = true
-		}
-	}
-
-	for si := range s.snapshotAllSourceManagers(id) {
-		add(si)
-	}
-
-	pols, err := policy.ListPolicies(ctx, rep)
-	if err != nil {
-		return nil, errors.Wrap(err, "unable to list policies")
-	}
-
-	for _, p := range pols {
-		add(p.Target())
-	}
-
-	out := make([]snapshot.SourceInfo, 0, len(seen))
-	for si := range seen {
-		out = append(out, si)
-	}
-
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-
-	return out, nil
-}
-
-// definedIgnore returns the ignore list set on one policy itself (nil when it has none or no policy).
-func definedIgnore(ctx context.Context, rep repo.Repository, si snapshot.SourceInfo) ([]string, error) {
-	p, err := policy.GetDefinedPolicy(ctx, rep, si)
-	if errors.Is(err, policy.ErrPolicyNotFound) {
-		return nil, nil
-	}
-
-	if err != nil {
-		return nil, errors.Wrap(err, "unable to read policy")
-	}
-
-	return p.FilesPolicy.IgnoreRules, nil
-}
-
 // effectiveIgnore returns the ignore list Kopia uses for a source.
 func effectiveIgnore(ctx context.Context, rep repo.Repository, si snapshot.SourceInfo) ([]string, error) {
 	p, _, _, err := policy.GetEffectivePolicy(ctx, rep, si)
@@ -102,95 +42,6 @@ func effectiveIgnore(ctx context.Context, rep repo.Repository, si snapshot.Sourc
 	}
 
 	return p.FilesPolicy.IgnoreRules, nil
-}
-
-// setDefinedIgnore sets the ignore list of one policy, leaving everything else in it as it is.
-func setDefinedIgnore(ctx context.Context, rep repo.Repository, si snapshot.SourceInfo, patterns []string) error {
-	return errors.Wrap(repo.WriteSession(ctx, rep, repo.WriteSessionOptions{Purpose: "ExclusionRules"}, func(ctx context.Context, w repo.RepositoryWriter) error {
-		pol, err := policy.GetDefinedPolicy(ctx, w, si)
-
-		switch {
-		case errors.Is(err, policy.ErrPolicyNotFound):
-			if len(patterns) == 0 {
-				return nil
-			}
-
-			pol = &policy.Policy{}
-		case err != nil:
-			return errors.Wrap(err, "unable to read policy")
-		}
-
-		if len(patterns) == 0 {
-			pol.FilesPolicy.IgnoreRules = nil
-		} else {
-			pol.FilesPolicy.IgnoreRules = rules.Unique(patterns)
-		}
-
-		return errors.Wrap(policy.SetPolicy(ctx, w, si, pol), "unable to save policy")
-	}), "unable to change the policy of "+exclusionTarget(si))
-}
-
-// ensureExclusionsImported sets the rules up from the ignore lists the policies have now, once.
-func (s *Server) ensureExclusionsImported(ctx context.Context, id string, rep repo.Repository) error {
-	store := s.rules
-	if store == nil || store.Imported() {
-		return nil
-	}
-
-	global, err := definedIgnore(ctx, rep, policy.GlobalPolicySourceInfo)
-	if err != nil {
-		return err
-	}
-
-	sources, err := s.exclusionSources(ctx, id, rep)
-	if err != nil {
-		return err
-	}
-
-	bySource := map[string][]string{}
-
-	for _, si := range sources {
-		ps, err := definedIgnore(ctx, rep, si)
-		if err != nil {
-			return err
-		}
-
-		if len(ps) > 0 {
-			bySource[si.Path] = ps
-		}
-	}
-
-	if _, err := store.Import(global, bySource); err != nil {
-		return errors.Wrap(err, "unable to import the existing ignore rules")
-	}
-
-	// a source keeps following the list it had: its pair on this repo uses the Source template the list became
-	for path := range bySource {
-		ref := rules.TemplateRef{Level: rules.TemplateSource, Key: rules.NormalizeSource(path)}
-		if err := s.rules.AddTemplate(ref, path, id); err != nil {
-			return errors.Wrap(err, "unable to record the template a source uses")
-		}
-	}
-
-	// the rules are the only copy now: a list left in a policy would hide them
-	return s.clearIgnoreLists(ctx, id, rep)
-}
-
-// clearIgnoreLists removes the ignore list from every source's own policy on rep. Ignore lists are never written
-// into policies any more -- the rules reach Kopia's merge as their own layer -- and one left behind would hide them.
-func (s *Server) clearIgnoreLists(ctx context.Context, id string, rep repo.Repository) error {
-	sources, err := s.exclusionSources(ctx, id, rep)
-	if err != nil {
-		return err
-	}
-
-	for _, si := range sources {
-		if err := setDefinedIgnore(ctx, rep, si, nil); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 // resolveEffectiveRules returns the Exclude/Include rules that apply to one (source, repoID) bucket, read

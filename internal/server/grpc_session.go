@@ -85,7 +85,7 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 	ctx := srv.Context()
 
 	s.serverMutex.RLock()
-	cr := s.legacyRepo()
+	cr := s.repos[s.options.RepositoryServerRepoID]
 
 	var (
 		dr repo.DirectRepository
@@ -99,7 +99,7 @@ func (s *Server) Session(srv grpcapi.KopiaRepository_SessionServer) error {
 	s.serverMutex.RUnlock()
 
 	if !ok {
-		return status.Errorf(codes.Unavailable, "not connected to a direct repository")
+		return status.Errorf(codes.Unavailable, "no target serving repository clients is connected (see --serve-repository-clients)")
 	}
 
 	log := dr.LogManager().NewLogger("grpc-session")

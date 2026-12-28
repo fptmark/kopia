@@ -44,40 +44,40 @@ func TestSyncSourcesLockedSkipsRetiredSourceButRediscoversOthers(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close(ctx) })
 
-	require.NoError(t, s.ConnectRepo(ctx, LegacyRepoID, env.Repository))
-	t.Cleanup(func() { _ = s.DisconnectRepo(ctx, LegacyRepoID) })
+	require.NoError(t, s.ConnectRepo(ctx, testRepoID, env.Repository))
+	t.Cleanup(func() { _ = s.DisconnectRepo(ctx, testRepoID) })
 
 	s.serverMutex.RLock()
-	_, hasKept := s.legacyRepo().sourceManagers[srcKept]
-	_, hasRetiredBefore := s.legacyRepo().sourceManagers[srcRetired]
+	_, hasKept := s.repos[testRepoID].sourceManagers[srcKept]
+	_, hasRetiredBefore := s.repos[testRepoID].sourceManagers[srcRetired]
 	s.serverMutex.RUnlock()
 
 	require.True(t, hasKept)
 	require.True(t, hasRetiredBefore, "both sources should be discovered on initial connect")
 
-	require.NoError(t, db.Retire(LegacyRepoID, srcRetired.String()))
+	require.NoError(t, db.Retire(testRepoID, srcRetired.String()))
 
 	// A real resync (Refresh), not a direct syncSourcesLocked call -- this is the exact path that would
 	// resurrect a retired source: periodic refresh or SIGHUP, both of which just call Refresh.
 	s.Refresh()
 
 	s.serverMutex.RLock()
-	_, stillHasKept := s.legacyRepo().sourceManagers[srcKept]
-	_, hasRetiredAfter := s.legacyRepo().sourceManagers[srcRetired]
+	_, stillHasKept := s.repos[testRepoID].sourceManagers[srcKept]
+	_, hasRetiredAfter := s.repos[testRepoID].sourceManagers[srcRetired]
 	s.serverMutex.RUnlock()
 
 	require.True(t, stillHasKept, "a non-retired source must still be rediscovered on resync")
 	require.False(t, hasRetiredAfter, "a retired source must not be resurrected by resync")
 
 	// Explicitly re-assigning it (the real unretire trigger) must bring it back.
-	s.getOrCreateSourceManager(ctx, LegacyRepoID, srcRetired)
+	s.getOrCreateSourceManager(ctx, testRepoID, srcRetired)
 
-	retired, err := db.IsRetired(LegacyRepoID, srcRetired.String())
+	retired, err := db.IsRetired(testRepoID, srcRetired.String())
 	require.NoError(t, err)
 	require.False(t, retired, "an explicit (re-)assign must clear the retired flag")
 
 	s.serverMutex.RLock()
-	_, hasRetiredAfterReassign := s.legacyRepo().sourceManagers[srcRetired]
+	_, hasRetiredAfterReassign := s.repos[testRepoID].sourceManagers[srcRetired]
 	s.serverMutex.RUnlock()
 
 	require.True(t, hasRetiredAfterReassign)

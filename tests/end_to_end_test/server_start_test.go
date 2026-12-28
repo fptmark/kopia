@@ -21,9 +21,6 @@ import (
 	"github.com/kopia/kopia/internal/testlogging"
 	"github.com/kopia/kopia/internal/testutil"
 	"github.com/kopia/kopia/internal/uitask"
-	"github.com/kopia/kopia/repo"
-	"github.com/kopia/kopia/repo/blob"
-	"github.com/kopia/kopia/repo/blob/filesystem"
 	"github.com/kopia/kopia/repo/maintenance"
 	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
@@ -87,6 +84,9 @@ func TestServerStart(t *testing.T) {
 	defer serverapi.Shutdown(ctx, controlClient)
 
 	waitUntilServerStarted(ctx, t, controlClient)
+
+	cli.RepoID = controlClient.RepoID
+
 	verifyUIServedWithCorrectTitle(t, cli, sp)
 
 	verifyServerConnected(t, controlClient, true)
@@ -257,193 +257,6 @@ func TestServerStartAsyncRepoConnect(t *testing.T) {
 	require.True(t, clock.Now().Before(deadline), "async connection took too long")
 }
 
-func TestServerCreateAndConnectViaAPI(t *testing.T) {
-	t.Setenv("KOPIA_UPGRADE_LOCK_ENABLED", "true")
-
-	ctx := testlogging.Context(t)
-
-	runner := testenv.NewInProcRunner(t)
-	e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner)
-
-	defer e.RunAndExpectSuccess(t, "repo", "disconnect")
-
-	var sp testutil.ServerParameters
-
-	connInfo := blob.ConnectionInfo{
-		Type: "filesystem",
-		Config: filesystem.Options{
-			Path: e.RepoDir,
-		},
-	}
-
-	wait, _ := e.RunAndProcessStderr(t, sp.ProcessOutput,
-		"server", "start", "--ui",
-		"--address=localhost:0", "--random-password",
-		"--random-server-control-password",
-		"--tls-generate-cert",
-		"--tls-generate-rsa-key-size=2048", // use shorter key size to speed up generation,
-	)
-
-	defer wait()
-
-	t.Logf("detected server parameters %#v", sp)
-
-	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
-		BaseURL:                             sp.BaseURL,
-		Username:                            "kopia",
-		Password:                            sp.Password,
-		TrustedServerCertificateFingerprint: sp.SHA256Fingerprint,
-	})
-	require.NoError(t, err)
-	require.NoError(t, cli.FetchCSRFTokenForTesting(ctx))
-
-	controlClient, err := apiclient.NewKopiaAPIClient(apiclient.Options{
-		BaseURL:                             sp.BaseURL,
-		Username:                            defaultServerControlUsername,
-		Password:                            sp.ServerControlPassword,
-		TrustedServerCertificateFingerprint: sp.SHA256Fingerprint,
-		LogRequests:                         true,
-	})
-	require.NoError(t, err)
-
-	defer serverapi.Shutdown(ctx, controlClient)
-
-	waitUntilServerStarted(ctx, t, controlClient)
-	verifyServerConnected(t, controlClient, false)
-	verifyUIServerConnected(t, cli, false)
-
-	if err = serverapi.CreateRepository(ctx, cli, &serverapi.CreateRepositoryRequest{
-		ConnectRepositoryRequest: serverapi.ConnectRepositoryRequest{
-			Password: "foofoo",
-			Storage:  connInfo,
-			ClientOptions: repo.ClientOptions{
-				PermissiveCacheLoading: true,
-			},
-		},
-	}); err != nil {
-		t.Fatalf("create error: %v", err)
-	}
-
-	verifyServerConnected(t, controlClient, true)
-
-	if err = serverapi.DisconnectFromRepository(ctx, cli); err != nil {
-		t.Fatalf("disconnect error: %v", err)
-	}
-
-	verifyServerConnected(t, controlClient, false)
-
-	if err = serverapi.ConnectToRepository(ctx, cli, &serverapi.ConnectRepositoryRequest{
-		Password: "foofoo",
-		Storage:  connInfo,
-	}); err != nil {
-		t.Fatalf("create error: %v", err)
-	}
-
-	verifyServerConnected(t, controlClient, true)
-}
-
-func TestConnectToExistingRepositoryViaAPI(t *testing.T) {
-	t.Parallel()
-
-	ctx := testlogging.Context(t)
-
-	runner := testenv.NewInProcRunner(t)
-	e := testenv.NewCLITest(t, testenv.RepoFormatNotImportant, runner)
-	e.RunAndExpectSuccess(t, "repo", "create", "filesystem", "--path", e.RepoDir, "--override-hostname=fake-hostname", "--override-username=fake-username")
-	e.RunAndExpectSuccess(t, "snapshot", "create", sharedTestDataDir1)
-	e.RunAndExpectSuccess(t, "snapshot", "create", sharedTestDataDir1)
-	e.RunAndExpectSuccess(t, "repo", "disconnect")
-
-	var sp testutil.ServerParameters
-
-	connInfo := blob.ConnectionInfo{
-		Type: "filesystem",
-		Config: filesystem.Options{
-			Path: e.RepoDir,
-		},
-	}
-
-	// at this point repository is not connected, start the server
-	wait, _ := e.RunAndProcessStderr(t, sp.ProcessOutput, "server", "start",
-		"--ui", "--address=localhost:0", "--random-password",
-		"--random-server-control-password",
-		"--tls-generate-cert",
-		"--tls-generate-rsa-key-size=2048", // use shorter key size to speed up generation
-		"--override-hostname=fake-hostname", "--override-username=fake-username",
-	)
-
-	defer wait()
-
-	t.Logf("detected server parameters %#v", sp)
-
-	controlClient, err := apiclient.NewKopiaAPIClient(apiclient.Options{
-		BaseURL:                             sp.BaseURL,
-		Username:                            defaultServerControlUsername,
-		Password:                            sp.ServerControlPassword,
-		TrustedServerCertificateFingerprint: sp.SHA256Fingerprint,
-	})
-	require.NoError(t, err)
-
-	defer serverapi.Shutdown(ctx, controlClient)
-
-	waitUntilServerStarted(ctx, t, controlClient)
-	verifyServerConnected(t, controlClient, false)
-
-	cli, err := apiclient.NewKopiaAPIClient(apiclient.Options{
-		BaseURL:                             sp.BaseURL,
-		Username:                            "kopia",
-		Password:                            sp.Password,
-		TrustedServerCertificateFingerprint: sp.SHA256Fingerprint,
-	})
-	require.NoError(t, err)
-	require.NoError(t, cli.FetchCSRFTokenForTesting(ctx))
-
-	if err = serverapi.ConnectToRepository(ctx, cli, &serverapi.ConnectRepositoryRequest{
-		Password: testenv.TestRepoPassword,
-		Storage:  connInfo,
-	}); err != nil {
-		t.Fatalf("connect error: %v", err)
-	}
-
-	verifyServerConnected(t, controlClient, true)
-
-	si := snapshot.SourceInfo{Host: "fake-hostname", UserName: "fake-username", Path: sharedTestDataDir1}
-
-	uploadMatchingSnapshots(t, cli, &si)
-
-	snaps := waitForSnapshotCount(ctx, t, cli, si, 3)
-
-	// we're reproducing the bug described in, after connecting to repo via API, next snapshot size becomes zero.
-	// https://kopia.discourse.group/t/kopia-0-7-0-not-backing-up-any-files-repro-needed/136/6?u=jkowalski
-	minSize := snaps[0].Summary.TotalFileSize
-	maxSize := snaps[0].Summary.TotalFileSize
-
-	for _, sn := range snaps {
-		v := sn.Summary.TotalFileSize
-		if v < minSize {
-			minSize = v
-		}
-
-		if v > maxSize {
-			maxSize = v
-		}
-	}
-
-	if minSize != maxSize {
-		t.Errorf("snapshots don't have consistent size: min %v max %v", minSize, maxSize)
-	}
-}
-
-// TestServerScheduling confirms that a scheduled (automatic) Snapshot is never proposed less than
-// taskScheduler's minScheduledCadence (5 minutes) after its own previous attempt, no matter how short
-// the configured policy interval is -- a real, deliberate floor, not a bug: without it, a short interval
-// like this test's own 1s/2s would serialize every attempt behind the real stableDeferralReason stability
-// wait (Execute, power.go) for no benefit, since nothing with real backup work to do ever legitimately
-// needs to re-run that often. A manual snapshot has no such floor (RequestManual never computes the
-// natural schedule at all -- see TestExecuteManualTaskSkipsStableDeferralReason and
-// TestRequestManualRejectsConflict in internal/server for that coverage at the unit level, where a virtual
-// clock makes it practical to assert the exact floored time; actually waiting out minScheduledCadence for
-// a real assertion here would make this test take 5+ real minutes).
 func TestServerScheduling(t *testing.T) {
 	t.Parallel()
 
@@ -737,12 +550,22 @@ func verifyUIServedWithCorrectTitle(t *testing.T, cli *apiclient.KopiaAPIClient,
 	}
 }
 
+// waitUntilServerStarted waits for the server to answer, and binds cli to the server's only target, if it has
+// just one (the repository the server was started with).
 func waitUntilServerStarted(ctx context.Context, t *testing.T, cli *apiclient.KopiaAPIClient) {
 	t.Helper()
 
 	require.NoError(t, retry.PeriodicallyNoValue(ctx, 1*time.Second, 180, "wait for server start", func() error {
-		_, err := serverapi.Status(testlogging.Context(t), cli)
-		return err
+		repos, err := serverapi.ListRepos(testlogging.Context(t), cli)
+		if err != nil {
+			return err
+		}
+
+		if len(repos.Repos) == 1 {
+			cli.RepoID = repos.Repos[0].ID
+		}
+
+		return nil
 	}, func(err error) bool {
 		var hs apiclient.HTTPStatusError
 

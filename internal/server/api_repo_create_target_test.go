@@ -42,7 +42,7 @@ func newTargetTestServer(t *testing.T) (ctx context.Context, s *Server, m *mux.R
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: LegacyRepoID, DisplayName: "Default", ConfigFile: legacyConfigFile}))
+	require.NoError(t, db.AddRepo(taskstore.RegisteredRepo{ID: testRepoID, DisplayName: "Default", ConfigFile: legacyConfigFile}))
 
 	s, err = New(tctx, &Options{
 		ConfigFile:             legacyConfigFile,
@@ -103,7 +103,7 @@ func TestReposCreateConnectsToAlreadyExistingStorage(t *testing.T) {
 	var resp serverapi.RegisteredRepoStatus
 	require.NoError(t, json.Unmarshal(respBody, &resp))
 	require.NotEmpty(t, resp.ID)
-	require.NotEqual(t, LegacyRepoID, resp.ID)
+	require.NotEqual(t, testRepoID, resp.ID)
 	_, err := uuid.Parse(resp.ID)
 	require.NoError(t, err, "id should be a server-generated UUID")
 	require.Equal(t, "Fulcrum", resp.DisplayName)

@@ -116,10 +116,6 @@ func (s *Server) snapshotChecks(ctx context.Context, repoID string, src snapshot
 		return out
 	}
 
-	if repoID == "" {
-		repoID = LegacyRepoID
-	}
-
 	checks, err := h.SnapshotChecks(repoID, src.String())
 	if err != nil {
 		userLog(ctx).Errorf("unable to read the unchanged checks of %v: %v", src, err)

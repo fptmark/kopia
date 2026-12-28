@@ -156,6 +156,7 @@ const (
 	ErrorInvalidToken       APIErrorCode = "INVALID_TOKEN"
 	ErrorMalformedRequest   APIErrorCode = "MALFORMED_REQUEST"
 	ErrorNotConnected       APIErrorCode = "NOT_CONNECTED"
+	ErrorNoTarget           APIErrorCode = "NO_TARGET"
 	ErrorNotFound           APIErrorCode = "NOT_FOUND"
 	ErrorNotInitialized     APIErrorCode = "NOT_INITIALIZED"
 	ErrorPathNotFound       APIErrorCode = "PATH_NOT_FOUND"
@@ -231,8 +232,8 @@ type ReposResponse struct {
 
 // AddRepoRequest registers an already-existing repository.config with the server and connects it.
 // Password is optional: if the server can't resolve id's password from its own keychain (e.g. this repo
-// was never connected from this machine before), Password is used once and persisted the same way the
-// legacy repo's own password is.
+// was never connected from this machine before), Password is used once and persisted the same way any
+// other repo's password is.
 type AddRepoRequest struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"displayName"`
@@ -251,8 +252,8 @@ type UpdateRepoRequest struct {
 }
 
 // CreateTargetRequest creates or connects a brand-new target -- a second (or Nth) repository, registered
-// and connected under a fresh server-generated id. Unlike CreateRepositoryRequest/ConnectRepositoryRequest,
-// it never touches the legacy single repo and always writes its own dedicated repository.config.
+// and connected under a fresh server-generated id. It always writes its own dedicated
+// repository.config.
 type CreateTargetRequest struct {
 	DisplayName string `json:"displayName"`
 	ConnectRepositoryRequest

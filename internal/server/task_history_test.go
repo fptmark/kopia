@@ -51,8 +51,8 @@ func newHistoryServer(t *testing.T) (*Server, *taskstore.Store, string) {
 // (the struct-literal pattern, bypassing ConnectRepo). These tests want precise control over the server's
 // state without running ConnectRepo's full connect sequence (sync sources, start maintenance/verify).
 func installTestRepo(s *Server, rep repo.Repository) {
-	s.repos[LegacyRepoID] = &connectedRepo{
-		id:             LegacyRepoID,
+	s.repos[testRepoID] = &connectedRepo{
+		id:             testRepoID,
 		rep:            rep,
 		sourceManagers: map[snapshot.SourceInfo]*sourceManager{},
 		mounts:         map[object.ID]mount.Controller{},
@@ -69,7 +69,7 @@ func callAPI(t *testing.T, s *Server, handler func(context.Context, requestConte
 
 	req := httptest.NewRequest(http.MethodGet, u, http.NoBody)
 
-	return handler(context.Background(), requestContext{w: httptest.NewRecorder(), req: req, srv: s, repoID: LegacyRepoID})
+	return handler(context.Background(), requestContext{w: httptest.NewRecorder(), req: req, srv: s, repoID: testRepoID})
 }
 
 func runTask(t *testing.T, s *Server, kind, desc string, fail bool) string {
@@ -77,7 +77,7 @@ func runTask(t *testing.T, s *Server, kind, desc string, fail bool) string {
 
 	var id string
 
-	err := s.taskmgr.Run(context.Background(), LegacyRepoID, kind, desc, func(_ context.Context, ctrl uitask.Controller) error {
+	err := s.taskmgr.Run(context.Background(), testRepoID, kind, desc, func(_ context.Context, ctrl uitask.Controller) error {
 		id = ctrl.CurrentTaskID()
 
 		if fail {
@@ -159,7 +159,7 @@ func TestTaskListAPIFiltersAndPages(t *testing.T) {
 
 func TestTaskListAPIWithoutHistory(t *testing.T) {
 	s := &Server{taskmgr: uitask.NewManager(false)}
-	require.NoError(t, s.taskmgr.Run(context.Background(), LegacyRepoID, "Snapshot", "only in memory", func(context.Context, uitask.Controller) error { return nil }))
+	require.NoError(t, s.taskmgr.Run(context.Background(), testRepoID, "Snapshot", "only in memory", func(context.Context, uitask.Controller) error { return nil }))
 
 	res, aerr := callAPI(t, s, handleTaskList, "")
 	require.Nil(t, aerr)
@@ -242,13 +242,13 @@ func callAPIWithVars(t *testing.T, s *Server, handler func(context.Context, requ
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+taskID+"/errors", http.NoBody)
 	req = mux.SetURLVars(req, map[string]string{"taskID": taskID})
 
-	return handler(context.Background(), requestContext{w: httptest.NewRecorder(), req: req, srv: s, repoID: LegacyRepoID})
+	return handler(context.Background(), requestContext{w: httptest.NewRecorder(), req: req, srv: s, repoID: testRepoID})
 }
 
 func TestStorageUsageHistoryAPI(t *testing.T) {
 	s, h, _ := newHistoryServer(t)
 
-	require.NoError(t, h.RecordStorageUsage(taskstore.StorageUsage{RepoID: LegacyRepoID, ComputedAt: time.Now(), TotalBytes: 123, BlobCount: 4, ElapsedMS: 5}))
+	require.NoError(t, h.RecordStorageUsage(taskstore.StorageUsage{RepoID: testRepoID, ComputedAt: time.Now(), TotalBytes: 123, BlobCount: 4, ElapsedMS: 5}))
 
 	res, aerr := callAPI(t, s, handleStorageUsageHistory, "")
 	require.Nil(t, aerr)

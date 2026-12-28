@@ -14,8 +14,7 @@ import (
 )
 
 // getMountController, listMounts and deleteMount take the connected-repo id their caller resolved (see
-// requestContext.repoID) instead of always resolving LegacyRepoID themselves, and gracefully no-op (as
-// they always have) when nothing is connected under that id.
+// requestContext.repoID), and gracefully no-op when nothing is connected under that id.
 func (s *Server) getMountController(ctx context.Context, id string, rep repo.Repository, oid object.ID, createIfNotFound bool) (mount.Controller, error) {
 	s.serverMutex.Lock()
 	defer s.serverMutex.Unlock()

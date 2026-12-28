@@ -34,6 +34,11 @@ type KopiaAPIClient struct {
 	HTTPClient *http.Client
 
 	CSRFToken string
+
+	// RepoID is the target the client's requests are for: a request path without a leading "/" goes to
+	// /api/v1/repos/{RepoID}/path. Empty, it goes to /api/v1/path, which only the requests that belong to no
+	// target accept (there is no default target).
+	RepoID string
 }
 
 // Get is a helper that performs HTTP GET on a URL with the specified suffix and decodes the response
@@ -84,6 +89,10 @@ func (c *KopiaAPIClient) FetchCSRFTokenForTesting(ctx context.Context) error {
 func (c *KopiaAPIClient) actualURL(suffix string) string {
 	if strings.HasPrefix(suffix, "/") {
 		return c.BaseURL + suffix
+	}
+
+	if c.RepoID != "" {
+		return c.BaseURL + "/api/v1/repos/" + net_url.PathEscape(c.RepoID) + "/" + suffix
 	}
 
 	return c.BaseURL + "/api/v1/" + suffix
@@ -203,6 +212,9 @@ type Options struct {
 	TrustedServerCertificateFingerprint string
 
 	LogRequests bool
+
+	// RepoID is the target the client's requests are for, see KopiaAPIClient.RepoID.
+	RepoID string
 }
 
 // NewKopiaAPIClient creates a client for connecting to Kopia HTTP API.
@@ -251,6 +263,7 @@ func NewKopiaAPIClient(options Options) (*KopiaAPIClient, error) {
 			Transport: transport,
 		},
 		"",
+		options.RepoID,
 	}, nil
 }
 

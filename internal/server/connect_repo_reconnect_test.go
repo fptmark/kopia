@@ -66,24 +66,24 @@ func TestConnectRepoReplacesAnAlreadyConnectedRepoCleanly(t *testing.T) {
 
 	wrapped1 := &closeTrackingRepo{Repository: env1.Repository}
 
-	require.NoError(t, s.ConnectRepo(ctx, LegacyRepoID, wrapped1))
+	require.NoError(t, s.ConnectRepo(ctx, testRepoID, wrapped1))
 
 	s.serverMutex.RLock()
-	_, hasSrc1 := s.legacyRepo().sourceManagers[src1]
-	numManagers := len(s.legacyRepo().sourceManagers)
+	_, hasSrc1 := s.repos[testRepoID].sourceManagers[src1]
+	numManagers := len(s.repos[testRepoID].sourceManagers)
 	s.serverMutex.RUnlock()
 
 	require.True(t, hasSrc1, "connecting env1 should create a source manager for its source")
 	require.Equal(t, 1, numManagers)
 
 	// Connect a second, different repo WITHOUT disconnecting first -- the branch with no coverage today.
-	require.NoError(t, s.ConnectRepo(ctx, LegacyRepoID, env2.Repository))
+	require.NoError(t, s.ConnectRepo(ctx, testRepoID, env2.Repository))
 
 	s.serverMutex.RLock()
-	_, stillHasSrc1 := s.legacyRepo().sourceManagers[src1]
-	_, hasSrc2 := s.legacyRepo().sourceManagers[src2]
-	numManagersAfter := len(s.legacyRepo().sourceManagers)
-	currentRep := s.legacyRepo().rep
+	_, stillHasSrc1 := s.repos[testRepoID].sourceManagers[src1]
+	_, hasSrc2 := s.repos[testRepoID].sourceManagers[src2]
+	numManagersAfter := len(s.repos[testRepoID].sourceManagers)
+	currentRep := s.repos[testRepoID].rep
 	s.serverMutex.RUnlock()
 
 	require.False(t, stillHasSrc1, "the first repo's source manager must not survive the switch")
@@ -92,5 +92,5 @@ func TestConnectRepoReplacesAnAlreadyConnectedRepoCleanly(t *testing.T) {
 	require.Same(t, env2.Repository, currentRep)
 	require.True(t, wrapped1.closed.Load(), "the replaced repository should have been closed")
 
-	require.NoError(t, s.DisconnectRepo(ctx, LegacyRepoID))
+	require.NoError(t, s.DisconnectRepo(ctx, testRepoID))
 }

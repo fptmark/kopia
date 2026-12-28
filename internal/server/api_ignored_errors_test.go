@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
+	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/uitask"
 	"github.com/kopia/kopia/snapshot"
 )
@@ -18,8 +20,11 @@ import (
 func ignoringServer(t *testing.T) (*Server, string) {
 	t.Helper()
 
-	s, _, dir := newHistoryServer(t)
+	s, h, dir := newHistoryServer(t)
 	s.options.LocalStateDir = dir
+	s.options.LocalDB = h
+
+	require.NoError(t, h.AddRepo(taskstore.RegisteredRepo{ID: testRepoID, DisplayName: "Test", ConfigFile: filepath.Join(dir, "repository.config")}))
 	s.setupRules(context.Background())
 	require.NotNil(t, s.rules)
 
