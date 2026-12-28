@@ -168,8 +168,18 @@ type webdavFileInfo struct {
 	fs.Entry
 }
 
+// maxCachedEntries bounds the entries remembered per mount; past it the cache starts again.
+const maxCachedEntries = 50000
+
 type webdavFS struct {
 	dir fs.Directory
+
+	mu sync.Mutex
+	// entries already found, by path. A snapshot never changes, but every Child of a directory in a snapshot is a
+	// new object that must read and parse its own directory from the repository again. A file manager asks for the
+	// same folders over and over (icons, previews), which made that the whole cost of browsing a mount.
+	// +checklocks:mu
+	cache map[string]fs.Entry
 }
 
 func (w *webdavFS) Mkdir(_ context.Context, path string, _ os.FileMode) error {
@@ -218,9 +228,23 @@ func (w *webdavFS) Stat(ctx context.Context, path string) (os.FileInfo, error) {
 func (w *webdavFS) findEntry(ctx context.Context, path string) (fs.Entry, error) {
 	parts := removeEmpty(strings.Split(path, "/"))
 
+	// start from the deepest entry of this path that is already known
 	var e fs.Entry = w.dir
 
-	for i, p := range parts {
+	start := 0
+
+	w.mu.Lock()
+	for n := len(parts); n > 0; n-- {
+		if known, ok := w.cache[strings.Join(parts[:n], "/")]; ok {
+			e, start = known, n
+			break
+		}
+	}
+	w.mu.Unlock()
+
+	for i := start; i < len(parts); i++ {
+		p := parts[i]
+
 		d, ok := e.(fs.Directory)
 		if !ok {
 			return nil, errors.Errorf("%q not found in %q (not a directory)", p, strings.Join(parts[0:i], "/"))
@@ -236,9 +260,22 @@ func (w *webdavFS) findEntry(ctx context.Context, path string) (fs.Entry, error)
 		if e == nil {
 			return nil, errors.Errorf("%q not found in %q (not found)", p, strings.Join(parts[0:i], "/"))
 		}
+
+		w.remember(strings.Join(parts[:i+1], "/"), e)
 	}
 
 	return e, nil
+}
+
+func (w *webdavFS) remember(path string, e fs.Entry) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.cache == nil || len(w.cache) >= maxCachedEntries {
+		w.cache = map[string]fs.Entry{}
+	}
+
+	w.cache[path] = e
 }
 
 func removeEmpty(s []string) []string {
@@ -257,5 +294,5 @@ func removeEmpty(s []string) []string {
 
 // WebDAVFS returns a webdav.FileSystem implementation for a given directory.
 func WebDAVFS(entry fs.Directory) webdav.FileSystem {
-	return &webdavFS{entry}
+	return &webdavFS{dir: entry}
 }
