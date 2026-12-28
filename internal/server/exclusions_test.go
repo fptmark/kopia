@@ -59,10 +59,14 @@ func TestResolveEffectiveRulesPrecedence(t *testing.T) {
 
 	require.Empty(t, srv2.resolveEffectiveRules(si, ""))
 
-	// a Target override for a different repo inherits from Source (which inherits from Global), unless
-	// the Target itself turns respectUpstream off.
+	// a source on a target reads Global, then the Source template when it uses it, then its own rows --
+	// unless the pair itself turns respectUpstream off.
 	_, _, err = store.Add(rules.Rule{Source: "/data", RepoID: "repo1", Pattern: "repo1-only.tmp"})
 	require.NoError(t, err)
+
+	source := rules.TemplateRef{Level: rules.TemplateSource, Key: "/data"}
+	require.NoError(t, store.AddTemplate(source, "/data", "repo1"))
+	require.NoError(t, store.AddTemplate(source, "/data", "repo2"))
 
 	withTarget := srv.resolveEffectiveRules(si, "repo1")
 	require.Len(t, withTarget, 3)
@@ -73,7 +77,10 @@ func TestResolveEffectiveRulesPrecedence(t *testing.T) {
 	require.Len(t, onlyOwn, 1)
 	require.Equal(t, "repo1-only.tmp", onlyOwn[0].Pattern)
 
-	// a Target bucket for a repo with no override of its own still sees the Source/Global chain
+	// a pair on a target with no rows of its own still sees the Source template and Global
 	other := srv.resolveEffectiveRules(si, "repo2")
 	require.Len(t, other, 2)
+
+	// and one that does not use the Source template sees Global only
+	require.Len(t, srv.resolveEffectiveRules(si, "repo3"), 1)
 }

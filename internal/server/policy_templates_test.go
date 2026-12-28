@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -10,12 +11,13 @@ import (
 	"github.com/kopia/kopia/internal/repotesting"
 	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/taskstore"
+	"github.com/kopia/kopia/repo"
+	"github.com/kopia/kopia/snapshot"
 	"github.com/kopia/kopia/snapshot/policy"
 )
 
 // newPolicyTemplateServer is a minimal *Server with a real taskstore.Store attached as LocalDB --
-// syncSTPolicyFields only ever touches s.options.LocalDB (for templates and provenance) and the repo
-// passed to it directly (for the real policy), never any other Options-derived field.
+// the template layers only ever touch s.options.LocalDB (for templates) and the rules store.
 func newPolicyTemplateServer(t *testing.T) (*Server, *taskstore.Store) {
 	t.Helper()
 
@@ -41,155 +43,130 @@ func optInt(v int) *policy.OptionalInt {
 	return &o
 }
 
-// TestGenerateSTPolicyMergesAllThreeLevelsMostSpecificWins is Stage 2 slice 2's main contract: Generate
-// merges Global, the source's own Source template, and the repo's own Target template -- most specific
-// (Target) wins a field more than one level sets -- writes the result into the concrete source/target's
-// real native policy, and records which level wrote each touched field.
-func TestGenerateSTPolicyMergesAllThreeLevelsMostSpecificWins(t *testing.T) {
+// connectedForTemplates registers the template layers of s on the test repository, the way ConnectRepo does.
+func connectedForTemplates(t *testing.T, s *Server, id string, rep repo.Repository) {
+	t.Helper()
+
+	s.registerTemplateLayers(id, rep)
+	t.Cleanup(func() { unregisterTemplateLayers(rep) })
+}
+
+func effectiveFor(ctx context.Context, t *testing.T, rep repo.Repository, path string) (*policy.Policy, *policy.Definition) {
+	t.Helper()
+
+	opts := rep.ClientOptions()
+	eff, def, _, err := policy.GetEffectivePolicy(ctx, rep, snapshot.SourceInfo{Host: opts.Hostname, UserName: opts.Username, Path: path})
+	require.NoError(t, err)
+
+	return eff, def
+}
+
+// TestAPairFollowsItsTemplatesWithoutAnyCopy is the by-reference contract: a template edited after a pair was
+// set up reaches the pair at once, the most specific template used wins each field, taking a template off
+// drops its values, and the pair's own policy still beats them all.
+func TestAPairFollowsItsTemplatesWithoutAnyCopy(t *testing.T) {
 	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
-	s, db := newPolicyTemplateServer(t)
+	s := newGenerateTestServer(t)
+	db := s.options.LocalDB
+	connectedForTemplates(t, s, "repo-a", env.Repository)
 
 	global := &policy.Policy{}
 	global.RetentionPolicy.KeepDaily = optInt(30)
 	global.CompressionPolicy.CompressorName = "zstd"
 	setTemplate(t, db, taskstore.PolicyTemplateGlobal, "", global)
 
-	sourceTpl := &policy.Policy{}
-	sourceTpl.SchedulingPolicy.IntervalSeconds = 1800
-	setTemplate(t, db, taskstore.PolicyTemplateSource, "/home", sourceTpl)
+	srcTpl := &policy.Policy{}
+	srcTpl.RetentionPolicy.KeepDaily = optInt(7)
+	setTemplate(t, db, taskstore.PolicyTemplateSource, "/home", srcTpl)
 
-	target := &policy.Policy{}
-	target.RetentionPolicy.KeepDaily = optInt(7) // overrides Global's 30
-	setTemplate(t, db, taskstore.PolicyTemplateTarget, "repo-a", target)
+	src := rules.TemplateRef{Level: rules.TemplateSource, Key: "/home"}
 
-	touched, err := s.GenerateSTPolicy(ctx, env.Repository, "/home", "repo-a")
+	// Global applies with no template chosen at all
+	eff, def := effectiveFor(ctx, t, env.Repository, "/home")
+	require.EqualValues(t, 30, *eff.RetentionPolicy.KeepDaily)
+	require.Equal(t, rules.TemplateGlobal, def.RetentionPolicy.KeepDaily.UserName)
+
+	require.NoError(t, s.setPairTemplates("/home", "repo-a", []rules.TemplateRef{src}))
+
+	eff, def = effectiveFor(ctx, t, env.Repository, "/home")
+	require.EqualValues(t, 7, *eff.RetentionPolicy.KeepDaily)
+	require.Equal(t, rules.TemplateSource, def.RetentionPolicy.KeepDaily.UserName)
+	require.Equal(t, "/home", def.RetentionPolicy.KeepDaily.Path)
+	require.Equal(t, "zstd", string(eff.CompressionPolicy.CompressorName), "a setting only Global has still shows through")
+
+	// edit the template: no propagate step
+	srcTpl.RetentionPolicy.KeepDaily = optInt(8)
+	setTemplate(t, db, taskstore.PolicyTemplateSource, "/home", srcTpl)
+
+	eff, _ = effectiveFor(ctx, t, env.Repository, "/home")
+	require.EqualValues(t, 8, *eff.RetentionPolicy.KeepDaily)
+
+	// the pair's own policy beats every template, and nothing of a template was written into the repository
+	own := &policy.Policy{}
+	own.RetentionPolicy.KeepDaily = optInt(3)
+	require.NoError(t, setDefinedPolicy(ctx, env, env.LocalPathSourceInfo("/home"), own))
+
+	eff, def = effectiveFor(ctx, t, env.Repository, "/home")
+	require.EqualValues(t, 3, *eff.RetentionPolicy.KeepDaily)
+	require.Equal(t, "/home", def.RetentionPolicy.KeepDaily.Path)
+
+	defined, err := policy.GetDefinedPolicy(ctx, env.Repository, env.LocalPathSourceInfo("/home"))
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"retention.keepDaily", "compression.compressorName", "scheduling.intervalSeconds"}, touched)
+	require.Empty(t, defined.CompressionPolicy.CompressorName)
 
-	si := env.LocalPathSourceInfo("/home")
-	pol, err := policy.GetDefinedPolicy(ctx, env.Repository, si)
-	require.NoError(t, err)
-	require.EqualValues(t, 7, *pol.RetentionPolicy.KeepDaily, "Target's own value wins over Global's")
-	require.EqualValues(t, "zstd", pol.CompressionPolicy.CompressorName)
-	require.EqualValues(t, 1800, pol.SchedulingPolicy.IntervalSeconds)
+	// take the Source template off: Global's value is what is left once the own value goes too
+	require.NoError(t, s.setPairTemplates("/home", "repo-a", nil))
+	require.NoError(t, repo.WriteSession(ctx, env.Repository, repo.WriteSessionOptions{}, func(ctx context.Context, w repo.RepositoryWriter) error {
+		return policy.RemovePolicy(ctx, w, env.LocalPathSourceInfo("/home"))
+	}))
 
-	sources, err := db.PolicyFieldSources("repo-a", "/home")
-	require.NoError(t, err)
-
-	byField := map[string]taskstore.PolicyFieldSource{}
-	for _, f := range sources {
-		byField[f.Field] = f
-	}
-
-	require.Equal(t, taskstore.PolicyTemplateTarget, byField["retention.keepDaily"].TemplateLevel)
-	require.Equal(t, "repo-a", byField["retention.keepDaily"].TemplateKey)
-	require.Equal(t, taskstore.PolicyTemplateGlobal, byField["compression.compressorName"].TemplateLevel)
-	require.Equal(t, taskstore.PolicyTemplateSource, byField["scheduling.intervalSeconds"].TemplateLevel)
-	require.Equal(t, "/home", byField["scheduling.intervalSeconds"].TemplateKey)
+	eff, _ = effectiveFor(ctx, t, env.Repository, "/home")
+	require.EqualValues(t, 30, *eff.RetentionPolicy.KeepDaily)
 }
 
-// TestGenerateSTPolicySkipsFieldsKopiaForbidsAtPathLevel guards a real Kopia constraint discovered while
-// building this: upload.maxParallelSnapshots can only be set at Global, host or user@host level, never on
-// a path policy (see ValidateUploadPolicy) -- and every concrete source/target policy this engine writes
-// is a path policy by definition. A template that sets it must be silently skipped for that field, not
-// fail the whole sync.
-func TestGenerateSTPolicySkipsFieldsKopiaForbidsAtPathLevel(t *testing.T) {
-	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
-	s, db := newPolicyTemplateServer(t)
+// TestAPairReadsItsRulesLiveFromTheTemplatesItUses checks the order the rules come in -- Global, Source, Target,
+// then the pair's own, last one wins -- and that a template the pair does not use contributes nothing.
+func TestAPairReadsItsRulesLiveFromTheTemplatesItUses(t *testing.T) {
+	s := newGenerateTestServer(t)
 
-	global := &policy.Policy{}
-	global.UploadPolicy.MaxParallelSnapshots = optInt(2)
-	global.RetentionPolicy.KeepDaily = optInt(30)
-	setTemplate(t, db, taskstore.PolicyTemplateGlobal, "", global)
-
-	touched, err := s.GenerateSTPolicy(ctx, env.Repository, "/home", "repo-a")
-	require.NoError(t, err)
-	require.Equal(t, []string{"retention.keepDaily"}, touched)
-
-	si := env.LocalPathSourceInfo("/home")
-	pol, err := policy.GetDefinedPolicy(ctx, env.Repository, si)
-	require.NoError(t, err)
-	require.Nil(t, pol.UploadPolicy.MaxParallelSnapshots)
-
-	sources, err := db.PolicyFieldSources("repo-a", "/home")
-	require.NoError(t, err)
-
-	for _, f := range sources {
-		require.NotEqual(t, "upload.maxParallelSnapshots", f.Field)
-	}
-}
-
-// TestGenerateSTPolicyLeavesManualFieldsAlone guards the other half of the contract: a field the user set
-// directly on the concrete source/target (no template provenance) must survive Generate untouched, even
-// though Generate touches every template-attributed field in the same policy object.
-func TestGenerateSTPolicyLeavesManualFieldsAlone(t *testing.T) {
-	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
-	s, db := newPolicyTemplateServer(t)
-
-	si := env.LocalPathSourceInfo("/home")
-	manual := &policy.Policy{}
-	manual.SchedulingPolicy.IntervalSeconds = 3600
-	require.NoError(t, policy.SetPolicy(ctx, env.RepositoryWriter, si, manual))
-	require.NoError(t, env.RepositoryWriter.Flush(ctx))
-
-	global := &policy.Policy{}
-	global.RetentionPolicy.KeepDaily = optInt(30)
-	setTemplate(t, db, taskstore.PolicyTemplateGlobal, "", global)
-
-	_, err := s.GenerateSTPolicy(ctx, env.Repository, "/home", "repo-a")
-	require.NoError(t, err)
-
-	pol, err := policy.GetDefinedPolicy(ctx, env.Repository, si)
-	require.NoError(t, err)
-	require.EqualValues(t, 3600, pol.SchedulingPolicy.IntervalSeconds, "the manual field must survive")
-	require.EqualValues(t, 30, *pol.RetentionPolicy.KeepDaily, "the templated field is still applied")
-}
-
-// TestPropagateSTPolicySyncsOnlyTheChangedLevelAndLetsAnUnderlyingLevelShowThrough covers both halves of a
-// single-level propagate: a field the Target template still sets gets refreshed to its new value, and a
-// field the Target template used to set but no longer does falls back to whatever Global/Source
-// contribute now (re-tagged to match), not left stuck at the stale Target value.
-func TestPropagateSTPolicySyncsOnlyTheChangedLevelAndLetsAnUnderlyingLevelShowThrough(t *testing.T) {
-	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
-	s, db := newPolicyTemplateServer(t)
-
-	global := &policy.Policy{}
-	global.RetentionPolicy.KeepDaily = optInt(30)
-	global.CompressionPolicy.CompressorName = "zstd"
-	setTemplate(t, db, taskstore.PolicyTemplateGlobal, "", global)
-
-	target := &policy.Policy{}
-	target.RetentionPolicy.KeepDaily = optInt(7)
-	target.CompressionPolicy.CompressorName = "s2"
-	setTemplate(t, db, taskstore.PolicyTemplateTarget, "repo-a", target)
-
-	_, err := s.GenerateSTPolicy(ctx, env.Repository, "/home", "repo-a")
-	require.NoError(t, err)
-
-	// the Target template changes: compression is removed (so Global's own value should show through),
-	// retention.keepDaily changes
-	target2 := &policy.Policy{}
-	target2.RetentionPolicy.KeepDaily = optInt(14)
-	setTemplate(t, db, taskstore.PolicyTemplateTarget, "repo-a", target2)
-
-	touched, err := s.PropagateSTPolicy(ctx, env.Repository, rules.TemplateTarget, "repo-a", "/home", "repo-a")
-	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"retention.keepDaily", "compression.compressorName"}, touched)
-
-	si := env.LocalPathSourceInfo("/home")
-	pol, err := policy.GetDefinedPolicy(ctx, env.Repository, si)
-	require.NoError(t, err)
-	require.EqualValues(t, 14, *pol.RetentionPolicy.KeepDaily, "refreshed to the Target template's new value")
-	require.EqualValues(t, "zstd", pol.CompressionPolicy.CompressorName, "Target no longer overrides this, so Global's own value shows through")
-
-	sources, err := db.PolicyFieldSources("repo-a", "/home")
-	require.NoError(t, err)
-
-	byField := map[string]taskstore.PolicyFieldSource{}
-	for _, f := range sources {
-		byField[f.Field] = f
+	for _, r := range []rules.Rule{
+		{Pattern: "*.tmp"},
+		{Source: "/home", Pattern: "Downloads/"},
+		{RepoID: "repo-a", Pattern: "*.zip"},
+		{Source: "/home", RepoID: "repo-a", Pattern: "cache/"},
+	} {
+		r.Type = rules.RuleExclude
+		_, _, err := s.rules.Add(r)
+		require.NoError(t, err)
 	}
 
-	require.Equal(t, taskstore.PolicyTemplateTarget, byField["retention.keepDaily"].TemplateLevel)
-	require.Equal(t, taskstore.PolicyTemplateGlobal, byField["compression.compressorName"].TemplateLevel, "re-tagged to Global, the level that actually won it now")
+	patterns := func() []string {
+		var out []string
+
+		for _, r := range s.resolveEffectiveRules(snapshot.SourceInfo{Path: "/home"}, "repo-a") {
+			out = append(out, r.Pattern)
+		}
+
+		return out
+	}
+
+	require.Equal(t, []string{"*.tmp", "cache/"}, patterns(), "no template chosen: Global and the pair's own")
+
+	source := rules.TemplateRef{Level: rules.TemplateSource, Key: "/home"}
+	target := rules.TemplateRef{Level: rules.TemplateTarget, Key: "repo-a"}
+
+	require.NoError(t, s.rules.AddTemplate(source, "/home", "repo-a"))
+	require.Equal(t, []string{"*.tmp", "Downloads/", "cache/"}, patterns())
+
+	require.NoError(t, s.rules.AddTemplate(target, "/home", "repo-a"))
+	require.Equal(t, []string{"*.tmp", "Downloads/", "*.zip", "cache/"}, patterns())
+
+	// a rule added to a template is seen at once, with nothing copied into the pair
+	_, _, err := s.rules.Add(rules.Rule{Source: "/home", Pattern: "Movies/", Type: rules.RuleExclude})
+	require.NoError(t, err)
+	require.Equal(t, []string{"*.tmp", "Downloads/", "Movies/", "*.zip", "cache/"}, patterns())
+	require.Len(t, s.rules.BucketRules("/home", "repo-a"), 1, "the pair holds only the rule typed on it")
+
+	require.NoError(t, s.rules.DetachTemplate(source, "/home", "repo-a"))
+	require.Equal(t, []string{"*.tmp", "*.zip", "cache/"}, patterns())
 }

@@ -189,137 +189,6 @@ func TestTargetTemplateIsDistinctFromGlobal(t *testing.T) {
 	require.True(t, s.RespectsUpstream("", ""), "Global's own respects-upstream flag is independent of a Target template's")
 }
 
-// TestGenerateCombinesAllThreeLevelsAndTagsEachRow guards the main Stage 2 contract: Generate copies
-// Global, the source's own Source template, and the repo's own Target template into one concrete
-// (source, repoID) bucket, tags each copy with where it came from, and retires the live upstream walk
-// (RespectsUpstream) for that bucket since everything now lives there explicitly.
-func TestGenerateCombinesAllThreeLevelsAndTagsEachRow(t *testing.T) {
-	s, _ := open(t)
-
-	_, _, err := s.Add(rules.Rule{Pattern: "*.tmp"}) // Global
-	require.NoError(t, err)
-	_, _, err = s.Add(rules.Rule{Source: "/home", Pattern: "Downloads/"}) // Source template for /home
-	require.NoError(t, err)
-	_, _, err = s.Add(rules.Rule{RepoID: "s3", Pattern: "*.zip"}) // Target template for s3
-	require.NoError(t, err)
-	_, _, err = s.Add(rules.Rule{Source: "/other", Pattern: "ignored-elsewhere/"}) // a different source's template
-	require.NoError(t, err)
-
-	generated, err := s.Generate("/home", "s3")
-	require.NoError(t, err)
-	require.Len(t, generated, 3)
-
-	bucket := s.BucketRules("/home", "s3")
-	require.Len(t, bucket, 3)
-
-	byPattern := map[string]rules.Rule{}
-	for _, r := range bucket {
-		byPattern[r.Pattern] = r
-	}
-
-	require.Equal(t, rules.TemplateGlobal, byPattern["*.tmp"].TemplateLevel)
-	require.Empty(t, byPattern["*.tmp"].TemplateKey)
-	require.Equal(t, rules.TemplateSource, byPattern["Downloads/"].TemplateLevel)
-	require.Equal(t, "/home", byPattern["Downloads/"].TemplateKey)
-	require.Equal(t, rules.TemplateTarget, byPattern["*.zip"].TemplateLevel)
-	require.Equal(t, "s3", byPattern["*.zip"].TemplateKey)
-	require.Equal(t, rules.AddedTemplate, byPattern["*.zip"].AddedBy)
-
-	require.False(t, s.RespectsUpstream("/home", "s3"), "Generate retires the live upstream walk for this bucket")
-}
-
-// TestApplyTemplateReplacesOnlyItsOwnRowsAndLeavesManualAlone guards propagate's core promise: a second
-// ApplyTemplate call for the same (level, key) removes exactly the rows it previously wrote (even after
-// the template's own content changed) and leaves a manual row, and a different template's rows, alone.
-func TestApplyTemplateReplacesOnlyItsOwnRowsAndLeavesManualAlone(t *testing.T) {
-	s, _ := open(t)
-
-	_, _, err := s.Add(rules.Rule{RepoID: "s3", Pattern: "*.zip"}) // Target template for s3
-	require.NoError(t, err)
-
-	_, err = s.ApplyTemplate(rules.TemplateTarget, "s3", "/home", "s3")
-	require.NoError(t, err)
-
-	// a manual row, and a row from a different level, both already in the bucket
-	_, _, err = s.Add(rules.Rule{Source: "/home", RepoID: "s3", Pattern: "my-own-rule/"})
-	require.NoError(t, err)
-	_, err = s.ApplyTemplate(rules.TemplateGlobal, "", "/home", "s3")
-	require.NoError(t, err)
-
-	require.Len(t, s.BucketRules("/home", "s3"), 2) // *.zip (target) + my-own-rule/ (manual); no global rules exist yet
-
-	// the Target template's own content changes
-	_, _, err = s.Remove(s.BucketRules("", "s3")[0].ID)
-	require.NoError(t, err)
-	_, _, err = s.Add(rules.Rule{RepoID: "s3", Pattern: "*.bak"})
-	require.NoError(t, err)
-
-	applied, err := s.ApplyTemplate(rules.TemplateTarget, "s3", "/home", "s3")
-	require.NoError(t, err)
-	require.Len(t, applied, 1)
-	require.Equal(t, "*.bak", applied[0].Pattern)
-
-	bucket := s.BucketRules("/home", "s3")
-	var patterns []string
-	for _, r := range bucket {
-		patterns = append(patterns, r.Pattern)
-	}
-	require.ElementsMatch(t, []string{"*.bak", "my-own-rule/"}, patterns, "*.zip is gone, my-own-rule/ untouched")
-}
-
-// TestApplyTemplateDedupesAgainstAnExistingRowInsteadOfStealingItsTag guards a subtler case: if the
-// bucket already has a pattern (e.g. a manual one) that a template also wants, ApplyTemplate must not
-// create a second row or re-tag the existing one -- so propagate later won't think it owns, and remove, a
-// row the user typed by hand.
-func TestApplyTemplateDedupesAgainstAnExistingRowInsteadOfStealingItsTag(t *testing.T) {
-	s, _ := open(t)
-
-	manual, _, err := s.Add(rules.Rule{Source: "/home", RepoID: "s3", Pattern: "*.zip"})
-	require.NoError(t, err)
-
-	_, _, err = s.Add(rules.Rule{RepoID: "s3", Pattern: "*.zip"}) // same pattern, as a Target template
-
-	require.NoError(t, err)
-
-	applied, err := s.ApplyTemplate(rules.TemplateTarget, "s3", "/home", "s3")
-	require.NoError(t, err)
-	require.Len(t, applied, 1)
-	require.Equal(t, manual.ID, applied[0].ID, "dedup returns the existing row, not a new one")
-	require.Empty(t, applied[0].TemplateLevel, "the existing manual row keeps its own (lack of) tag")
-
-	require.Len(t, s.BucketRules("/home", "s3"), 1)
-
-	// a later propagate must not think it owns this row and remove it
-	_, err = s.ApplyTemplate(rules.TemplateTarget, "s3", "/home", "s3")
-	require.NoError(t, err)
-	require.Len(t, s.BucketRules("/home", "s3"), 1)
-}
-
-func TestGenerateRejectsAnIncompleteTarget(t *testing.T) {
-	s, _ := open(t)
-
-	_, err := s.Generate("/home", "")
-	require.Error(t, err)
-
-	_, err = s.Generate("", "s3")
-	require.Error(t, err)
-}
-
-func TestGeneratedMarkerIsPersistedAndForgettable(t *testing.T) {
-	s, dir := open(t)
-
-	_, err := s.Generate("/home", "s3") // every template empty: the marker is the only trace
-	require.NoError(t, err)
-
-	reopened, err := rules.Open(dir, time.Now)
-	require.NoError(t, err)
-	require.True(t, reopened.IsGenerated("/home/", "s3"))
-	require.False(t, reopened.IsGenerated("/home", "local"))
-
-	require.NoError(t, reopened.ForgetGenerated("/home", "s3"))
-	require.False(t, reopened.IsGenerated("/home", "s3"))
-}
-
 func TestRespectsUpstreamDefaultsTrue(t *testing.T) {
 	s, dir := open(t)
 
@@ -798,62 +667,6 @@ func TestIgnoreHelpersFilterToIgnoreRowsAndRespectExpiry(t *testing.T) {
 	require.Len(t, ids, 1)
 }
 
-func TestAppliedTemplatesAddDetachAndReapply(t *testing.T) {
-	s, _ := open(t)
-
-	_, _, err := s.Add(rules.Rule{Pattern: "*.tmp", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
-	require.NoError(t, err)
-	_, _, err = s.Add(rules.Rule{Source: "/home", Pattern: "node_modules/", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
-	require.NoError(t, err)
-
-	global := rules.TemplateRef{Level: rules.TemplateGlobal}
-	source := rules.TemplateRef{Level: rules.TemplateSource, Key: "/home"}
-
-	require.False(t, s.IsGenerated("/home", "s3"))
-
-	added, err := s.AddTemplate(global, "/home/", "s3")
-	require.NoError(t, err)
-	require.Len(t, added, 1)
-
-	_, err = s.AddTemplate(source, "/home", "s3")
-	require.NoError(t, err)
-	require.Equal(t, []rules.TemplateRef{global, source}, s.AppliedTemplates("/home", "s3"))
-
-	// a manual rule on the pair survives a detach; the template's own rows go
-	_, _, err = s.Add(rules.Rule{Source: "/home", RepoID: "s3", Pattern: "by-hand/", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
-	require.NoError(t, err)
-
-	removed, err := s.DetachTemplate(global, "/home", "s3")
-	require.NoError(t, err)
-	require.Len(t, removed, 1)
-	require.Equal(t, "*.tmp", removed[0].Pattern)
-	require.Equal(t, []rules.TemplateRef{source}, s.AppliedTemplates("/home", "s3"))
-
-	var patterns []string
-	for _, r := range s.BucketRules("/home", "s3") {
-		patterns = append(patterns, r.Pattern)
-	}
-
-	require.ElementsMatch(t, []string{"node_modules/", "by-hand/"}, patterns)
-
-	// reapply works only for a template the pair uses
-	_, err = s.ReapplyTemplate(global, "/home", "s3")
-	require.Error(t, err)
-
-	_, err = s.ReapplyTemplate(source, "/home", "s3")
-	require.NoError(t, err)
-
-	pairs := s.AppliedPairs()
-	require.Len(t, pairs, 1)
-	require.Equal(t, "/home", pairs[0].Source)
-
-	// detaching the last template takes the pair out of every propagate
-	_, err = s.DetachTemplate(source, "/home", "s3")
-	require.NoError(t, err)
-	require.False(t, s.IsGenerated("/home", "s3"))
-	require.Empty(t, s.AppliedPairs())
-}
-
 func TestGeneratedPairsWithoutAnAppliedListUseAllThreeTemplates(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "rules.json"),
@@ -890,78 +703,33 @@ func TestRemoveTemplateRulesAndValidateRef(t *testing.T) {
 	require.NoError(t, rules.ValidateTemplateRef(rules.TemplateRef{Level: rules.TemplateGlobal}))
 }
 
-// TestApplyTemplateKeepsTheRowsTypedOnThePairOnTop guards the priority order of a source-on-target bucket:
-// the last matching row wins, so what was typed on the pair itself must come after (outrank) what Target,
-// Source and Global copied in -- even when it was typed before the templates were applied, and again after
-// a later update from a template.
-func TestApplyTemplateKeepsTheRowsTypedOnThePairOnTop(t *testing.T) {
-	s, _ := open(t)
+func TestAppliedTemplatesAreRecordedAndNothingIsCopied(t *testing.T) {
+	s, dir := open(t)
 
-	_, _, err := s.Add(rules.Rule{Source: "/home", RepoID: "s3", Pattern: "mine/"}) // typed before any template
-	require.NoError(t, err)
-	_, _, err = s.Add(rules.Rule{Pattern: "*.tmp"})
-	require.NoError(t, err)
-	_, _, err = s.Add(rules.Rule{Source: "/home", Pattern: "Downloads/"})
-	require.NoError(t, err)
-	_, _, err = s.Add(rules.Rule{RepoID: "s3", Pattern: "*.zip"})
+	_, _, err := s.Add(rules.Rule{Pattern: "*.tmp", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
 	require.NoError(t, err)
 
-	_, err = s.Generate("/home", "s3")
+	global := rules.TemplateRef{Level: rules.TemplateGlobal}
+	source := rules.TemplateRef{Level: rules.TemplateSource, Key: "/home"}
+
+	require.False(t, s.IsGenerated("/home", "s3"))
+
+	require.NoError(t, s.AddTemplate(global, "/home/", "s3"))
+	require.NoError(t, s.AddTemplate(source, "/home", "s3"))
+	require.Equal(t, []rules.TemplateRef{global, source}, s.AppliedTemplates("/home", "s3"))
+	require.Empty(t, s.BucketRules("/home", "s3"), "using a template copies none of its rules into the pair")
+
+	reopened, err := rules.Open(dir, time.Now)
 	require.NoError(t, err)
+	require.True(t, reopened.IsGenerated("/home/", "s3"))
+	require.False(t, reopened.IsGenerated("/home", "local"))
 
-	patterns := func() []string {
-		var out []string
-		for _, r := range s.BucketRules("/home", "s3") {
-			out = append(out, r.Pattern)
-		}
+	require.NoError(t, s.DetachTemplate(global, "/home", "s3"))
+	require.Equal(t, []rules.TemplateRef{source}, s.AppliedTemplates("/home", "s3"))
+	require.Len(t, s.AppliedPairs(), 1)
 
-		return out
-	}
-
-	// weakest first: Global, Source, Target, then the pair's own row
-	require.Equal(t, []string{"*.tmp", "Downloads/", "*.zip", "mine/"}, patterns())
-
-	// typed afterwards: the newest of the pair's own rows is the strongest
-	_, _, err = s.Add(rules.Rule{Source: "/home", RepoID: "s3", Pattern: "newer/"})
-	require.NoError(t, err)
-	_, err = s.ApplyTemplate(rules.TemplateGlobal, "", "/home", "s3")
-	require.NoError(t, err)
-	require.Equal(t, []string{"*.tmp", "Downloads/", "*.zip", "mine/", "newer/"}, patterns())
-}
-
-// TestOpenPutsExistingPairBucketsInPriorityOrderOnce guards the one-time fix for buckets saved before the
-// rows typed on a pair were kept above the template copies: opening such a file settles them, and never again
-// (so an arrow press that deliberately changes the order is not undone by a restart).
-func TestOpenPutsExistingPairBucketsInPriorityOrderOnce(t *testing.T) {
-	dir := t.TempDir()
-	file := `{"version":1,"rules":[` +
-		`{"id":"a","source":"/home","repoId":"s3","type":"exclude","pattern":"mine/","order":0},` +
-		`{"id":"b","source":"/home","repoId":"s3","type":"exclude","pattern":"*.tmp","order":1,"templateLevel":"global"},` +
-		`{"id":"c","source":"/home","repoId":"s3","type":"exclude","pattern":"*.zip","order":2,"templateLevel":"target","templateKey":"s3"}]}`
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "rules.json"), []byte(file), 0o600))
-
-	s, err := rules.Open(dir, time.Now)
-	require.NoError(t, err)
-
-	var got []string
-	for _, r := range s.BucketRules("/home", "s3") {
-		got = append(got, r.Pattern)
-	}
-
-	require.Equal(t, []string{"*.tmp", "*.zip", "mine/"}, got)
-
-	// a deliberate move survives the next open
-	moved, err := s.Move("c", 1)
-	require.NoError(t, err)
-	require.True(t, moved)
-
-	s2, err := rules.Open(dir, time.Now)
-	require.NoError(t, err)
-
-	got = nil
-	for _, r := range s2.BucketRules("/home", "s3") {
-		got = append(got, r.Pattern)
-	}
-
-	require.Equal(t, []string{"*.tmp", "mine/", "*.zip"}, got)
+	// forgetting the pair takes it out of every list
+	require.NoError(t, s.ForgetGenerated("/home", "s3"))
+	require.False(t, s.IsGenerated("/home", "s3"))
+	require.Empty(t, s.AppliedPairs())
 }

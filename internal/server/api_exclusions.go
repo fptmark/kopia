@@ -11,7 +11,6 @@ import (
 	"github.com/kopia/kopia/fs"
 	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
-	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/snapshot"
 )
 
@@ -36,14 +35,12 @@ type exclusionSourceRow struct {
 	UserName string `json:"userName"`
 	Own      int    `json:"ownRules"`
 	Net      int    `json:"netRules"`
-	InSync   bool   `json:"inSync"`
 }
 
 type exclusionsResponse struct {
 	Rules    []rules.Rule         `json:"rules"`
 	Removed  []rules.RemovedRule  `json:"removed"`
 	Sources  []exclusionSourceRow `json:"sources"`
-	Drift    []exclusionDrift     `json:"drift"`
 	Imported bool                 `json:"imported"`
 }
 
@@ -62,23 +59,12 @@ func handleExclusionsList(ctx context.Context, rc requestContext) (any, *apiErro
 		return nil, internalServerError(err)
 	}
 
-	drift, err := srv.exclusionDriftReport(ctx, rc.repoID, rc.rep)
-	if err != nil {
-		return nil, internalServerError(err)
-	}
-
-	bad := map[string]bool{}
-	for _, d := range drift {
-		bad[d.Target] = true
-	}
-
 	store := srv.rules
 
 	out := &exclusionsResponse{
 		Rules:    store.Rules(),
 		Removed:  store.Removed(),
 		Sources:  []exclusionSourceRow{},
-		Drift:    drift,
 		Imported: store.Imported(),
 	}
 
@@ -89,7 +75,6 @@ func handleExclusionsList(ctx context.Context, rc requestContext) (any, *apiErro
 			UserName: si.UserName,
 			Own:      len(store.SourcePatterns(si.Path)),
 			Net:      len(store.NetPatterns(si.Path)),
-			InSync:   !bad[si.Path],
 		})
 	}
 
@@ -172,36 +157,8 @@ func resolveLevel(rc requestContext, r exclusionRuleRequest) (source, repoID str
 }
 
 type exclusionAddResponse struct {
-	Added     []rules.Rule      `json:"added"`
-	Existing  []rules.Rule      `json:"existing"`
-	Changes   []exclusionChange `json:"changes"`
-	ApplyFail string            `json:"applyError,omitempty"`
-}
-
-// sourcesAffectedBy returns the sources a change to these rules touches, and whether the global policy is.
-func (s *Server) sourcesAffectedBy(ctx context.Context, id string, rep repo.Repository, rs []rules.Rule) (srcs []snapshot.SourceInfo, global bool, _ error) {
-	all, err := s.exclusionSources(ctx, id, rep)
-	if err != nil {
-		return nil, false, err
-	}
-
-	paths := map[string]bool{}
-
-	for _, r := range rs {
-		if r.Global() {
-			global = true
-		} else {
-			paths[r.Source] = true
-		}
-	}
-
-	for _, si := range all {
-		if global || paths[si.Path] {
-			srcs = append(srcs, si)
-		}
-	}
-
-	return srcs, global, nil
+	Added    []rules.Rule `json:"added"`
+	Existing []rules.Rule `json:"existing"`
 }
 
 func handleExclusionsAdd(ctx context.Context, rc requestContext) (any, *apiError) {
@@ -236,9 +193,7 @@ func handleExclusionsAdd(ctx context.Context, rc requestContext) (any, *apiError
 		return nil, internalServerError(err)
 	}
 
-	out := &exclusionAddResponse{Added: []rules.Rule{}, Existing: []rules.Rule{}, Changes: []exclusionChange{}}
-
-	var touched []rules.Rule
+	out := &exclusionAddResponse{Added: []rules.Rule{}, Existing: []rules.Rule{}}
 
 	for _, r := range req.Rules {
 		source, repoID, ruleType, err := resolveLevel(rc, r)
@@ -253,103 +208,16 @@ func handleExclusionsAdd(ctx context.Context, rc requestContext) (any, *apiError
 
 		if created {
 			out.Added = append(out.Added, rule)
-			touched = append(touched, rule)
 		} else {
 			out.Existing = append(out.Existing, rule)
 		}
 	}
 
-	if len(touched) == 0 {
-		return out, nil
-	}
-
-	changes, applyErr := srv.applyTouchedRules(ctx, rc, touched)
-	out.Changes = changes
-
-	if applyErr != nil {
-		// the rules are saved; the drift check shows that Kopia does not follow them yet
-		out.ApplyFail = applyErr.Error()
-	}
-
 	return out, nil
 }
 
-// applyTouchedRules writes the policies affected by a batch of just-added/edited/removed/moved/restored
-// rules. A Global- or Source-scoped rule (RepoID == "") is applied synchronously to the request's own
-// rc.rep right away -- so a caller that never deals with other repos still sees its change take effect,
-// same as before Target levels and fan-out existed -- then fanned out to every other repo it's actually
-// assigned to, via pushRulesToAssignedRepos.
-//
-// A Target-scoped rule (RepoID set) is NEVER applied through rc.rep: unlike Add (where resolveLevel always
-// derives RepoID from the request's own {repoID} alias, so rc.rep is guaranteed to be that same repo),
-// Edit/Remove/Move/Restore operate on an existing rule found by id, whose RepoID can be a different repo
-// than whatever alias the HTTP request happened to come in through -- rc.rep would then be the wrong repo
-// entirely. pushRulesToAssignedRepos looks the repo up by the rule's own RepoID instead, so it is correct
-// regardless of which alias the request used.
-func (s *Server) applyTouchedRules(ctx context.Context, rc requestContext, touched []rules.Rule) ([]exclusionChange, error) {
-	opts := rc.rep.ClientOptions()
-
-	var globalOrSource []rules.Rule
-
-	targetSources := map[snapshot.SourceInfo]bool{}
-
-	for _, r := range touched {
-		if r.EffectiveType() == rules.RuleIgnore {
-			continue // never touches Kopia policy
-		}
-
-		if r.RepoID == "" {
-			globalOrSource = append(globalOrSource, r)
-			continue
-		}
-
-		targetSources[snapshot.SourceInfo{Host: opts.Hostname, UserName: opts.Username, Path: r.Source}] = true
-	}
-
-	var (
-		changes  []exclusionChange
-		applyErr error
-	)
-
-	if len(globalOrSource) > 0 {
-		srcs, global, err := s.sourcesAffectedBy(ctx, rc.repoID, rc.rep, globalOrSource)
-		if err != nil {
-			return nil, err
-		}
-
-		changes, applyErr = s.applyExclusions(ctx, rc.rep, rc.repoID, srcs, global)
-
-		for _, si := range srcs {
-			if cs, err := s.pushRulesToAssignedRepos(ctx, si); err != nil {
-				userLog(ctx).Errorf("unable to fan out backup rules for %s: %v", si.Path, err)
-			} else {
-				changes = append(changes, cs...)
-			}
-		}
-	}
-
-	for si := range targetSources {
-		cs, err := s.pushRulesToAssignedRepos(ctx, si)
-		if err != nil {
-			userLog(ctx).Errorf("unable to apply backup rules for %s: %v", si.Path, err)
-
-			if applyErr == nil {
-				applyErr = err
-			}
-
-			continue
-		}
-
-		changes = append(changes, cs...)
-	}
-
-	return changes, applyErr
-}
-
 type exclusionRemoveResponse struct {
-	Removed   rules.Rule        `json:"removed"`
-	Changes   []exclusionChange `json:"changes"`
-	ApplyFail string            `json:"applyError,omitempty"`
+	Removed rules.Rule `json:"removed"`
 }
 
 func handleExclusionsRemove(ctx context.Context, rc requestContext) (any, *apiError) {
@@ -367,16 +235,7 @@ func handleExclusionsRemove(ctx context.Context, rc requestContext) (any, *apiEr
 		return nil, notFoundError("rule not found")
 	}
 
-	out := &exclusionRemoveResponse{Removed: rule, Changes: []exclusionChange{}}
-
-	changes, applyErr := srv.applyTouchedRules(ctx, rc, []rules.Rule{rule})
-	out.Changes = changes
-
-	if applyErr != nil {
-		out.ApplyFail = applyErr.Error()
-	}
-
-	return out, nil
+	return &exclusionRemoveResponse{Removed: rule}, nil
 }
 
 type exclusionEditRequest struct {
@@ -387,9 +246,7 @@ type exclusionEditRequest struct {
 }
 
 type exclusionEditResponse struct {
-	Rule      rules.Rule        `json:"rule"`
-	Changes   []exclusionChange `json:"changes"`
-	ApplyFail string            `json:"applyError,omitempty"`
+	Rule rules.Rule `json:"rule"`
 }
 
 // handleExclusionsEdit rewrites a rule's pattern (and optionally its Exclude/Include type) in place and
@@ -436,16 +293,7 @@ func handleExclusionsEdit(ctx context.Context, rc requestContext) (any, *apiErro
 		return nil, notFoundError("rule not found")
 	}
 
-	out := &exclusionEditResponse{Rule: rule, Changes: []exclusionChange{}}
-
-	changes, applyErr := srv.applyTouchedRules(ctx, rc, []rules.Rule{rule})
-	out.Changes = changes
-
-	if applyErr != nil {
-		out.ApplyFail = applyErr.Error()
-	}
-
-	return out, nil
+	return &exclusionEditResponse{Rule: rule}, nil
 }
 
 type exclusionNetResponse struct {
@@ -488,54 +336,6 @@ func handleExclusionsNet(ctx context.Context, rc requestContext) (any, *apiError
 		Extra:     rules.Difference(eff, net),
 		InSync:    rules.SameSet(net, eff),
 	}, nil
-}
-
-type exclusionReconcileRequest struct {
-	// Sources limits the sources; empty means all, and the global policy.
-	Sources []string `json:"sources"`
-}
-
-func handleExclusionsReconcile(ctx context.Context, rc requestContext) (any, *apiError) {
-	srv, apiErr := exclusionServer(rc)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-
-	var req exclusionReconcileRequest
-	if len(rc.body) > 0 {
-		if err := json.Unmarshal(rc.body, &req); err != nil {
-			return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
-		}
-	}
-
-	all, err := srv.exclusionSources(ctx, rc.repoID, rc.rep)
-	if err != nil {
-		return nil, internalServerError(err)
-	}
-
-	srcs := all
-
-	if len(req.Sources) > 0 {
-		want := map[string]bool{}
-		for _, p := range req.Sources {
-			want[rules.NormalizeSource(p)] = true
-		}
-
-		srcs = nil
-
-		for _, si := range all {
-			if want[si.Path] {
-				srcs = append(srcs, si)
-			}
-		}
-	}
-
-	changes, err := srv.applyExclusions(ctx, rc.rep, rc.repoID, srcs, len(req.Sources) == 0)
-	if err != nil {
-		return nil, internalServerError(err)
-	}
-
-	return map[string]any{"changes": changes}, nil
 }
 
 type exclusionPreviewRequest struct {
@@ -792,14 +592,6 @@ func handleExclusionsMove(ctx context.Context, rc requestContext) (any, *apiErro
 
 	id := rc.muxVar("id")
 
-	var moved rules.Rule
-
-	for _, r := range srv.rules.Rules() {
-		if r.ID == id {
-			moved = r
-		}
-	}
-
 	ok, err := srv.rules.Move(id, dir)
 	if err != nil {
 		return nil, internalServerError(err)
@@ -809,14 +601,7 @@ func handleExclusionsMove(ctx context.Context, rc requestContext) (any, *apiErro
 		return nil, notFoundError("rule not found, or already at that end of its bucket")
 	}
 
-	changes, applyErr := srv.applyTouchedRules(ctx, rc, []rules.Rule{moved})
-
-	out := map[string]any{"changes": changes}
-	if applyErr != nil {
-		out["applyError"] = applyErr.Error()
-	}
-
-	return out, nil
+	return &serverapi.Empty{}, nil
 }
 
 // handleExclusionsRestore restores a removed rule via the Server-level restoreRule wrapper (which falls
@@ -837,14 +622,7 @@ func handleExclusionsRestore(ctx context.Context, rc requestContext) (any, *apiE
 		return nil, notFoundError("removed rule not found")
 	}
 
-	changes, applyErr := srv.applyTouchedRules(ctx, rc, []rules.Rule{rule})
-
-	out := map[string]any{"rule": rule, "changes": changes}
-	if applyErr != nil {
-		out["applyError"] = applyErr.Error()
-	}
-
-	return out, nil
+	return map[string]any{"rule": rule}, nil
 }
 
 // handleExclusionsRespectUpstreamGet reports whether a bucket (?source=&repoID=, both optional -- neither
@@ -888,26 +666,5 @@ func handleExclusionsRespectUpstreamSet(ctx context.Context, rc requestContext) 
 		return nil, internalServerError(err)
 	}
 
-	var changes []exclusionChange
-
-	var applyErr error
-
-	if req.RepoID != "" {
-		changes, applyErr = srv.applyExclusions(ctx, rc.rep, req.RepoID, []snapshot.SourceInfo{{
-			Host: rc.rep.ClientOptions().Hostname, UserName: rc.rep.ClientOptions().Username, Path: src,
-		}}, false)
-	} else if cs, err := srv.pushRulesToAssignedRepos(ctx, snapshot.SourceInfo{
-		Host: rc.rep.ClientOptions().Hostname, UserName: rc.rep.ClientOptions().Username, Path: src,
-	}); err != nil {
-		applyErr = err
-	} else {
-		changes = cs
-	}
-
-	out := map[string]any{"respectsUpstream": req.RespectsUpstream, "changes": changes}
-	if applyErr != nil {
-		out["applyError"] = applyErr.Error()
-	}
-
-	return out, nil
+	return map[string]any{"respectsUpstream": req.RespectsUpstream}, nil
 }

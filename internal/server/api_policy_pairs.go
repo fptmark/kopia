@@ -18,18 +18,11 @@ type pairTemplateState struct {
 	Applied bool `json:"applied"`
 }
 
-type fieldOrigin struct {
-	Level string `json:"level"`
-	Key   string `json:"key"`
-}
-
 type pairResponse struct {
 	Source string `json:"source"`
 	RepoID string `json:"repoId"`
 	// Templates are the three a pair can use, with whether each exists and whether this pair uses it.
 	Templates []pairTemplateState `json:"templates"`
-	// FieldOrigins says which template set each native policy field a template wrote.
-	FieldOrigins map[string]fieldOrigin `json:"fieldOrigins"`
 }
 
 type pairTemplatesRequest struct {
@@ -38,7 +31,7 @@ type pairTemplatesRequest struct {
 }
 
 // handlePolicyPairGet describes one (source, target) pair: which templates it can use and does use, and
-// where each native policy field it holds came from.
+// nothing else: its own settings are edited like any policy.
 func handlePolicyPairGet(_ context.Context, rc requestContext) (any, *apiError) {
 	srv, apiErr := exclusionServer(rc)
 	if apiErr != nil {
@@ -50,7 +43,7 @@ func handlePolicyPairGet(_ context.Context, rc requestContext) (any, *apiError) 
 		return nil, requestError(serverapi.ErrorMalformedRequest, "source is required")
 	}
 
-	out := &pairResponse{Source: src, RepoID: rc.repoID, Templates: []pairTemplateState{}, FieldOrigins: map[string]fieldOrigin{}}
+	out := &pairResponse{Source: src, RepoID: rc.repoID, Templates: []pairTemplateState{}}
 	applied := srv.rules.AppliedTemplates(src, rc.repoID)
 
 	for _, ref := range pairCandidates(src, rc.repoID) {
@@ -60,17 +53,6 @@ func handlePolicyPairGet(_ context.Context, rc requestContext) (any, *apiError) 
 		}
 
 		out.Templates = append(out.Templates, pairTemplateState{TemplateRef: ref, Exists: exists, Applied: containsRef(applied, ref)})
-	}
-
-	if db := srv.options.LocalDB; db != nil {
-		origins, err := db.PolicyFieldSources(rc.repoID, src)
-		if err != nil {
-			return nil, internalServerError(err)
-		}
-
-		for _, o := range origins {
-			out.FieldOrigins[o.Field] = fieldOrigin{Level: string(o.TemplateLevel), Key: o.TemplateKey}
-		}
 	}
 
 	return out, nil
@@ -86,9 +68,8 @@ func validateRefs(refs []rules.TemplateRef) *apiError {
 	return nil
 }
 
-// handlePolicyPairSetTemplates makes a pair use exactly the templates listed: others are added, ones
-// left out are taken off, each taking its rules and native fields with it.
-func handlePolicyPairSetTemplates(ctx context.Context, rc requestContext) (any, *apiError) {
+// handlePolicyPairSetTemplates makes a pair use exactly the templates listed (Global always applies).
+func handlePolicyPairSetTemplates(_ context.Context, rc requestContext) (any, *apiError) {
 	srv, apiErr := exclusionServer(rc)
 	if apiErr != nil {
 		return nil, apiErr
@@ -108,41 +89,11 @@ func handlePolicyPairSetTemplates(ctx context.Context, rc requestContext) (any, 
 		return nil, apiErr
 	}
 
-	res, err := srv.setPairTemplates(ctx, rc.rep, req.Source, rc.repoID, req.Templates)
-	if err != nil {
+	if err := srv.setPairTemplates(req.Source, rc.repoID, req.Templates); err != nil {
 		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
 	}
 
-	return res, nil
-}
-
-// handlePolicyPairPropagate re-applies the named templates (or every one the pair uses) to this one pair.
-func handlePolicyPairPropagate(ctx context.Context, rc requestContext) (any, *apiError) {
-	srv, apiErr := exclusionServer(rc)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-
-	var req pairTemplatesRequest
-	if err := json.Unmarshal(rc.body, &req); err != nil {
-		return nil, requestError(serverapi.ErrorMalformedRequest, "malformed request body")
-	}
-
-	req.Source = rules.NormalizeSource(req.Source)
-	if req.Source == "" {
-		return nil, requestError(serverapi.ErrorMalformedRequest, "source is required")
-	}
-
-	if apiErr := validateRefs(req.Templates); apiErr != nil {
-		return nil, apiErr
-	}
-
-	res, err := srv.reapplyPairTemplates(ctx, rc.rep, req.Source, rc.repoID, req.Templates)
-	if err != nil {
-		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
-	}
-
-	return res, nil
+	return &serverapi.Empty{}, nil
 }
 
 type pairListEntry struct {
@@ -260,7 +211,7 @@ func handlePolicyTemplatesCreate(_ context.Context, rc requestContext) (any, *ap
 }
 
 // handlePolicyTemplatesDelete removes a Source or Target template, taking it off every pair that uses it.
-func handlePolicyTemplatesDelete(ctx context.Context, rc requestContext) (any, *apiError) {
+func handlePolicyTemplatesDelete(_ context.Context, rc requestContext) (any, *apiError) {
 	srv, apiErr := exclusionServer(rc)
 	if apiErr != nil {
 		return nil, apiErr
@@ -275,7 +226,7 @@ func handlePolicyTemplatesDelete(ctx context.Context, rc requestContext) (any, *
 		return nil, requestError(serverapi.ErrorMalformedRequest, "the Global template cannot be removed")
 	}
 
-	n, err := srv.removeTemplate(ctx, rules.TemplateRef{Level: level, Key: key})
+	n, err := srv.removeTemplate(rules.TemplateRef{Level: level, Key: key})
 	if err != nil {
 		return nil, requestError(serverapi.ErrorMalformedRequest, err.Error())
 	}

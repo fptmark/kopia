@@ -840,7 +840,6 @@ func TestConfigDatabaseFromVersionOneGainsEveryLaterTable(t *testing.T) {
 	require.NoError(t, s.Retire("repo-x", "u@h:/p"))
 	require.NoError(t, s.RememberSource(snapshot.SourceInfo{UserName: "u", Host: "h", Path: "/p"}))
 	require.NoError(t, s.SetPolicyTemplate(taskstore.PolicyTemplateGlobal, "", []byte("{}"), t0))
-	require.NoError(t, s.SetPolicyFieldSource("repo-x", "/p", "f", taskstore.PolicyTemplateGlobal, "", t0))
 }
 
 func TestActivityCountsByPeriodAndKeepsFailuresApart(t *testing.T) {

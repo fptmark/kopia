@@ -83,6 +83,57 @@ func GetPolicyHierarchy(ctx context.Context, rep repo.Repository, si snapshot.So
 		tmp.Path = parentPath
 	}
 
+	// An application extender replaces the repository's user@host, host and global policies with its own layers.
+	var extension []*Policy
+
+	extended := false
+
+	if ext := hierarchyExtenderFor(rep); ext != nil {
+		layers, ok, err := ext(ctx, si)
+		if err != nil {
+			return nil, errors.Wrap(err, "unable to get policy layers")
+		}
+
+		extension, extended = layers, ok
+	}
+
+	if !extended {
+		var err error
+
+		md, err = appendRepositoryPolicies(ctx, rep, si, md)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var policies []*Policy
+
+	if optionalPolicyOverride != nil {
+		optionalPolicyOverride.Labels = LabelsForSource(si)
+		policies = append(policies, optionalPolicyOverride)
+	}
+
+	for _, em := range md {
+		p := &Policy{}
+		if err := loadPolicyFromManifest(ctx, rep, em.ID, p); err != nil {
+			return nil, errors.Wrapf(err, "got unexpected error when loading policy item %v", em.ID)
+		}
+
+		policies = append(policies, p)
+	}
+
+	policies = append(policies, extension...)
+
+	// add artificial empty policy for the source.
+	if len(policies) == 0 || policies[0].Target() != si {
+		policies = append([]*Policy{{Labels: LabelsForSource(si)}}, policies...)
+	}
+
+	return policies, nil
+}
+
+// appendRepositoryPolicies adds the repository's own user@host, host and global policies.
+func appendRepositoryPolicies(ctx context.Context, rep repo.Repository, si snapshot.SourceInfo, md []*manifest.EntryMetadata) ([]*manifest.EntryMetadata, error) {
 	// Try user@host policy
 	userHostManifests, err := rep.FindManifests(ctx, LabelsForSource(snapshot.SourceInfo{Host: si.Host, UserName: si.UserName}))
 	if err != nil {
@@ -105,30 +156,7 @@ func GetPolicyHierarchy(ctx context.Context, rep repo.Repository, si snapshot.So
 		return nil, errors.Wrap(err, "unable to find global manifest")
 	}
 
-	md = append(md, globalManifests...)
-
-	var policies []*Policy
-
-	if optionalPolicyOverride != nil {
-		optionalPolicyOverride.Labels = LabelsForSource(si)
-		policies = append(policies, optionalPolicyOverride)
-	}
-
-	for _, em := range md {
-		p := &Policy{}
-		if err := loadPolicyFromManifest(ctx, rep, em.ID, p); err != nil {
-			return nil, errors.Wrapf(err, "got unexpected error when loading policy item %v", em.ID)
-		}
-
-		policies = append(policies, p)
-	}
-
-	// add artificial empty policy for the source.
-	if len(policies) == 0 || policies[0].Target() != si {
-		policies = append([]*Policy{{Labels: LabelsForSource(si)}}, policies...)
-	}
-
-	return policies, nil
+	return append(md, globalManifests...), nil
 }
 
 // GetDefinedPolicy returns the policy defined on the provided snapshot.SourceInfo or ErrPolicyNotFound if not present.

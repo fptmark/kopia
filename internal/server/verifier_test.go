@@ -377,7 +377,7 @@ func TestDeepDue(t *testing.T) {
 }
 
 // TestVerifierKeepsOptionalCheckResultsBetweenRuns covers checks that aren't always part of a given run --
-// checkExclusions (only once rules are imported) and checkVerified (only once something's been checked) --
+// checkFailedFilesName (only once a failed file is known) and checkVerified (only once something's been checked) --
 // staying visible with their last result when a later run doesn't recompute them, instead of vanishing.
 func TestVerifierKeepsOptionalCheckResultsBetweenRuns(t *testing.T) {
 	n := &recordingNotifier{}
@@ -389,7 +389,7 @@ func TestVerifierKeepsOptionalCheckResultsBetweenRuns(t *testing.T) {
 	// a run where both optional checks are present
 	v.finish(ctx, []verifyCheck{
 		passed(checkRecent, "ok"),
-		passed(checkExclusions, "3 rules, all in force"),
+		passed(checkFailedFilesName, "none"),
 		passed(checkVerified, "7744 read-backs"),
 	}, true)
 
@@ -404,7 +404,7 @@ func TestVerifierKeepsOptionalCheckResultsBetweenRuns(t *testing.T) {
 		require.False(t, c.CheckedAt.IsZero(), c.Name)
 	}
 
-	require.Equal(t, []string{checkReadable, checkRecent, checkExclusions, checkVerified}, names, "listed in a fixed order, optional checks' results kept")
+	require.Equal(t, []string{checkReadable, checkRecent, checkFailedFilesName, checkVerified}, names, "listed in a fixed order, optional checks' results kept")
 
 	// a failed optional check stays failing until it's recomputed and passes; a run that leaves it out does not clear it
 	v.finish(ctx, []verifyCheck{failed(checkVerified, "differs")}, true)
@@ -426,7 +426,7 @@ func TestVerifierStateSurvivesARestartWithoutRepeatingAlerts(t *testing.T) {
 	v1 := &verifier{srv: &Server{options: Options{LocalDB: db}, notifier: n1}, known: map[string]verifyCheck{}}
 	v1.status.State = "unknown"
 
-	v1.finish(ctx, []verifyCheck{passed(checkExclusions, "3 rules, all in force"), failed(checkVerified, "differs")}, true)
+	v1.finish(ctx, []verifyCheck{passed(checkFailedFilesName, "none"), failed(checkVerified, "differs")}, true)
 	require.Len(t, n1.got, 1)
 
 	// the server restarts, same db, fresh Server/verifier

@@ -54,14 +54,13 @@ const (
 
 // verifyCheckOrder is the order checks are listed in; unknown names go last.
 var verifyCheckOrder = []string{ //nolint:gochecknoglobals
-	checkReadable, checkRecent, checkNoTaskFailure, checkFailedFilesName, checkExclusions, checkVerified,
+	checkReadable, checkRecent, checkNoTaskFailure, checkFailedFilesName, checkVerified,
 }
 
 const (
 	checkReadable        = "Snapshots can be read"
 	checkRecent          = "Snapshots are recent"
 	checkFailedFilesName = "Snapshots skip no unexpected files"
-	checkExclusions      = "Exclusion rules match the policies"
 	// checkVerified is the rollup of every recorded read-back (new-data, sample, or full, at any percent):
 	// one check instead of the three (checkNewData, checkSample, checkRestore) this replaces -- see
 	// verifiedCheck.
@@ -807,10 +806,6 @@ func (v *verifier) quick(ctx context.Context) ([]verifyCheck, []*snapshot.Manife
 	checks = append(checks, quickChecks(now, ms, checkAge, v.limitFor, v.lastRunFor, v.srv.rules, recentFailures)...)
 
 	if c, ok := taskFailureCheck(recentFailures, failuresAvailable); ok {
-		checks = append(checks, c)
-	}
-
-	if c, ok := v.srv.exclusionCheck(ctx, v.id, v.rep); ok {
 		checks = append(checks, c)
 	}
 

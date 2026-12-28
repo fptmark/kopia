@@ -308,7 +308,6 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/exclusions", s.handleUI(handleExclusionsList), http.MethodGet)
 	registerAPI(m, "/api/v1/exclusions", s.handleUI(handleExclusionsAdd), http.MethodPost)
 	registerAPI(m, "/api/v1/exclusions/net", s.handleUI(handleExclusionsNet), http.MethodGet)
-	registerAPI(m, "/api/v1/exclusions/reconcile", s.handleUI(handleExclusionsReconcile), http.MethodPost)
 	registerAPI(m, "/api/v1/exclusions/covered", s.handleUI(handleExclusionsCovered), http.MethodPost)
 	registerAPI(m, "/api/v1/exclusions/preview", s.handleUI(handleExclusionsPreview), http.MethodPost)
 	registerAPI(m, "/api/v1/exclusions/{id}", s.handleUI(handleExclusionsRemove), http.MethodDelete)
@@ -319,8 +318,6 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/exclusions/respect-upstream", s.handleUI(handleExclusionsRespectUpstreamSet), http.MethodPut)
 	registerAPI(m, "/api/v1/policy-templates", s.handleUI(handlePolicyTemplatesGet), http.MethodGet)
 	registerAPI(m, "/api/v1/policy-templates", s.handleUI(handlePolicyTemplatesPut), http.MethodPut)
-	registerAPI(m, "/api/v1/policy-templates/generate", s.handleUI(handlePolicyTemplatesGenerate), http.MethodPost)
-	registerAPI(m, "/api/v1/policy-templates/propagate", s.handleUI(handlePolicyTemplatesPropagate), http.MethodPost)
 	registerAPI(m, "/api/v1/databases", s.handleUI(handleDatabasesList), http.MethodGet)
 	registerAPI(m, "/api/v1/caches", s.handleUI(handleCachesList), http.MethodGet)
 	registerAPI(m, "/api/v1/caches/clear", s.handleUI(handleCacheClear), http.MethodPost)
@@ -332,7 +329,6 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/policy-pairs", s.handleUI(handlePolicyPairGet), http.MethodGet)
 	registerAPI(m, "/api/v1/policy-pairs/list", s.handleUI(handlePolicyPairsList), http.MethodGet)
 	registerAPI(m, "/api/v1/policy-pairs/templates", s.handleUI(handlePolicyPairSetTemplates), http.MethodPut)
-	registerAPI(m, "/api/v1/policy-pairs/propagate", s.handleUI(handlePolicyPairPropagate), http.MethodPost)
 	registerAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsList), http.MethodGet)
 	registerAPI(m, "/api/v1/ignored-errors", s.handleUIPossiblyNotConnected(handleIgnoredErrorsAdd), http.MethodPost)
 	registerAPI(m, "/api/v1/ignored-errors/{id}", s.handleUIPossiblyNotConnected(handleIgnoredErrorsRemove), http.MethodDelete)
@@ -924,6 +920,7 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 			v.stop()
 		}
 
+		unregisterTemplateLayers(existing.rep)
 		delete(s.repos, id)
 	}
 
@@ -941,8 +938,11 @@ func (s *Server) setRepositoryLocked(ctx context.Context, id string, rep repo.Re
 	// partway through, which needs cr.
 	s.repos[id] = cr
 
+	s.registerTemplateLayers(id, rep)
+
 	if err := s.syncSourcesLocked(ctx, cr); err != nil {
 		s.stopAllSourceManagersLocked(ctx, cr)
+		unregisterTemplateLayers(rep)
 		delete(s.repos, id)
 
 		return err

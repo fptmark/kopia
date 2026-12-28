@@ -94,7 +94,7 @@ const (
 	AddedCompare  = "compare"  // from the snapshot compare page
 	AddedFailed   = "failed"   // from the failed-files dialog
 	AddedImport   = "import"   // read from the policies (or the pre-unification files) when first set up
-	AddedTemplate = "template" // copied from a policy/rules template by Generate or ApplyTemplate
+	AddedTemplate = "template" // written by an older build that copied template rules into a pair
 )
 
 // TemplateLevel names which of the three template levels a propagated Rule came from -- matching
@@ -130,13 +130,8 @@ type Rule struct {
 	AddedBy string     `json:"addedBy,omitempty"`
 	Note    string     `json:"note,omitempty"`
 
-	// TemplateLevel/TemplateKey record which template (Global, a Source, or a Target) a propagate last
-	// wrote this row from -- meaningful only on a concrete source/target row (both Source and RepoID set);
-	// a template's own rows (Global/Source/Target-template buckets) never set these, since they are the
-	// template, not something propagated from one. Empty TemplateLevel means this row is manual: typed
-	// directly on this target, or added some other way with no template attribution. A later propagate
-	// from the same (TemplateLevel, TemplateKey) removes exactly the rows that carry it and writes fresh
-	// ones from the template's current content, leaving every other row -- including a manual edit -- untouched.
+	// TemplateLevel/TemplateKey were set by the old copy-from-template step on a row of a source on a target.
+	// Templates are read live now and nothing writes them; they stay so a stored file that has them still loads.
 	TemplateLevel string `json:"templateLevel,omitempty"`
 	TemplateKey   string `json:"templateKey,omitempty"`
 }
@@ -208,8 +203,6 @@ type fileContent struct {
 	// it always did (always inherits).
 	RespectUpstream map[string]bool `json:"respectUpstream,omitempty"`
 
-	// STOrderSettled records that every source-on-target bucket was put in priority order once (see Settle).
-	STOrderSettled bool `json:"stOrderSettled,omitempty"`
 	// Generated marks the concrete (source, target) buckets seeded from the templates -- the only ones a
 	// propagate may write to. Explicit, since a bucket whose templates were all empty carries no tagged row.
 	Generated map[string]bool `json:"generated,omitempty"`
@@ -308,15 +301,6 @@ func Open(dir string, now func() time.Time) (*Store, error) {
 		}
 
 		s.existing = true
-
-		if !s.content.STOrderSettled {
-			s.settleAllLocked()
-			s.content.STOrderSettled = true
-
-			if err := s.save(); err != nil {
-				return nil, err
-			}
-		}
 
 		return s, nil
 	case !errors.Is(err, os.ErrNotExist):
@@ -863,212 +847,6 @@ func (s *Store) SetRespectsUpstream(source, repoID string, v bool) error {
 	return nil
 }
 
-// ApplyTemplate copies level's current Exclude/Include rules into the concrete (source, repoID) bucket,
-// tagging each copy with (level, key) as its TemplateLevel/TemplateKey -- the single-template primitive
-// Generate and a later propagate both share. key is "" for Global, a source path for a Source template,
-// or a repo id for a Target template.
-//
-// It first removes (soft, via Remove -- same as any other removal: visible in the Removed list and
-// restorable) every row already in the (source, repoID) bucket tagged with this exact (level, key), so
-// calling it again -- a propagate, after the template's own content changed -- replaces exactly what it
-// previously wrote there, leaving a manual row (or a different template's rows) untouched. A pattern the
-// bucket already has from some other row (including a manual one) dedupes against that row instead of
-// adding a second copy, and keeps its existing tag.
-//
-// It also sets RespectsUpstream(source, repoID) to false: the point of a template is that levels combine
-// once, here, not by a live upstream walk at resolve time (see resolveBucket in the server package) -- so
-// applying any template at all retires that walk for this bucket for good. A caller offering a one-level
-// propagate (rather than Generate's all-three-levels call) must only ever do so for a (source, repoID)
-// that was already generated at least once; propagating in isolation onto a bucket still relying on the
-// live walk would silently drop whatever upstream level was never physically copied in.
-func (s *Store) ApplyTemplate(level, key, source, repoID string) ([]Rule, error) {
-	if source == "" || repoID == "" {
-		return nil, errors.New("ApplyTemplate needs a concrete source and repo id to apply the template to")
-	}
-
-	source = NormalizeSource(source)
-
-	var tplSource, tplRepoID string
-
-	switch level {
-	case TemplateGlobal:
-		tplSource, tplRepoID = "", ""
-	case TemplateSource:
-		if key == "" {
-			return nil, errors.New("a Source template needs a source")
-		}
-
-		tplSource, tplRepoID = NormalizeSource(key), ""
-	case TemplateTarget:
-		if key == "" {
-			return nil, errors.New("a Target template needs a repo id")
-		}
-
-		tplSource, tplRepoID = "", key
-	default:
-		return nil, errors.Errorf("unknown template level %q", level)
-	}
-
-	for _, r := range s.BucketRules(source, repoID) {
-		if r.TemplateLevel != level || r.TemplateKey != key {
-			continue
-		}
-
-		if _, _, err := s.Remove(r.ID); err != nil {
-			return nil, err
-		}
-	}
-
-	var out []Rule
-
-	for _, r := range s.BucketRules(tplSource, tplRepoID, RuleExclude, RuleInclude) {
-		added, _, err := s.Add(Rule{
-			Source:        source,
-			RepoID:        repoID,
-			Type:          r.Type,
-			Pattern:       r.Pattern,
-			Note:          r.Note,
-			AddedBy:       AddedTemplate,
-			TemplateLevel: level,
-			TemplateKey:   key,
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		out = append(out, added)
-	}
-
-	if err := s.SetRespectsUpstream(source, repoID, false); err != nil {
-		return nil, err
-	}
-
-	if err := s.Settle(source, repoID); err != nil {
-		return nil, err
-	}
-
-	return out, nil
-}
-
-// priorityTier ranks where a row of a source-on-target bucket belongs, weakest first: rows copied from the
-// Global template, then the Source template, then the Target template, then the rows typed on the pair
-// itself. The last row that matches wins, so the later the tier, the higher the priority.
-func priorityTier(r Rule) int {
-	switch r.TemplateLevel {
-	case TemplateGlobal:
-		return 0
-	case TemplateSource:
-		return 1
-	case TemplateTarget:
-		return 2
-	default:
-		return 3
-	}
-}
-
-// settleLocked puts one source-on-target bucket's rows in priority order: by tier (see priorityTier), and
-// within a tier as they already were. It reports whether any row moved. Callers hold s.mu.
-func (s *Store) settleLocked(source, repoID string) bool {
-	var at []int
-
-	for i, r := range s.content.Rules {
-		if r.Source == source && r.RepoID == repoID {
-			at = append(at, i)
-		}
-	}
-
-	sorted := append([]int(nil), at...)
-
-	sort.SliceStable(sorted, func(a, b int) bool {
-		ra, rb := s.content.Rules[sorted[a]], s.content.Rules[sorted[b]]
-		if ta, tb := priorityTier(ra), priorityTier(rb); ta != tb {
-			return ta < tb
-		}
-
-		return ra.Order < rb.Order
-	})
-
-	changed := false
-
-	for order, i := range sorted {
-		if s.content.Rules[i].Order != order {
-			s.content.Rules[i].Order = order
-			changed = true
-		}
-	}
-
-	return changed
-}
-
-// settleAllLocked settles every source-on-target bucket. Callers hold s.mu (or own the store alone).
-func (s *Store) settleAllLocked() bool {
-	type key struct{ source, repoID string }
-
-	seen := map[key]bool{}
-	changed := false
-
-	for _, r := range s.content.Rules {
-		k := key{r.Source, r.RepoID}
-		if r.Source == "" || r.RepoID == "" || seen[k] {
-			continue
-		}
-
-		seen[k] = true
-
-		if s.settleLocked(r.Source, r.RepoID) {
-			changed = true
-		}
-	}
-
-	return changed
-}
-
-// Settle puts a source-on-target bucket's rows in priority order, so what a template copied in never outranks
-// what was typed on the pair itself. Applying a template does this by itself.
-func (s *Store) Settle(source, repoID string) error {
-	if source == "" || repoID == "" {
-		return nil
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if !s.settleLocked(NormalizeSource(source), repoID) {
-		return nil
-	}
-
-	return s.save()
-}
-
-
-// Generate builds source/repoID's full rule set from every applicable template -- Global, source's own
-// Source template, and repoID's own Target template, in that order -- by calling ApplyTemplate once per
-// level, and records all three as the templates the pair uses. Used to seed a brand-new source/target
-// assignment and, called again later, to fully regenerate one. A caller that only wants to propagate
-// chosen templates uses ReapplyTemplate; adding or removing one is AddTemplate and DetachTemplate.
-func (s *Store) Generate(source, repoID string) ([]Rule, error) {
-	if source == "" || repoID == "" {
-		return nil, errors.New("Generate needs a concrete source and repo id")
-	}
-
-	source = NormalizeSource(source)
-
-	refs := []TemplateRef{{TemplateGlobal, ""}, {TemplateSource, source}, {TemplateTarget, repoID}}
-
-	var out []Rule
-
-	for _, ref := range refs {
-		added, err := s.ApplyTemplate(ref.Level, ref.Key, source, repoID)
-		if err != nil {
-			return nil, err
-		}
-
-		out = append(out, added...)
-	}
-
-	return out, s.SetApplied(source, repoID, refs)
-}
-
 func sortRefs(refs []TemplateRef) []TemplateRef {
 	seen := map[TemplateRef]bool{}
 	out := []TemplateRef{}
@@ -1192,46 +970,17 @@ func (s *Store) AppliedPairs() []AppliedPair {
 	return out
 }
 
-// AddTemplate makes source/repoID use the template: its rules are written into the pair and recorded.
-func (s *Store) AddTemplate(ref TemplateRef, source, repoID string) ([]Rule, error) {
+// AddTemplate makes source/repoID use the template. Nothing is copied: the pair reads the template's rules
+// live (see TemplateRules).
+func (s *Store) AddTemplate(ref TemplateRef, source, repoID string) error {
 	source = NormalizeSource(source)
 
-	added, err := s.ApplyTemplate(ref.Level, ref.Key, source, repoID)
-	if err != nil {
-		return nil, err
-	}
-
-	return added, s.SetApplied(source, repoID, append(s.AppliedTemplates(source, repoID), ref))
+	return s.SetApplied(source, repoID, append(s.AppliedTemplates(source, repoID), ref))
 }
 
-// ReapplyTemplate writes the template's current rules into a pair that already uses it.
-func (s *Store) ReapplyTemplate(ref TemplateRef, source, repoID string) ([]Rule, error) {
-	if !s.UsesTemplate(source, repoID, ref) {
-		return nil, errors.Errorf("%s does not use the %s template", source, ref.Level)
-	}
-
-	return s.ApplyTemplate(ref.Level, ref.Key, NormalizeSource(source), repoID)
-}
-
-// DetachTemplate stops source/repoID using the template and removes the rules it had written there. A rule
-// typed on the pair by hand stays.
-func (s *Store) DetachTemplate(ref TemplateRef, source, repoID string) ([]Rule, error) {
+// DetachTemplate stops source/repoID using the template.
+func (s *Store) DetachTemplate(ref TemplateRef, source, repoID string) error {
 	source = NormalizeSource(source)
-
-	var removed []Rule
-
-	for _, r := range s.BucketRules(source, repoID) {
-		if r.TemplateLevel != ref.Level || r.TemplateKey != ref.Key {
-			continue
-		}
-
-		gone, _, err := s.Remove(r.ID)
-		if err != nil {
-			return nil, err
-		}
-
-		removed = append(removed, gone)
-	}
 
 	var keep []TemplateRef
 
@@ -1241,7 +990,14 @@ func (s *Store) DetachTemplate(ref TemplateRef, source, repoID string) ([]Rule, 
 		}
 	}
 
-	return removed, s.SetApplied(source, repoID, keep)
+	return s.SetApplied(source, repoID, keep)
+}
+
+// TemplateRules returns the Exclude and Include rules of a template itself, in order.
+func (s *Store) TemplateRules(ref TemplateRef) []Rule {
+	src, repoID := templateBucket(ref)
+
+	return s.BucketRules(src, repoID, RuleExclude, RuleInclude)
 }
 
 // TemplateHasRules reports whether the template has rules of its own.

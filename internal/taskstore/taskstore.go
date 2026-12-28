@@ -463,11 +463,9 @@ ALTER TABLE repos ADD COLUMN stall_timeout_seconds INTEGER NOT NULL DEFAULT 0;
 // policy_json mirrors the shape a concrete source/target's own native policy is already stored in (see
 // snapshot/policy.Policy), so a later generate/propagate step can merge or apply it without translation.
 //
-// st_policy_field_source records, for one concrete (repo, source) policy, which template (if any) last
-// wrote each top-level policy field -- so a later propagate can remove exactly what it previously wrote
-// and reapply fresh, without touching a field set by hand. No row for a field means it was never written
-// by a template (manual, or never set). Mirrors the Rule.TemplateLevel/TemplateKey fields internal/rules
-// now carries for the same purpose on a Backup Rule row.
+// st_policy_field_source once recorded which template last wrote each policy field of a source on a repo, back
+// when templates were copied into policies. Templates are now read live, so nothing uses it any more; the table
+// stays only so databases that have it keep opening.
 const schemaV18 = `
 CREATE TABLE policy_templates (
 	level       TEXT    NOT NULL,

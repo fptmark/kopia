@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -17,8 +16,6 @@ import (
 
 	"github.com/kopia/kopia/internal/auth"
 	"github.com/kopia/kopia/internal/passwordpersist"
-	"github.com/kopia/kopia/internal/repotesting"
-	"github.com/kopia/kopia/internal/rules"
 	"github.com/kopia/kopia/internal/serverapi"
 	"github.com/kopia/kopia/internal/taskstore"
 	"github.com/kopia/kopia/internal/testlogging"
@@ -26,7 +23,6 @@ import (
 	"github.com/kopia/kopia/repo"
 	"github.com/kopia/kopia/repo/blob"
 	"github.com/kopia/kopia/repo/blob/filesystem"
-	"github.com/kopia/kopia/snapshot/policy"
 )
 
 // newTargetTestServer builds a *Server with a registered-but-not-connected legacy repo, for testing
@@ -180,37 +176,4 @@ func TestReposCreateReportsNotInitializedWhenConnectingWithoutCreateOptions(t *t
 	var errResp serverapi.ErrorResponse
 	require.NoError(t, json.Unmarshal(respBody, &errResp))
 	require.Equal(t, serverapi.ErrorNotInitialized, errResp.Code)
-}
-
-// A new target's global policy must start out saying what the global rules say; otherwise the health check
-// reports "the global policy doesn't match the rules" the moment a target is added.
-func TestSeedNewRepoPutsTheGlobalRulesInItsGlobalPolicy(t *testing.T) {
-	ctx, env := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
-	s := newGenerateTestServer(t)
-
-	_, _, err := s.rules.Add(rules.Rule{Pattern: "node_modules/", Type: rules.RuleExclude, AddedBy: rules.AddedManual})
-	require.NoError(t, err)
-
-	require.NoError(t, s.seedNewRepo(ctx, env.Repository, "new-target"))
-
-	got, err := definedIgnore(ctx, env.Repository, policy.GlobalPolicySourceInfo)
-	require.NoError(t, err)
-	require.Contains(t, got, "node_modules/")
-
-	// and the rest of it is the Global template, not Kopia's built-in defaults
-	tpl := &policy.Policy{}
-	seven := policy.OptionalInt(7)
-	tpl.RetentionPolicy.KeepLatest = &seven
-
-	data, err := json.Marshal(tpl)
-	require.NoError(t, err)
-	require.NoError(t, s.options.LocalDB.SetPolicyTemplate(taskstore.PolicyTemplateGlobal, "", data, time.Now()))
-
-	ctx2, env2 := repotesting.NewEnvironment(t, repotesting.FormatNotImportant)
-	require.NoError(t, s.seedNewRepo(ctx2, env2.Repository, "second-target"))
-
-	pol, err := policy.GetDefinedPolicy(ctx2, env2.Repository, policy.GlobalPolicySourceInfo)
-	require.NoError(t, err)
-	require.NotNil(t, pol.RetentionPolicy.KeepLatest)
-	require.Equal(t, policy.OptionalInt(7), *pol.RetentionPolicy.KeepLatest)
 }

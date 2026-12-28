@@ -140,54 +140,21 @@ func handleRepoCreate(ctx context.Context, rc requestContext) (any, *apiError) {
 		return nil, repoErrorToAPIError(err)
 	}
 
-	if err := seedNewRepoDefaults(ctx, newRepo, policy.DefaultPolicy); err != nil {
+	if err := seedNewRepoDefaults(ctx, newRepo); err != nil {
 		return nil, internalServerError(err)
 	}
 
 	return handleRepoStatus(ctx, rc)
 }
 
-// seedNewRepo makes a freshly initialized target ready. Its global policy is the app's Global template -- not
-// Kopia's built-in defaults, which are what the Global template exists to replace -- plus the global rules, so it
-// says what they say from the start instead of showing up as drift in the health check.
-func (s *Server) seedNewRepo(ctx context.Context, rep repo.Repository, id string) error {
-	global := &policy.Policy{}
-
-	if db := s.options.LocalDB; db != nil {
-		tpl, err := loadPolicyTemplate(db, taskstore.PolicyTemplateGlobal, "")
-		if err != nil {
-			return err
-		}
-
-		global = tpl
-	}
-
-	global.Labels = nil
-	global.FilesPolicy.IgnoreRules = nil // those are the rules, applied below
-
-	if err := seedNewRepoDefaults(ctx, rep, global); err != nil {
-		return err
-	}
-
-	if s.rules == nil {
-		return nil
-	}
-
-	if _, err := s.applyExclusions(ctx, rep, id, nil, true); err != nil {
-		return errors.Wrap(err, "unable to apply the global rules")
-	}
-
-	return nil
-}
-
-// seedNewRepoDefaults writes the given global policy and the default maintenance params into a freshly
-// initialized repository -- shared by handleRepoCreate (the legacy single-repo path, which passes Kopia's own
-// default policy) and seedNewRepo (a new target).
-func seedNewRepoDefaults(ctx context.Context, rep repo.Repository, global *policy.Policy) error {
+// seedNewRepoDefaults writes the default global policy and maintenance params into a freshly initialized
+// repository -- shared by handleRepoCreate (the legacy single-repo path) and handleReposCreate (a new
+// target), since both initialize brand-new storage the same way.
+func seedNewRepoDefaults(ctx context.Context, rep repo.Repository) error {
 	return repo.WriteSession(ctx, rep, repo.WriteSessionOptions{
 		Purpose: "seedNewRepoDefaults",
 	}, func(ctx context.Context, w repo.RepositoryWriter) error {
-		if err := policy.SetPolicy(ctx, w, policy.GlobalPolicySourceInfo, global); err != nil {
+		if err := policy.SetPolicy(ctx, w, policy.GlobalPolicySourceInfo, policy.DefaultPolicy); err != nil {
 			return errors.Wrap(err, "set global policy")
 		}
 
@@ -916,7 +883,7 @@ func handleReposCreate(ctx context.Context, rc requestContext) (any, *apiError) 
 	}
 
 	if req.NewRepositoryOptions != nil {
-		if err := srv.seedNewRepo(ctx, newRepo, id); err != nil {
+		if err := seedNewRepoDefaults(ctx, newRepo); err != nil {
 			cleanupFailedTarget(ctx, opts, configFile, newRepo)
 			return nil, internalServerError(err)
 		}

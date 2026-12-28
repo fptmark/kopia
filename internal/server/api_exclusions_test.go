@@ -28,16 +28,10 @@ type exclusionsResp struct {
 		Pattern string `json:"pattern"`
 	} `json:"removed"`
 	Sources []struct {
-		Path   string `json:"path"`
-		Own    int    `json:"ownRules"`
-		Net    int    `json:"netRules"`
-		InSync bool   `json:"inSync"`
+		Path string `json:"path"`
+		Own  int    `json:"ownRules"`
+		Net  int    `json:"netRules"`
 	} `json:"sources"`
-	Drift []struct {
-		Target  string   `json:"target"`
-		Missing []string `json:"missing"`
-		Extra   []string `json:"extra"`
-	} `json:"drift"`
 	Imported bool `json:"imported"`
 }
 
@@ -49,11 +43,6 @@ type addResp struct {
 	Existing []struct {
 		Pattern string `json:"pattern"`
 	} `json:"existing"`
-	Changes []struct {
-		Target string   `json:"target"`
-		After  []string `json:"after"`
-	} `json:"changes"`
-	ApplyError string `json:"applyError"`
 }
 
 // exclusionsEnv has two sources with snapshots: /home (it gets its own ignore list, which hides the global
@@ -121,6 +110,16 @@ func exclusionsEnv(t *testing.T) (context.Context, *apiclient.KopiaAPIClient, *r
 	return ctx, cli, env
 }
 
+// useSourceTemplate makes the pair of source on the default target use that source's own Source template.
+func useSourceTemplate(ctx context.Context, t *testing.T, cli *apiclient.KopiaAPIClient, source string) {
+	t.Helper()
+
+	require.NoError(t, cli.Put(ctx, "policy-pairs/templates", map[string]any{
+		"source":    source,
+		"templates": []map[string]string{{"level": "source", "key": source}},
+	}, &struct{}{}))
+}
+
 func effective(ctx context.Context, t *testing.T, env *repotesting.Environment, path string) []string {
 	t.Helper()
 
@@ -130,7 +129,7 @@ func effective(ctx context.Context, t *testing.T, env *repotesting.Environment, 
 	return p.FilesPolicy.IgnoreRules
 }
 
-func TestExclusionsImportDriftAndFix(t *testing.T) {
+func TestExclusionsImportMovesTheListsIntoTheRules(t *testing.T) {
 	ctx, cli, env := exclusionsEnv(t)
 
 	var list exclusionsResp
@@ -144,49 +143,24 @@ func TestExclusionsImportDriftAndFix(t *testing.T) {
 	require.Equal(t, "import", list.Rules[0].AddedBy)
 	require.Equal(t, "/home", list.Rules[2].Source)
 
-	// /home does not follow the global rules: that is the drift
-	require.Len(t, list.Drift, 1)
-	require.Equal(t, "/home", list.Drift[0].Target)
-	require.ElementsMatch(t, []string{".Trash/", "node_modules/"}, list.Drift[0].Missing)
-	require.Empty(t, list.Drift[0].Extra)
-	require.Equal(t, []string{"/milo.db-wal"}, effective(ctx, t, env, "/home"))
+	// the rules are the only copy now, so /home follows the global rules too and its policy holds no list
+	require.ElementsMatch(t, []string{"/milo.db-wal", ".Trash/", "node_modules/"}, effective(ctx, t, env, "/home"))
+	require.ElementsMatch(t, []string{".Trash/", "node_modules/"}, effective(ctx, t, env, "/apps"))
+
+	home, err := policy.GetDefinedPolicy(ctx, env.Repository, env.LocalPathSourceInfo("/home"))
+	require.NoError(t, err)
+	require.Empty(t, home.FilesPolicy.IgnoreRules)
 
 	// importing again changes nothing
 	require.NoError(t, cli.Get(ctx, "exclusions", nil, &list))
 	require.Len(t, list.Rules, 3)
-
-	var fixed struct {
-		Changes []struct {
-			Target string   `json:"target"`
-			After  []string `json:"after"`
-		} `json:"changes"`
-	}
-
-	require.NoError(t, cli.Post(ctx, "exclusions/reconcile", map[string]any{}, &fixed))
-	require.Len(t, fixed.Changes, 1)
-	require.Equal(t, "/home", fixed.Changes[0].Target)
-	require.ElementsMatch(t, []string{"/milo.db-wal", ".Trash/", "node_modules/"}, effective(ctx, t, env, "/home"))
-
-	// /apps has no policy of its own and follows the global one, so no policy was created for it
-	require.ElementsMatch(t, []string{".Trash/", "node_modules/"}, effective(ctx, t, env, "/apps"))
-
-	_, err := policy.GetDefinedPolicy(ctx, env.Repository, env.LocalPathSourceInfo("/apps"))
-	require.ErrorIs(t, err, policy.ErrPolicyNotFound)
-
-	require.NoError(t, cli.Get(ctx, "exclusions", nil, &list))
-	require.Empty(t, list.Drift)
-
-	// a second fix writes nothing
-	require.NoError(t, cli.Post(ctx, "exclusions/reconcile", map[string]any{}, &fixed))
-	require.Empty(t, fixed.Changes)
 }
 
-func TestExclusionsAddAndRemoveAreAppliedAtOnce(t *testing.T) {
+func TestExclusionsAddAndRemoveTakeEffectAtOnce(t *testing.T) {
 	ctx, cli, env := exclusionsEnv(t)
 
 	var list exclusionsResp
 	require.NoError(t, cli.Get(ctx, "exclusions", nil, &list))
-	require.NoError(t, cli.Post(ctx, "exclusions/reconcile", map[string]any{}, &struct{}{}))
 
 	// a source rule goes to that source only
 	var added addResp
@@ -195,9 +169,9 @@ func TestExclusionsAddAndRemoveAreAppliedAtOnce(t *testing.T) {
 		"rules":   []map[string]string{{"source": "/apps", "pattern": "Projects/**/build/"}},
 	}, &added))
 	require.Len(t, added.Added, 1)
-	require.Empty(t, added.ApplyError)
-	require.Len(t, added.Changes, 1)
-	require.Equal(t, "/apps", added.Changes[0].Target)
+
+	// a source's rules reach it on a target once the pair uses that Source template
+	useSourceTemplate(ctx, t, cli, "/apps")
 
 	// no leading slash: the house rule means "any depth", so the policy gets the real-syntax, **/-prefixed
 	// form (rules.ToKopiaSyntax) -- not the house-syntax string as typed.
@@ -210,7 +184,6 @@ func TestExclusionsAddAndRemoveAreAppliedAtOnce(t *testing.T) {
 	}, &added))
 	require.Empty(t, added.Added)
 	require.Len(t, added.Existing, 1)
-	require.Empty(t, added.Changes)
 
 	// a global rule reaches every source, in one request with another
 	require.NoError(t, cli.Post(ctx, "exclusions", map[string]any{
@@ -233,13 +206,12 @@ func TestExclusionsAddAndRemoveAreAppliedAtOnce(t *testing.T) {
 	require.NotContains(t, effective(ctx, t, env, "/home"), removed.Removed.Pattern)
 
 	require.NoError(t, cli.Get(ctx, "exclusions", nil, &list))
-	require.Empty(t, list.Drift)
 	require.Len(t, list.Removed, 1)
 
 	require.Error(t, cli.Delete(ctx, "exclusions/nope", nil, nil, &removed))
 }
 
-func TestExclusionsEditRewritesThePatternAndReapplies(t *testing.T) {
+func TestExclusionsEditRewritesThePatternInPlace(t *testing.T) {
 	ctx, cli, env := exclusionsEnv(t)
 
 	var added addResp
@@ -249,21 +221,18 @@ func TestExclusionsEditRewritesThePatternAndReapplies(t *testing.T) {
 	require.Len(t, added.Added, 1)
 	id := added.Added[0].ID
 
+	useSourceTemplate(ctx, t, cli, "/apps")
+
 	var edited struct {
 		Rule struct {
 			ID      string `json:"id"`
 			Pattern string `json:"pattern"`
 		} `json:"rule"`
-		Changes []struct {
-			Target string   `json:"target"`
-			After  []string `json:"after"`
-		} `json:"changes"`
 	}
 
 	require.NoError(t, cli.Put(ctx, "exclusions/"+id, map[string]string{"pattern": "/Projects/a/build/"}, &edited))
 	require.Equal(t, id, edited.Rule.ID)
 	require.Equal(t, "/Projects/a/build/", edited.Rule.Pattern)
-	require.NotEmpty(t, edited.Changes)
 
 	eff := effective(ctx, t, env, "/apps")
 	require.Contains(t, eff, "/Projects/a/build/")
@@ -306,6 +275,8 @@ func TestExclusionsEditPreservesTypeUnlessExplicitlyChanged(t *testing.T) {
 	}, &added))
 	require.Len(t, added.Added, 1)
 	id := added.Added[0].ID
+
+	useSourceTemplate(ctx, t, cli, "/apps")
 	require.Equal(t, "include", added.Added[0].Type)
 
 	var edited struct {
@@ -345,7 +316,6 @@ func TestExclusionsNetRulesAndPreview(t *testing.T) {
 
 	var list exclusionsResp
 	require.NoError(t, cli.Get(ctx, "exclusions", nil, &list))
-	require.NoError(t, cli.Post(ctx, "exclusions/reconcile", map[string]any{}, &struct{}{}))
 
 	var net struct {
 		Rules []struct {

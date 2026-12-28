@@ -70,37 +70,3 @@ func TestRemovePolicyTemplate(t *testing.T) {
 	// removing something already absent is a no-op, not an error
 	require.NoError(t, s.RemovePolicyTemplate(taskstore.PolicyTemplateSource, "/home"))
 }
-
-func TestPolicyFieldSourceStartsEmptyAndTracksProvenance(t *testing.T) {
-	s, _, _ := openStore(t)
-
-	sources, err := s.PolicyFieldSources("s3", "/home")
-	require.NoError(t, err)
-	require.Empty(t, sources, "a field with no row here is manual")
-
-	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
-
-	require.NoError(t, s.SetPolicyFieldSource("s3", "/home", "retention.keepDaily", taskstore.PolicyTemplateGlobal, "", now))
-	require.NoError(t, s.SetPolicyFieldSource("s3", "/home", "schedule.interval", taskstore.PolicyTemplateTarget, "s3", now))
-
-	sources, err = s.PolicyFieldSources("s3", "/home")
-	require.NoError(t, err)
-	require.Len(t, sources, 2)
-	require.Equal(t, "retention.keepDaily", sources[0].Field)
-	require.Equal(t, taskstore.PolicyTemplateGlobal, sources[0].TemplateLevel)
-	require.Equal(t, "schedule.interval", sources[1].Field)
-	require.Equal(t, taskstore.PolicyTemplateTarget, sources[1].TemplateLevel)
-	require.Equal(t, "s3", sources[1].TemplateKey)
-
-	// a different (repo, source) pair's provenance is independent
-	other, err := s.PolicyFieldSources("s3", "/apps")
-	require.NoError(t, err)
-	require.Empty(t, other)
-
-	require.NoError(t, s.ClearPolicyFieldSource("s3", "/home", "retention.keepDaily"))
-
-	sources, err = s.PolicyFieldSources("s3", "/home")
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	require.Equal(t, "schedule.interval", sources[0].Field)
-}
