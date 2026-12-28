@@ -4,7 +4,7 @@ import { browseTrail, currentFolderPath, joinPath, repoOf } from "../browse";
 import { RestoreForm } from "../finder/RestoreForm";
 import { formatDateTime, plural } from "../format";
 import { repoNameIn, useRepoNames } from "../repos";
-import { Page } from "../ui";
+import { NoTarget, Page } from "../ui";
 
 /**
  * Restores a snapshot, a folder of one, or the entries ticked in it -- the page every Restore button of Browse
@@ -29,6 +29,10 @@ export function SnapshotRestore() {
     : items.length
       ? `Restoring ${plural(items.length, "selected item")}.`
       : undefined;
+
+  if (!repoID) {
+    return <NoTarget />;
+  }
 
   return (
     <Page title="Restore" trail={browseTrail(location.state, oid, { repoID })}>

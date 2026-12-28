@@ -49,7 +49,7 @@ function serve({ list = history(THREE), stats = { snapshots: [] }, repos = null 
   });
 }
 
-const renderPage = (query = "userName=me&host=mac&path=%2FUsers%2Fme") => {
+const renderPage = (query = "userName=me&host=mac&path=%2FUsers%2Fme&repo=r1") => {
   const router = createMemoryRouter(
     [
       { path: "/snapshots/single-source", element: <SnapshotHistory /> },
@@ -67,7 +67,7 @@ const renderPage = (query = "userName=me&host=mac&path=%2FUsers%2Fme") => {
 const box = (id) => screen.getByLabelText("Select row " + id);
 
 // the page asks for verification results with a POST that changes nothing
-const changes = () => axios.post.mock.calls.filter((c) => c[0] !== "/api/v1/snapshots/verifications");
+const changes = () => axios.post.mock.calls.filter((c) => c[0] !== "/api/v1/repos/r1/snapshots/verifications");
 
 describe("SnapshotHistory", () => {
   beforeEach(() => {
@@ -96,9 +96,9 @@ describe("SnapshotHistory", () => {
 
     const dates = screen.getAllByRole("link").filter((a) => a.getAttribute("href")?.startsWith("/snapshots/dir/"));
     expect(dates.map((a) => a.getAttribute("href"))).toEqual([
-      "/snapshots/dir/ks3",
-      "/snapshots/dir/ks2",
-      "/snapshots/dir/ks1",
+      "/snapshots/dir/ks3?repo=r1",
+      "/snapshots/dir/ks2?repo=r1",
+      "/snapshots/dir/ks1?repo=r1",
     ]);
   });
 
@@ -146,7 +146,7 @@ describe("SnapshotHistory", () => {
     fireEvent.click(box("s3"));
     fireEvent.click(box("s2"));
     fireEvent.click(screen.getByRole("button", { name: "Compare" }));
-    expect(screen.getByTestId("where")).toHaveTextContent("/snapshots/diff?from=s2&to=s3");
+    expect(screen.getByTestId("where")).toHaveTextContent("/snapshots/diff?from=s2&to=s3&repo=r1");
   });
 
   it("deletes the selected snapshots after confirming", async () => {
@@ -160,7 +160,7 @@ describe("SnapshotHistory", () => {
 
     fireEvent.click(screen.getByTestId("confirm"));
     await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/snapshots/delete", {
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/r1/snapshots/delete", {
         source: { host: "mac", userName: "me", path: "/Users/me" },
         snapshotManifestIds: ["s1"],
         deleteSourceAndPolicy: false,
@@ -190,7 +190,7 @@ describe("SnapshotHistory", () => {
     fireEvent.change(screen.getByLabelText("Note"), { target: { value: "after cleanup" } });
     fireEvent.click(screen.getByTestId("confirm"));
     await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/snapshots/edit", {
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/r1/snapshots/edit", {
         snapshots: ["s3"],
         description: "after cleanup",
       }),
@@ -203,7 +203,10 @@ describe("SnapshotHistory", () => {
     fireEvent.click(screen.getByTitle("Edit pin"));
     fireEvent.click(screen.getByText("Remove this pin"));
     await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith("/api/v1/snapshots/edit", { snapshots: ["s2"], removePins: ["keep"] }),
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/r1/snapshots/edit", {
+        snapshots: ["s2"],
+        removePins: ["keep"],
+      }),
     );
   });
 
@@ -296,7 +299,9 @@ describe("SnapshotHistory", () => {
   describe("verification", () => {
     const answer = (data) =>
       axios.post.mockImplementation((url) =>
-        Promise.resolve({ data: url === "/api/v1/snapshots/verifications" ? data : { started: ["s1"], skipped: [] } }),
+        Promise.resolve({
+          data: url === "/api/v1/repos/r1/snapshots/verifications" ? data : { started: ["s1"], skipped: [] },
+        }),
       );
 
     const verification = (over) => ({
@@ -387,7 +392,7 @@ describe("SnapshotHistory", () => {
       serve();
       answer({ verifications: [verification({ ok: false, errorCount: 2 })], running: [] });
       axios.get.mockImplementation((url) => {
-        if (url.startsWith("/api/v1/snapshots/verifications/7/failures")) {
+        if (url.startsWith("/api/v1/repos/r1/snapshots/verifications/7/failures")) {
           return Promise.resolve({
             data: {
               verification: {},
@@ -399,7 +404,7 @@ describe("SnapshotHistory", () => {
           });
         }
         return Promise.resolve({
-          data: url.startsWith("/api/v1/snapshots/storage-stats") ? { snapshots: [] } : history(THREE),
+          data: url.startsWith("/api/v1/repos/r1/snapshots/storage-stats") ? { snapshots: [] } : history(THREE),
         });
       });
       renderPage();
@@ -426,7 +431,7 @@ describe("SnapshotHistory", () => {
 
       await waitFor(() =>
         expect(changes()).toContainEqual([
-          "/api/v1/snapshots/verify",
+          "/api/v1/repos/r1/snapshots/verify",
           { snapshotIds: ["s3", "s2"], mode: "sample", percent: 25 },
         ]),
       );
@@ -446,7 +451,7 @@ describe("SnapshotHistory", () => {
 
       await waitFor(() =>
         expect(changes()).toContainEqual([
-          "/api/v1/snapshots/verify",
+          "/api/v1/repos/r1/snapshots/verify",
           { snapshotIds: ["s3"], mode: "full", percent: 100 },
         ]),
       );
@@ -479,13 +484,12 @@ describe("SnapshotHistory", () => {
       );
     });
 
-    it("has no target name or scoping when ?repo= is absent, same as before", async () => {
+    it("refuses to guess a target when ?repo= is absent: nothing is loaded", async () => {
       serve();
-      renderPage();
-      await waitFor(() => expect(screen.getByTestId("history-summary")).toBeInTheDocument());
-      expect(screen.queryByTestId("history-target")).not.toBeInTheDocument();
-      expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("/api/v1/snapshots?"));
-      expect(axios.get).not.toHaveBeenCalledWith(expect.stringContaining("/api/v1/repos/"));
+      renderPage("userName=me&host=mac&path=%2FUsers%2Fme");
+      expect(await screen.findByText(/doesn't say which target/)).toBeInTheDocument();
+      expect(screen.queryByTestId("history-summary")).not.toBeInTheDocument();
+      expect(axios.get).not.toHaveBeenCalledWith(expect.stringContaining("/snapshots"));
     });
   });
 });

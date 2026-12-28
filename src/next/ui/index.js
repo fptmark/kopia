@@ -16,6 +16,7 @@ export {
   DateTimeText,
   PathText,
 } from "./Cells";
+export { NoTarget } from "./NoTarget";
 export { Dialog } from "./Dialog";
 export { ConfirmDialog } from "./ConfirmDialog";
 export { TypedKeepDeleteDialog } from "./TypedKeepDeleteDialog";

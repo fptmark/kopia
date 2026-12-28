@@ -2,7 +2,7 @@ import React, { use, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
 import { Link, useLocation, useNavigate } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
-import { snapshotBrowse } from "../browse";
+import { repoOf, snapshotBrowse } from "../browse";
 import { formatDate, formatDateTime, formatSizeChange } from "../format";
 import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { loadRepos, repoNameIn } from "../repos";
@@ -26,6 +26,7 @@ import {
   Field,
   Loaded,
   Muted,
+  NoTarget,
   NoticeBar,
   Page,
   Panel,
@@ -76,14 +77,20 @@ function CheckedCell({ row }) {
   );
 }
 
+/** The history of one source on one Target, which the address names (?repo=). */
 export function SnapshotHistory() {
+  const location = useLocation();
+  return repoOf(location.search) ? <SourceHistory /> : <NoTarget />;
+}
+
+function SourceHistory() {
   const location = useLocation();
   const navigate = useNavigate();
   const prefs = use(UIPreferencesContext);
   const source = useMemo(() => sourceFromSearch(location.search), [location.search]);
   // which Target this history belongs to -- each one has its own, independent snapshot store, so this is
   // never ambiguous for a source assigned to more than one.
-  const repoID = useMemo(() => new URLSearchParams(location.search).get("repo") || undefined, [location.search]);
+  const repoID = useMemo(() => repoOf(location.search), [location.search]);
   const repos = useLoad(loadRepos, [], { enabled: !!repoID });
   const targetName = repoID ? repoNameIn(repos.data, repoID) : undefined;
   const [showAll, setShowAll] = useState(false);
@@ -172,7 +179,7 @@ export function SnapshotHistory() {
 
   const compare = () => {
     const [a, b] = [...chosen].sort((x, y) => new Date(x.startTime) - new Date(y.startTime));
-    navigate("/snapshots/diff?from=" + a.id + "&to=" + b.id);
+    navigate("/snapshots/diff?from=" + a.id + "&to=" + b.id + "&repo=" + encodeURIComponent(repoID));
   };
 
   const realColumns = [
@@ -426,7 +433,9 @@ export function SnapshotHistory() {
       {verifying && (
         <VerifyDialog count={chosen.length} busy={busy} onStart={startVerify} onCancel={() => setVerifying(false)} />
       )}
-      {verifyFailed && <VerifyFailuresDialog verification={verifyFailed} onClose={() => setVerifyFailed(null)} />}
+      {verifyFailed && (
+        <VerifyFailuresDialog verification={verifyFailed} repoID={repoID} onClose={() => setVerifyFailed(null)} />
+      )}
 
       <ConfirmDialog
         show={confirmDelete}

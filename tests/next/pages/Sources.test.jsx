@@ -110,13 +110,12 @@ describe("Sources page", () => {
     await waitFor(() => expect(screen.queryAllByTestId("repo-status-row").length).toBe(0));
   });
 
-  it("gives the collapsed row a History button defaulting to every assigned target", async () => {
+  it("gives the collapsed row a History button for each assigned target, which names the target", async () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
 
     const href = screen.getAllByTestId("view-history")[0].getAttribute("href");
-    expect(href).toContain("/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme");
-    expect(href).not.toContain("&repo=");
+    expect(href).toBe("/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme&repo=default");
   });
 
   it("navigates straight to a target's own filtered history when its row (not a button) is clicked", async () => {

@@ -5,6 +5,7 @@ import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { addExclusions, exactPattern, folderNamePattern } from "../exclusions";
 import { baseName, formatLongDateTime, formatSizeChange, plural, formatCount, includesText } from "../format";
 import { useAction, useLoad, useNotice } from "../hooks";
+import { repoOf } from "../browse";
 import { historyUrl, loadDiff } from "../snapshots";
 import {
   Check,
@@ -13,6 +14,7 @@ import {
   DataTable,
   Loaded,
   Muted,
+  NoTarget,
   Notice,
   NoticeBar,
   Page,
@@ -31,11 +33,16 @@ const KINDS = ["added", "removed", "modified"];
 /** What changed between two snapshots of one source, with a way to leave what was added out of future backups. */
 export function SnapshotDiff() {
   const location = useLocation();
+  return repoOf(location.search) ? <DiffOf repoID={repoOf(location.search)} /> : <NoTarget />;
+}
+
+function DiffOf({ repoID }) {
+  const location = useLocation();
   const prefs = use(UIPreferencesContext);
   const q = new URLSearchParams(location.search);
   const from = q.get("from") ?? "";
   const to = q.get("to") ?? "";
-  const state = useLoad(() => loadDiff(from, to), [from, to]);
+  const state = useLoad(() => loadDiff(from, to, repoID), [from, to, repoID]);
 
   const [shown, setShown] = useState({ added: true, removed: true, modified: true });
   const [text, setText] = useState("");
@@ -148,7 +155,7 @@ export function SnapshotDiff() {
       title="Compare snapshots"
       trail={[
         { label: "Sources", to: "/sources" },
-        ...(state.data ? [{ label: state.data.source.path, to: historyUrl(state.data.source) }] : []),
+        ...(state.data ? [{ label: state.data.source.path, to: historyUrl(state.data.source, repoID) }] : []),
       ]}
       subtitle={
         state.data && (

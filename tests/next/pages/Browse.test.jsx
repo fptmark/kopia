@@ -29,7 +29,7 @@ function Where() {
   return <div data-testid="where">{l.pathname}</div>;
 }
 
-const renderBrowse = (state, search = "") => {
+const renderBrowse = (state, search = "?repo=r1") => {
   const router = createMemoryRouter(
     [
       { path: "/snapshots/dir/:oid", element: <SnapshotDirectory /> },
@@ -53,7 +53,7 @@ describe("SnapshotDirectory", () => {
 
   it("says which snapshot is open and what changed since the one before it", async () => {
     axios.get.mockImplementation((url) =>
-      url.startsWith("/api/v1/snapshots/diff")
+      url.startsWith("/api/v1/repos/r1/snapshots/diff")
         ? Promise.resolve({ data: { added: 3, modified: 12, removed: 1 } })
         : Promise.resolve({ data: { entries } }),
     );
@@ -72,12 +72,12 @@ describe("SnapshotDirectory", () => {
     expect(facts).toHaveTextContent(/Date: \w+day, October 26, 2026 at/);
     expect(facts).toHaveTextContent("Modified: 12");
     expect(facts).toHaveTextContent("Deleted: 1");
-    expect(axios.get).toHaveBeenCalledWith("/api/v1/snapshots/diff", { params: { from: "s1", to: "s2" } });
+    expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/r1/snapshots/diff", { params: { from: "s1", to: "s2" } });
   });
 
   it("links to the task that made the snapshot, when there is one", async () => {
     axios.get.mockImplementation((url) =>
-      url === "/api/v1/snapshots/task"
+      url === "/api/v1/repos/r1/snapshots/task"
         ? Promise.resolve({ data: { taskId: "42" } })
         : Promise.resolve({ data: { entries } }),
     );
@@ -87,7 +87,7 @@ describe("SnapshotDirectory", () => {
 
   it("keeps its breadcrumbs for the task page it opens from Details", async () => {
     axios.get.mockImplementation((url) =>
-      url === "/api/v1/snapshots/task"
+      url === "/api/v1/repos/r1/snapshots/task"
         ? Promise.resolve({ data: { taskId: "42" } })
         : Promise.resolve({ data: { entries } }),
     );
@@ -102,7 +102,7 @@ describe("SnapshotDirectory", () => {
 
   it("has no Details button for a snapshot with no task on record", async () => {
     axios.get.mockImplementation((url) =>
-      url === "/api/v1/snapshots/task"
+      url === "/api/v1/repos/r1/snapshots/task"
         ? Promise.resolve({ data: { taskId: "" } })
         : Promise.resolve({ data: { entries } }),
     );
@@ -114,7 +114,7 @@ describe("SnapshotDirectory", () => {
   it("asks for the folder with its source, so ignored failures are not counted", async () => {
     renderBrowse({ snapshot: { id: "s2", source: { path: "/Users/me" }, startTime: "2026-10-26T14:00:00Z" } });
     await waitFor(() => expect(screen.getByText("Docs/")).toBeInTheDocument());
-    expect(axios.get).toHaveBeenCalledWith("/api/v1/objects/kroot", { params: { source: "/Users/me" } });
+    expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/r1/objects/kroot", { params: { source: "/Users/me" } });
   });
 
   it("lists folders first and links folders to the browser; a file is not a link", async () => {
@@ -125,7 +125,7 @@ describe("SnapshotDirectory", () => {
     expect(rows[0]).toHaveTextContent("Bad/");
     expect(rows[1]).toHaveTextContent("Docs/");
     expect(rows[2]).toHaveTextContent("b.txt");
-    expect(screen.getByText("Docs/").closest("a")).toHaveAttribute("href", "/snapshots/dir/kdocs");
+    expect(screen.getByText("Docs/").closest("a")).toHaveAttribute("href", "/snapshots/dir/kdocs?repo=r1");
     expect(screen.getByText("b.txt").closest("a")).toBeNull();
     expect(screen.getByText("5 MB")).toBeInTheDocument();
     expect(screen.getByText("2 KB")).toBeInTheDocument();
@@ -170,7 +170,10 @@ describe("SnapshotDirectory", () => {
       /^\/snapshots\/single-source\?/,
     );
     expect(screen.queryByRole("link", { name: "History" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "/Users/me" })[1]).toHaveAttribute("href", "/snapshots/dir/kbase");
+    expect(screen.getAllByRole("link", { name: "/Users/me" })[1]).toHaveAttribute(
+      "href",
+      "/snapshots/dir/kbase?repo=r1",
+    );
     expect(screen.getByText("Docs")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Docs" })).not.toBeInTheDocument();
   });
@@ -179,7 +182,7 @@ describe("SnapshotDirectory", () => {
     renderBrowse();
     await waitFor(() => expect(screen.getByText("Docs/")).toBeInTheDocument());
     expect(screen.getByTestId("restore")).toHaveTextContent("Restore this folder");
-    expect(screen.getByTestId("restore")).toHaveAttribute("href", "/snapshots/dir/kroot/restore");
+    expect(screen.getByTestId("restore")).toHaveAttribute("href", "/snapshots/dir/kroot/restore?repo=r1");
 
     fireEvent.click(screen.getAllByRole("checkbox")[2]);
     expect(screen.getByTestId("restore")).toHaveTextContent("Restore 1 selected");
@@ -219,7 +222,7 @@ describe("SnapshotDirectory", () => {
   });
 });
 
-const renderRestore = (search = "") => {
+const renderRestore = (search = "?repo=r1") => {
   const router = createMemoryRouter(
     [
       { path: "/snapshots/dir/:oid/restore", element: <SnapshotRestore /> },
@@ -250,7 +253,7 @@ describe("SnapshotRestore", () => {
 
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     const [url, req] = axios.post.mock.calls[0];
-    expect(url).toBe("/api/v1/restore");
+    expect(url).toBe("/api/v1/repos/r1/restore");
     expect(req.root).toBe("kroot");
     expect(req.fsOutput).toMatchObject({ targetPath: "/tmp/out", overwriteFiles: true, skipOwners: false });
     await waitFor(() =>
@@ -268,7 +271,7 @@ describe("SnapshotRestore", () => {
         { path: "/snapshots/dir/:oid/restore", element: <SnapshotRestore /> },
         { path: "/tasks", element: <Where /> },
       ],
-      { initialEntries: [{ pathname: "/snapshots/dir/kroot/restore", state: { items } }] },
+      { initialEntries: [{ pathname: "/snapshots/dir/kroot/restore", search: "?repo=r1", state: { items } }] },
     );
     render(<RouterProvider router={router} />);
     expect(screen.getByTestId("restore-summary")).toHaveTextContent("Restoring 2 selected items.");
@@ -288,6 +291,7 @@ describe("SnapshotRestore", () => {
       initialEntries: [
         {
           pathname: "/snapshots/dir/kdocs/restore",
+          search: "?repo=r1",
           state: {
             label: "Docs",
             oid: "kdocs",

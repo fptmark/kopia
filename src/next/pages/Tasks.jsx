@@ -127,7 +127,12 @@ function SrcCell({ task, sources }) {
     return (
       <span className="nx-inline">
         {hcSources.map((src) => (
-          <SourceChip key={sourceString(src)} source={src} to={historyUrl(src)} title={"Open " + src.path} />
+          <SourceChip
+            key={sourceString(src)}
+            source={src}
+            to={historyUrl(src, task.repoId)}
+            title={"Open " + src.path}
+          />
         ))}
       </span>
     );
@@ -143,14 +148,14 @@ function SrcCell({ task, sources }) {
     return (
       <Chip
         kind="unresolved"
-        to={historyUrl(r.source)}
+        to={historyUrl(r.source, task.repoId)}
         title={`${r.source.path} — no longer listed on Sources (deleted)`}
       >
         ?
       </Chip>
     );
   }
-  return <SourceChip source={r.source} to={historyUrl(r.source)} title={"Open " + r.source.path} />;
+  return <SourceChip source={r.source} to={historyUrl(r.source, task.repoId)} title={"Open " + r.source.path} />;
 }
 
 /**
@@ -201,7 +206,7 @@ function WaitingVerifies({ repoName, notice }) {
       id: "src",
       header: "Src",
       accessor: (q) => q.path,
-      cell: (q) => <SourceChip source={q} to={historyUrl(q)} title={"Open " + q.path} />,
+      cell: (q) => <SourceChip source={q} to={historyUrl(q, q.repoId)} title={"Open " + q.path} />,
     },
     {
       id: "what",

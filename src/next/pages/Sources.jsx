@@ -357,15 +357,18 @@ export function Sources() {
                             {g.repos.length > 1 ? "Snap all" : "Snap"}
                           </Button>
                         )}
-                        <Button
-                          as={Link}
-                          size="sm"
-                          variant="secondary"
-                          data-testid="view-history"
-                          to={historyUrl(g.source)}
-                        >
-                          History
-                        </Button>
+                        {g.repos.map((repo) => (
+                          <Button
+                            key={repo.repoId}
+                            as={Link}
+                            size="sm"
+                            variant="secondary"
+                            data-testid="view-history"
+                            to={historyUrl(g.source, repo.repoId)}
+                          >
+                            History{g.repos.length > 1 ? " on " + repoLabel(repo) : ""}
+                          </Button>
+                        ))}
                         <Button
                           size="sm"
                           variant="secondary"

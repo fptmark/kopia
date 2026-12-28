@@ -245,8 +245,8 @@ export function VerifyDialog({ count, busy, onStart, onCancel }) {
 }
 
 /** The files that failed to read back in one verification. verification is the summary row that was clicked. */
-export function VerifyFailuresDialog({ verification, onClose }) {
-  const state = useLoad(() => loadVerificationFailures(verification.id), [verification.id]);
+export function VerifyFailuresDialog({ verification, repoID, onClose }) {
+  const state = useLoad(() => loadVerificationFailures(verification.id, repoID), [verification.id, repoID]);
   return (
     <Dialog
       title={

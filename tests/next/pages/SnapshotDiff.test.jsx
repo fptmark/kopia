@@ -30,7 +30,7 @@ const response = (over = {}) => ({
 
 const renderPage = () => {
   const router = createMemoryRouter([{ path: "*", element: <SnapshotDiff /> }], {
-    initialEntries: ["/snapshots/diff?from=aaa&to=bbb"],
+    initialEntries: ["/snapshots/diff?from=aaa&to=bbb&repo=r1"],
   });
   return render(
     <UIPreferencesContext.Provider value={{ pageSize: 25, bytesStringBase2: false }}>
@@ -52,7 +52,7 @@ describe("SnapshotDiff", () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("docs/new.txt")).toBeInTheDocument());
 
-    expect(axios.get).toHaveBeenCalledWith("/api/v1/snapshots/diff", { params: { from: "aaa", to: "bbb" } });
+    expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/r1/snapshots/diff", { params: { from: "aaa", to: "bbb" } });
     expect(screen.getByText("old/")).toBeInTheDocument();
     const summary = screen.getByTestId("diff-summary");
     expect(summary).toHaveTextContent("1 file");

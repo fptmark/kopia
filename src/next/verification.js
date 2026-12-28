@@ -24,9 +24,11 @@ export function loadSourceVerifications(sources) {
 }
 
 /** One verification and the files that failed in it. */
-export function loadVerificationFailures(id, limit = 2000) {
+export function loadVerificationFailures(id, repoID, limit = 2000) {
   return api
-    .get("/api/v1/snapshots/verifications/" + encodeURIComponent(id) + "/failures", { params: { limit } })
+    .get(repoPath(repoID, "/api/v1/snapshots/verifications/" + encodeURIComponent(id) + "/failures"), {
+      params: { limit },
+    })
     .then((r) => r.data);
 }
 
