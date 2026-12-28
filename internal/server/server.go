@@ -290,6 +290,7 @@ func (s *Server) SetupHTMLUIAPIHandlers(m *mux.Router) {
 	registerAPI(m, "/api/v1/policies", s.handleUI(handlePolicyList), http.MethodGet)
 	registerAPI(m, "/api/v1/refresh", s.handleUI(handleRefresh), http.MethodPost)
 	registerAPI(m, "/api/v1/objects/{objectID}", s.requireAuth(csrfTokenNotRequired, handleObjectGet), http.MethodGet)
+	registerAPI(m, "/api/v1/objects/{objectID}/open", s.handleUI(handleObjectOpen), http.MethodPost)
 	registerAPI(m, "/api/v1/restore", s.handleUI(handleRestore), http.MethodPost)
 	registerAPI(m, "/api/v1/estimate", s.handleUI(handleEstimate), http.MethodPost)
 	registerAPI(m, "/api/v1/paths/resolve", s.handleUI(handlePathResolve), http.MethodPost)
