@@ -1,7 +1,7 @@
 import { api } from "./api";
 import { formatDateTime } from "./format";
 import { useLoad } from "./hooks";
-import { historyUrl, loadDiff, loadHistory, newestFirst, parseSourceString } from "./snapshots";
+import { historyUrl, loadDiff, loadHistory, newestFirst } from "./snapshots";
 import { repoPath } from "./repository";
 
 /**
@@ -21,50 +21,12 @@ export const objectUrl = (oid, name, repoID) =>
 /** A folder of a snapshot; with the path of its source the failures that ignore rules cover are left out of its counts. */
 export const loadDirectory = (oid, source, repoID) =>
   api.get(repoPath(repoID, "/api/v1/objects/" + oid), source ? { params: { source } } : undefined).then((r) => r.data);
-export const loadMount = (oid, repoID) =>
-  api.get(repoPath(repoID, "/api/v1/mounts/" + oid)).then(
-    (r) => r.data,
-    () => ({}),
-  );
-export const mountDirectory = (oid, repoID) =>
-  api.post(repoPath(repoID, "/api/v1/mounts"), { root: oid }).then((r) => r.data);
-/** Shows a mounted snapshot in the file manager (Finder, Explorer, ...) of the machine Kopia runs on. */
-export const openMount = (oid, repoID) => api.post(repoPath(repoID, "/api/v1/mounts/" + oid + "/open"), {});
-export const unmountDirectory = (oid, repoID) => api.delete(repoPath(repoID, "/api/v1/mounts/" + oid));
-/** What one target has mounted: [{path, root}]. */
-export const loadMounts = (repoID) => api.get(repoPath(repoID, "/api/v1/mounts")).then((r) => r.data.items ?? []);
-
 /**
- * Every snapshot mounted on any target, with the source and snapshot each is of. scopes is searchScopes' list (the
- * server only knows a mount by its root folder, so the snapshot is found among the histories of what the target has).
- * Returns [{repoId, target, root, path, source, snapshot}], where source and snapshot are absent when not found.
+ * Opens one file of a snapshot on the machine Kopia runs on: in the application it has for that kind of file, or (reveal)
+ * selected in the file manager. The server takes the file out of the snapshot for it.
  */
-export async function loadMountedSnapshots(scopes) {
-  const targets = new Map();
-  for (const s of scopes) {
-    for (const t of s.targets) {
-      targets.set(t.repoId, t.name);
-    }
-  }
-  const out = [];
-  for (const [repoId, target] of targets) {
-    const mounts = await loadMounts(repoId).catch(() => []);
-    for (const m of mounts) {
-      let found = null;
-      for (const s of scopes.filter((x) => x.targets.some((t) => t.repoId === repoId))) {
-        const source = parseSourceString(s.source);
-        const { snapshots } = await loadHistory(source, true, repoId).catch(() => ({ snapshots: [] }));
-        const snapshot = (snapshots ?? []).find((x) => x.rootID === m.root);
-        if (snapshot) {
-          found = { source, snapshot };
-          break;
-        }
-      }
-      out.push({ repoId, target, root: m.root, path: m.path, ...found });
-    }
-  }
-  return out;
-}
+export const openSnapshotFile = (oid, name, repoID, reveal = false) =>
+  api.post(repoPath(repoID, "/api/v1/objects/" + oid + "/open"), { name, reveal });
 
 export const loadSnapshotTask = (snapshotId, repoID) =>
   api.get(repoPath(repoID, "/api/v1/snapshots/task"), { params: { snapshotId } }).then((r) => r.data.taskId);
@@ -154,6 +116,15 @@ export function entryPath(state, name) {
   return dir ? dir + "/" + name : name;
 }
 
+/** Joins a path of a source and a path inside it, in the style the source's own path is written in. */
+export function joinPath(base, rel) {
+  if (!rel) {
+    return base;
+  }
+  const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
+  return base.replace(/[\\/]+$/, "") + sep + rel.split("/").join(sep);
+}
+
 /** The size shown for a directory entry: a file's own, or a folder's total. */
 export function entrySize(item) {
   return item.size || item.summ?.size || 0;
@@ -203,6 +174,7 @@ export function restoreRequest(oid, form) {
 }
 
 export const RESTORE_DEFAULTS = {
+  where: "other", // "other": the destination below; "original": back where the source is, replacing what is there
   destination: "",
   incremental: true,
   continueOnErrors: false,

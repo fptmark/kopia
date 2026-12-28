@@ -8,7 +8,7 @@ import { UIPreferencesContext } from "../../../src/contexts/UIPreferencesContext
 import { trailStore } from "../../../src/next/trail";
 import { SnapshotDirectory } from "../../../src/next/pages/SnapshotDirectory";
 import { SnapshotRestore } from "../../../src/next/pages/SnapshotRestore";
-import { entryLink, entrySize, restoreRequest, RESTORE_DEFAULTS } from "../../../src/next/browse";
+import { entryLink, entrySize, joinPath, restoreRequest, RESTORE_DEFAULTS } from "../../../src/next/browse";
 
 vi.mock("axios");
 
@@ -46,24 +46,16 @@ const renderBrowse = (state, search = "") => {
 
 describe("SnapshotDirectory", () => {
   beforeEach(() => {
-    axios.get
-      .mockReset()
-      .mockImplementation((url) =>
-        url.startsWith("/api/v1/mounts/")
-          ? Promise.reject({ response: { status: 404 } })
-          : Promise.resolve({ data: { entries } }),
-      );
+    axios.get.mockReset().mockImplementation(() => Promise.resolve({ data: { entries } }));
     axios.post.mockReset().mockResolvedValue({ data: {} });
     axios.delete.mockReset();
   });
 
   it("says which snapshot is open and what changed since the one before it", async () => {
     axios.get.mockImplementation((url) =>
-      url.startsWith("/api/v1/mounts/")
-        ? Promise.reject({ response: { status: 404 } })
-        : url.startsWith("/api/v1/snapshots/diff")
-          ? Promise.resolve({ data: { added: 3, modified: 12, removed: 1 } })
-          : Promise.resolve({ data: { entries } }),
+      url.startsWith("/api/v1/snapshots/diff")
+        ? Promise.resolve({ data: { added: 3, modified: 12, removed: 1 } })
+        : Promise.resolve({ data: { entries } }),
     );
     renderBrowse({
       snapshot: {
@@ -85,11 +77,9 @@ describe("SnapshotDirectory", () => {
 
   it("links to the task that made the snapshot, when there is one", async () => {
     axios.get.mockImplementation((url) =>
-      url.startsWith("/api/v1/mounts/")
-        ? Promise.reject({ response: { status: 404 } })
-        : url === "/api/v1/snapshots/task"
-          ? Promise.resolve({ data: { taskId: "42" } })
-          : Promise.resolve({ data: { entries } }),
+      url === "/api/v1/snapshots/task"
+        ? Promise.resolve({ data: { taskId: "42" } })
+        : Promise.resolve({ data: { entries } }),
     );
     renderBrowse({ snapshot: { id: "s2", source: { path: "/Users/me" }, startTime: "2026-10-26T14:00:00Z" } });
     await waitFor(() => expect(screen.getByTestId("snapshot-details")).toHaveAttribute("href", "/tasks/42"));
@@ -97,11 +87,9 @@ describe("SnapshotDirectory", () => {
 
   it("keeps its breadcrumbs for the task page it opens from Details", async () => {
     axios.get.mockImplementation((url) =>
-      url.startsWith("/api/v1/mounts/")
-        ? Promise.reject({ response: { status: 404 } })
-        : url === "/api/v1/snapshots/task"
-          ? Promise.resolve({ data: { taskId: "42" } })
-          : Promise.resolve({ data: { entries } }),
+      url === "/api/v1/snapshots/task"
+        ? Promise.resolve({ data: { taskId: "42" } })
+        : Promise.resolve({ data: { entries } }),
     );
     renderBrowse({
       label: "Oct 26, 2026, 2:00 PM",
@@ -114,11 +102,9 @@ describe("SnapshotDirectory", () => {
 
   it("has no Details button for a snapshot with no task on record", async () => {
     axios.get.mockImplementation((url) =>
-      url.startsWith("/api/v1/mounts/")
-        ? Promise.reject({ response: { status: 404 } })
-        : url === "/api/v1/snapshots/task"
-          ? Promise.resolve({ data: { taskId: "" } })
-          : Promise.resolve({ data: { entries } }),
+      url === "/api/v1/snapshots/task"
+        ? Promise.resolve({ data: { taskId: "" } })
+        : Promise.resolve({ data: { entries } }),
     );
     renderBrowse({ snapshot: { id: "s2", source: { path: "/Users/me" }, startTime: "2026-10-26T14:00:00Z" } });
     await waitFor(() => expect(screen.getByText("Docs/")).toBeInTheDocument());
@@ -131,7 +117,7 @@ describe("SnapshotDirectory", () => {
     expect(axios.get).toHaveBeenCalledWith("/api/v1/objects/kroot", { params: { source: "/Users/me" } });
   });
 
-  it("lists folders first, links folders to the browser and files to a download", async () => {
+  it("lists folders first and links folders to the browser; a file is not a link", async () => {
     renderBrowse();
     await waitFor(() => expect(screen.getByText("Docs/")).toBeInTheDocument());
 
@@ -140,23 +126,23 @@ describe("SnapshotDirectory", () => {
     expect(rows[1]).toHaveTextContent("Docs/");
     expect(rows[2]).toHaveTextContent("b.txt");
     expect(screen.getByText("Docs/").closest("a")).toHaveAttribute("href", "/snapshots/dir/kdocs");
-    expect(screen.getByText("b.txt").closest("a")).toHaveAttribute("href", "/api/v1/objects/o1?fname=b.txt");
+    expect(screen.getByText("b.txt").closest("a")).toBeNull();
     expect(screen.getByText("5 MB")).toBeInTheDocument();
     expect(screen.getByText("2 KB")).toBeInTheDocument();
   });
 
-  it("works on the target in the address: its folder, mounts and links all go to that target", async () => {
+  it("works on the target in the address: its folder, links and file actions all go to that target", async () => {
     renderBrowse(undefined, "?repo=r2");
     await waitFor(() => expect(screen.getByText("Docs/")).toBeInTheDocument());
 
     expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/r2/objects/kroot", undefined);
-    expect(axios.get).toHaveBeenCalledWith("/api/v1/repos/r2/mounts/kroot");
     expect(screen.getByText("Docs/").closest("a")).toHaveAttribute("href", "/snapshots/dir/kdocs?repo=r2");
-    expect(screen.getByText("b.txt").closest("a")).toHaveAttribute("href", "/api/v1/repos/r2/objects/o1?fname=b.txt");
     expect(screen.getByTestId("restore")).toHaveAttribute("href", "/snapshots/dir/kroot/restore?repo=r2");
 
-    fireEvent.click(screen.getByText("Mount to browse"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/r2/mounts", { root: "kroot" }));
+    fireEvent.click(screen.getByTestId("open-file"));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith("/api/v1/repos/r2/objects/o1/open", { name: "b.txt", reveal: false }),
+    );
   });
 
   it("shows the failed files of a folder", async () => {
@@ -189,36 +175,18 @@ describe("SnapshotDirectory", () => {
     expect(screen.queryByRole("link", { name: "Docs" })).not.toBeInTheDocument();
   });
 
-  it("restores everything listed, or only the ticked entries, and mounts the folder", async () => {
-    axios.post.mockResolvedValue({ data: { path: "/Volumes/kopia" } });
+  it("restores everything listed, or only the ticked entries", async () => {
     renderBrowse();
-    await waitFor(() => expect(screen.getByText("Mount to browse")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Docs/")).toBeInTheDocument());
     expect(screen.getByTestId("restore")).toHaveTextContent("Restore all");
     expect(screen.getByTestId("restore")).toHaveAttribute("href", "/snapshots/dir/kroot/restore");
 
     fireEvent.click(screen.getAllByRole("checkbox")[2]);
     expect(screen.getByTestId("restore")).toHaveTextContent("Restore 1 selected");
-
-    fireEvent.click(screen.getByText("Mount to browse"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/mounts", { root: "kroot" }));
-  });
-
-  it("shows an existing mount, opens it in the file manager and unmounts it", async () => {
-    axios.get.mockImplementation((url) =>
-      Promise.resolve({ data: url.startsWith("/api/v1/mounts/") ? { path: "/Volumes/kopia" } : { entries } }),
-    );
-    axios.delete.mockResolvedValue({ data: {} });
-    renderBrowse();
-    axios.post.mockResolvedValue({ data: {} });
-    await waitFor(() => expect(screen.getByText("View snapshot")).toBeInTheDocument());
-    fireEvent.click(screen.getByText("View snapshot"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/v1/mounts/kroot/open", {}));
-    fireEvent.click(screen.getByText("Unmount"));
-    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith("/api/v1/mounts/kroot"));
   });
 
   it("says when a folder is empty", async () => {
-    axios.get.mockImplementation((url) => Promise.resolve({ data: url.startsWith("/api/v1/mounts/") ? {} : {} }));
+    axios.get.mockImplementation(() => Promise.resolve({ data: {} }));
     renderBrowse();
     await waitFor(() => expect(screen.getByText("This folder is empty.")).toBeInTheDocument());
   });
@@ -314,6 +282,39 @@ describe("SnapshotRestore", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/tasks"));
   });
 
+  it("puts a folder back where it was taken from, once confirmed", async () => {
+    const snapshot = { id: "s2", source: { path: "/Users/me" }, startTime: "2026-10-26T14:00:00Z" };
+    const router = createMemoryRouter([{ path: "/snapshots/dir/:oid/restore", element: <SnapshotRestore /> }], {
+      initialEntries: [
+        {
+          pathname: "/snapshots/dir/kdocs/restore",
+          state: {
+            label: "Docs",
+            oid: "kdocs",
+            snapshot,
+            items: [{ obj: "o1", name: "b.txt" }],
+            prevState: { label: "Oct 26", snapshot },
+          },
+        },
+      ],
+    });
+    render(<RouterProvider router={router} />);
+    fireEvent.click(screen.getByLabelText("The original location, replacing what is there"));
+    expect(screen.getByTestId("original-path")).toHaveTextContent("/Users/me/Docs");
+    fireEvent.click(screen.getByTestId("submit-button"));
+    fireEvent.click(await screen.findByTestId("confirm"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls[0][1]).toMatchObject({
+      root: "o1",
+      fsOutput: { targetPath: "/Users/me/Docs/b.txt", overwriteFiles: true },
+    });
+  });
+
+  it("offers no original location when the snapshot's source is not known", () => {
+    renderRestore();
+    expect(screen.queryByLabelText("The original location, replacing what is there")).not.toBeInTheDocument();
+  });
+
   it("restores on the target in the address", async () => {
     renderRestore("?repo=r2");
     fireEvent.change(screen.getByLabelText("Destination"), { target: { value: "/tmp/out" } });
@@ -339,6 +340,13 @@ describe("SnapshotRestore", () => {
 });
 
 describe("browse helpers", () => {
+  it("joins a source's path and a path inside it, in the source's own style", () => {
+    expect(joinPath("/Users/me", "a/b")).toBe("/Users/me/a/b");
+    expect(joinPath("/Users/me/", "a")).toBe("/Users/me/a");
+    expect(joinPath("/Users/me", "")).toBe("/Users/me");
+    expect(joinPath("C:\\Users\\me", "a/b")).toBe("C:\\Users\\me\\a\\b");
+  });
+
   it("picks the size of a file or a folder", () => {
     expect(entrySize({ size: 5 })).toBe(5);
     expect(entrySize({ summ: { size: 9 } })).toBe(9);
