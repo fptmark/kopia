@@ -175,9 +175,9 @@ export function sizeJump(size, previousSize) {
   return Math.abs(diff) < 100e6 || Math.abs(diff) / previousSize < 0.25 ? null : diff;
 }
 
-/** Where the history of a source is shown -- repoIDs (a single id, or a list) are which Target(s)' own
- * history to start filtered to, since each one has an independent snapshot store. Omitted, the page
- * itself defaults to every target currently assigned to the source, letting the user narrow it down. */
+/** Where the history of a source is shown -- repoIDs (a single id, or a list) are the Target(s) whose history
+ * it shows, each in its own section since each has an independent snapshot store. The page needs at least one:
+ * there is no default Target. */
 export const historyUrl = (source, repoIDs) => {
   const ids = repoIDs == null ? [] : Array.isArray(repoIDs) ? repoIDs : [repoIDs];
   return (

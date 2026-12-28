@@ -10,6 +10,9 @@ import { repoPath } from "./repository";
  */
 export const repoOf = (search) => new URLSearchParams(search).get("repo") || undefined;
 
+/** Every Target an address names (?repo=a&repo=b), once each. */
+export const reposOf = (search) => [...new Set(new URLSearchParams(search).getAll("repo").filter(Boolean))];
+
 /** The address of a folder of a snapshot (suffix "/restore" for its restore page), on the given Target. */
 export const browseUrl = (oid, repoID, suffix = "") =>
   "/snapshots/dir/" + oid + suffix + (repoID ? "?repo=" + encodeURIComponent(repoID) : "");

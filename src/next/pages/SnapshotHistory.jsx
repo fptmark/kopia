@@ -2,7 +2,7 @@ import React, { use, useMemo, useState } from "react";
 import Button from "react-bootstrap/Button";
 import { Link, useLocation, useNavigate } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
-import { repoOf, snapshotBrowse } from "../browse";
+import { reposOf, snapshotBrowse } from "../browse";
 import { formatDate, formatDateTime, formatSizeChange } from "../format";
 import { POLL, useAction, useLoad, useNotice } from "../hooks";
 import { loadRepos, repoNameIn } from "../repos";
@@ -77,22 +77,29 @@ function CheckedCell({ row }) {
   );
 }
 
-/** The history of one source on one Target, which the address names (?repo=). */
+/** The history of one source on the Target(s) the address names (?repo=a&repo=b), each in a section of its own:
+ * every Target has its own, independent snapshot store. */
 export function SnapshotHistory() {
   const location = useLocation();
-  return repoOf(location.search) ? <SourceHistory /> : <NoTarget />;
+  const source = useMemo(() => sourceFromSearch(location.search), [location.search]);
+  const repoIDs = useMemo(() => reposOf(location.search), [location.search]);
+  if (!repoIDs.length) {
+    return <NoTarget />;
+  }
+  return (
+    <Page trail={[{ label: "Sources", to: "/sources" }, { label: source.path }]}>
+      {repoIDs.map((repoID) => (
+        <TargetHistory key={repoID} source={source} repoID={repoID} labelled={repoIDs.length > 1} />
+      ))}
+    </Page>
+  );
 }
 
-function SourceHistory() {
-  const location = useLocation();
+function TargetHistory({ source, repoID, labelled }) {
   const navigate = useNavigate();
   const prefs = use(UIPreferencesContext);
-  const source = useMemo(() => sourceFromSearch(location.search), [location.search]);
-  // which Target this history belongs to -- each one has its own, independent snapshot store, so this is
-  // never ambiguous for a source assigned to more than one.
-  const repoID = useMemo(() => repoOf(location.search), [location.search]);
-  const repos = useLoad(loadRepos, [], { enabled: !!repoID });
-  const targetName = repoID ? repoNameIn(repos.data, repoID) : undefined;
+  const repos = useLoad(loadRepos, []);
+  const targetName = repoNameIn(repos.data, repoID);
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState({});
   const notice = useNotice();
@@ -326,13 +333,13 @@ function SourceHistory() {
   );
 
   return (
-    <Page trail={[{ label: "Sources", to: "/sources" }, { label: source.path }]}>
+    <section data-testid="target-history-section">
       <NoticeBar notice={notice} />
       <Loaded state={state}>
         {(d) => (
           <>
             {targetName && (
-              <div className="nx-muted" data-testid="history-target">
+              <div className={labelled ? "nx-panel-title" : "nx-muted"} data-testid="history-target">
                 Target: {targetName}
               </div>
             )}
@@ -508,6 +515,6 @@ function SourceHistory() {
       </ConfirmDialog>
 
       {failures && <FailedFilesDialog summ={failures} onClose={() => setFailures(null)} />}
-    </Page>
+    </section>
   );
 }

@@ -70,6 +70,16 @@ function SourceActions({
           >
             Policy
           </Button>
+          <Button
+            as={FromLink}
+            size="sm"
+            variant="secondary"
+            to={historyUrl(source, repoID)}
+            data-testid="target-history"
+            onClick={(e) => e.stopPropagation()}
+          >
+            History
+          </Button>
           {status?.lastSnapshot && (
             <Button
               size="sm"

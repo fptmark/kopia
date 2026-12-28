@@ -110,12 +110,38 @@ describe("Sources page", () => {
     await waitFor(() => expect(screen.queryAllByTestId("repo-status-row").length).toBe(0));
   });
 
-  it("gives the collapsed row a History button for each assigned target, which names the target", async () => {
+  it("gives the source row one History button, which opens the history on every assigned target", async () => {
+    axios.get.mockResolvedValue({
+      data: sources({
+        sources: [
+          {
+            source: src("/Users/me"),
+            repos: [
+              { repoId: "a", displayName: "A", status: { status: "IDLE" } },
+              { repoId: "b", displayName: "B", status: { status: "IDLE" } },
+            ],
+          },
+        ],
+      }),
+    });
     renderPage();
     await waitFor(() => expect(screen.getByText("/Users/me")).toBeInTheDocument());
 
-    const href = screen.getAllByTestId("view-history")[0].getAttribute("href");
-    expect(href).toBe("/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme&repo=default");
+    const buttons = screen.getAllByTestId("view-history");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveTextContent(/^History$/);
+    expect(buttons[0].getAttribute("href")).toBe(
+      "/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme&repo=a&repo=b",
+    );
+  });
+
+  it("gives each target of an expanded source its own History button", async () => {
+    renderPage();
+    await expand("/Users/me");
+
+    expect(screen.getByTestId("target-history").getAttribute("href")).toBe(
+      "/snapshots/single-source?userName=me&host=mac&path=%2FUsers%2Fme&repo=default",
+    );
   });
 
   it("navigates straight to a target's own filtered history when its row (not a button) is clicked", async () => {

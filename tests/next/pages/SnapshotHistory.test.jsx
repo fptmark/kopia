@@ -75,6 +75,24 @@ describe("SnapshotHistory", () => {
     axios.post.mockReset().mockResolvedValue({ data: {} });
   });
 
+  it("shows a section for each target the address names", async () => {
+    serve({
+      repos: [
+        { id: "r1", displayName: "NAS" },
+        { id: "r2", displayName: "S3" },
+      ],
+    });
+    renderPage("userName=me&host=mac&path=%2FUsers%2Fme&repo=r1&repo=r2");
+
+    await waitFor(() => expect(screen.getAllByTestId("target-history-section")).toHaveLength(2));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("history-target").map((e) => e.textContent)).toEqual(["Target: NAS", "Target: S3"]),
+    );
+    const urls = axios.get.mock.calls.map((c) => c[0]);
+    expect(urls.some((u) => u.startsWith("/api/v1/repos/r1/snapshots?"))).toBe(true);
+    expect(urls.some((u) => u.startsWith("/api/v1/repos/r2/snapshots?"))).toBe(true);
+  });
+
   it("shows the totals and one row per snapshot, newest first", async () => {
     serve({
       stats: {

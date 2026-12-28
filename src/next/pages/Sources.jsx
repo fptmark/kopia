@@ -368,18 +368,21 @@ export function Sources() {
                             {g.repos.length > 1 ? "Snap all" : "Snap"}
                           </Button>
                         )}
-                        {g.repos.map((repo) => (
+                        {g.repos.length > 0 && (
                           <Button
-                            key={repo.repoId}
                             as={Link}
                             size="sm"
                             variant="secondary"
                             data-testid="view-history"
-                            to={historyUrl(g.source, repo.repoId)}
+                            title={g.repos.length > 1 ? "History on all " + g.repos.length + " targets" : undefined}
+                            to={historyUrl(
+                              g.source,
+                              g.repos.map((r) => r.repoId),
+                            )}
                           >
-                            History{g.repos.length > 1 ? " on " + repoLabel(repo) : ""}
+                            History
                           </Button>
-                        ))}
+                        )}
                         <Button
                           size="sm"
                           variant="secondary"
