@@ -517,7 +517,7 @@ function TargetRow({ repo, expanded, onToggle, onRemove, onDelete, removing, onU
               title="Settings and rules for every source on this target"
               data-testid="target-template"
             >
-              Template
+              Policy
             </Button>
             <Button size="sm" variant="danger" data-testid="delete-target" disabled={removing} onClick={onDelete}>
               Delete
