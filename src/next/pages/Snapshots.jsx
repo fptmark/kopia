@@ -37,7 +37,12 @@ export function Snapshots() {
   }
 
   return (
-    <Page title="Snapshots" subtitle="Search for files/dirs or browse/restore a snapshot">
+    <Page
+      title="Snapshots"
+      subtitle="Search for files/dirs or browse/restore a snapshot"
+      // reached from a search hit: Snapshots (the search) > Browse. Browse picked by hand is the same page as Search.
+      trail={linked ? [{ label: "Snapshots", to: "/snapshots" }, { label: "Browse" }] : undefined}
+    >
       <TabNav tabs={TABS} active={view} onChange={(id) => setParams({ view: id }, { replace: true })} />
       {view === "search" ? (
         <SearchTab targets={targets} />

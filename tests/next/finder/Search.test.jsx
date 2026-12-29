@@ -252,6 +252,22 @@ describe("Snapshots page: Search", () => {
       expect(button.getAttribute("title")).toMatch(/^Browse the snapshot of .* on NAS$/);
     });
 
+    it("shows Snapshots > Browse after Browse snap, and the first crumb goes back to Search", async () => {
+      searching("r1");
+      serve({ "s-r1": finished([result()]) });
+      renderPage();
+      fireEvent.click(await screen.findByTestId("browse-snapshot"));
+
+      const crumbs = await screen.findByLabelText("Where you are");
+      expect(
+        within(crumbs)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(["Snapshots", "Browse"]);
+      fireEvent.click(within(crumbs).getByText("Snapshots"));
+      await waitFor(() => expect(screen.getByTestId("search-form")).toBeInTheDocument());
+    });
+
     it("has no Browse snap button for a hit that doesn't say which snapshot it is in", async () => {
       searching("r1");
       serve({ "s-r1": finished([result({ snapshots: [] })]) });
