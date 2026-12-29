@@ -1,6 +1,8 @@
 import { sourceQueryStringParams } from "../../utils/policyutil";
+import { formatDuration } from "../../utils/duration";
 import { api } from "../api";
 import { repoPath } from "../repository";
+import { formatTimeOfDay } from "./helpers";
 
 /**
  * Classifies a SchedulingPolicy (the "schedule" field of a SourceStatus, or a Policy's own "scheduling"):
@@ -18,6 +20,23 @@ export function scheduleState(p) {
     return "manual";
   }
   return "unscheduled";
+}
+
+/** What a schedule snapshots on, for reading: "snap every 4 hr", "snap at 9:30, 21:05", "snap by cron"; empty when
+ * nothing runs on its own. Several kinds set together read "snap every 4 hr, at 9:30". */
+export function scheduleText(p) {
+  const s = p || {};
+  const parts = [];
+  if ((s.intervalSeconds || 0) > 0) {
+    parts.push("every " + formatDuration(s.intervalSeconds).replace(/^1 days$/, "1 day"));
+  }
+  if ((s.timeOfDay || []).length > 0) {
+    parts.push("at " + s.timeOfDay.map(formatTimeOfDay).join(", "));
+  }
+  if ((s.cron || []).length > 0) {
+    parts.push("by cron");
+  }
+  return parts.length ? "snap " + parts.join(", ") : "";
 }
 
 /** The fully resolved (parent-merged) policy in effect for one source on one target -- what will actually

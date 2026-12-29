@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { UIPreferencesContext } from "../../contexts/UIPreferencesContext";
 import { policyEditorURL } from "../../utils/policyutil";
 import { formatLongDateTime } from "../format";
-import { scheduleState } from "../policy/scheduleState";
+import { scheduleState, scheduleText } from "../policy/scheduleState";
 import { repoLabel } from "../repos";
 import { cancelSnapshot, historyUrl, sourceString, startSnapshot, uploadProgress } from "../snapshots";
 import { Busy, ChipHint, ChipNote, DataTable, DateTimeText, FromLink, Muted, SizeText, StatusBadge } from "../ui";
@@ -155,7 +155,7 @@ export function SourceTargets({
     // scoped since snapshot ids are unique per target (see loadVerifications above)
     const curVerif = verified[s.lastSnapshot?.id]?.latest;
     const autoVerifyOff = !s.schedule?.afterSnapshotVerify || s.schedule.afterSnapshotVerify === "off";
-    const scheduledLabel = [sched === "scheduled" && "snap", !autoVerifyOff && "verify"].filter(Boolean).join("+");
+    const scheduledLabel = [scheduleText(s.schedule), !autoVerifyOff && "verify"].filter(Boolean).join(" + ");
     // problems (a triangle, may need attention) and notes (an asterisk, just worth knowing) -- see verifyProblem
     const key = sourceString(g.source) + "|" + repo.repoId;
     const problem = verifyProblem(v, attemptByTarget[key]);
