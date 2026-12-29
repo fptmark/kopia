@@ -70,6 +70,7 @@ describe("format", () => {
     expect(baseName("Projects/a/node_modules")).toBe("node_modules");
     expect(baseName("Projects/a/")).toBe("a");
     expect(baseName("x")).toBe("x");
+    expect(baseName("C:\\Users\\me\\Documents\\")).toBe("Documents"); // a Windows path
   });
 });
 

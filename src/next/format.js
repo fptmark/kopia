@@ -164,5 +164,8 @@ export function plural(n, word, pluralWord = word + "s") {
 
 /** The last part of a path. */
 export function baseName(path) {
-  return String(path).replace(/\/+$/, "").split("/").pop();
+  return String(path)
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop();
 }

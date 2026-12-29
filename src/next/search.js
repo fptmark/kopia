@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { browseSnapshotUrl, browseUrl, objectUrl } from "./browse";
+import { browseSnapshotUrl, browseUrl, joinPath, objectUrl } from "./browse";
 import { POLL, useLoad } from "./hooks";
 import { loadRepos, repoLabel } from "./repos";
 import { repoPath } from "./repository";
@@ -187,7 +187,7 @@ export function resultRows(statuses) {
           name: r.name,
           source: r.source,
           path: r.path,
-          dir: dir ? sourcePath.replace(/\/$/, "") + "/" + dir : sourcePath,
+          dir: dir ? joinPath(sourcePath, dir) : sourcePath,
           isDir: r.isDir,
           size: r.size,
           modTime: r.modTime,

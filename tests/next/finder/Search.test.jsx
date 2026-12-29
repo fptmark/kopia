@@ -451,6 +451,14 @@ describe("search model", () => {
     expect(row.hits[0].startTime).toBe("2026-10-23T10:00:00Z");
   });
 
+  it("writes the folder of a hit in the style of its source's own path (Windows too)", () => {
+    const [unix] = resultRows([{ repoId: "r1", results: [result({ path: "Documents/report.xls" })] }]);
+    expect(unix.dir).toBe("/a/Documents");
+    const win = result({ source: "u@h:C:\\Users\\me", path: "Documents/report.xls" });
+    const [row] = resultRows([{ repoId: "r1", results: [win] }]);
+    expect(row.dir).toBe("C:\\Users\\me\\Documents");
+  });
+
   it("links a hit to its own target", () => {
     const [row] = resultRows([{ repoId: "r2", results: [result({ name: "a b.txt" })] }]);
     expect(hitLinks(row, row.hits[0])).toEqual({
