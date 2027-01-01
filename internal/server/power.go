@@ -17,6 +17,12 @@ var (
 	powerStateOnAC      bool
 )
 
+// wallNow is the wall clock with Go's monotonic reading stripped. The monotonic clock does not advance while
+// the Mac is asleep, so a time.Since or time.Sleep measured on it silently leaves out every nap -- a "30 second"
+// wait can span minutes of real sleep and end the moment the system wakes, and a cache "refreshed 2 seconds
+// ago" can be a reading taken before the whole night. Var so a test can script it.
+var wallNow = func() time.Time { return time.Now().Round(0) }
+
 // lidIsClosedFunc/onACPowerFunc indirect to the real, platform-specific lidIsClosed/onACPower so
 // power_test.go can substitute a scripted answer (including ok == false) without shelling out.
 var (
@@ -33,7 +39,7 @@ func currentPowerState() (lidClosed, onAC bool) {
 	powerStateMu.Lock()
 	defer powerStateMu.Unlock()
 
-	if time.Since(powerStateCheckedAt) > powerStateCacheTTL {
+	if wallNow().Sub(powerStateCheckedAt) > powerStateCacheTTL {
 		if lc, ok := lidIsClosedFunc(); ok {
 			powerStateLidClosed = lc
 		}
@@ -42,7 +48,7 @@ func currentPowerState() (lidClosed, onAC bool) {
 			powerStateOnAC = ac
 		}
 
-		powerStateCheckedAt = time.Now()
+		powerStateCheckedAt = wallNow()
 	}
 
 	return powerStateLidClosed, powerStateOnAC
@@ -122,12 +128,38 @@ func (s *Server) stableDeferralReason() string {
 // stableDeferralReasonUsing is stableDeferralReason's logic, parameterized so power_test.go can drive it
 // with a scripted reasonFunc and a no-op sleep instead of a real clock and a real wait -- same pattern
 // deferralReasonFor already uses to stay testable without shelling out.
+//
+// The wait is timed on the wall clock (wallNow). time.Sleep runs on the monotonic clock, which stands still
+// while the Mac sleeps, so a DarkWake blip that starts this wait and then sleeps for minutes would resume it on
+// the next wake, with only the few seconds left, and the "second reading" would be taken moments after a
+// wake -- the very moment this check exists to distrust. Confirmed 2026-01-01 from the server log: the gate
+// began at 07:02:20, the Mac slept until 07:07:18, and the task started 23 seconds after that wake. If the
+// wall clock shows the wait took much longer than asked, the system slept in the middle of it, so it is
+// reported as deferred and tried again later.
 func stableDeferralReasonUsing(reasonFunc func() string, sleep func(time.Duration)) string {
 	if reason := reasonFunc(); reason != "" {
 		return reason
 	}
 
+	started := wallNow()
+
 	sleep(stabilityCheckDelay)
 
+	if wallNow().Sub(started) > stabilityCheckDelay+stabilitySleepSlack {
+		return "The system went to sleep while checking that it was staying awake -- deferred until it is stable."
+	}
+
 	return reasonFunc()
+}
+
+// stabilitySleepSlack is how much longer than stabilityCheckDelay the wait may take on the wall clock before
+// it is taken to have spanned a sleep rather than an ordinary scheduling delay. Var so a test can change it.
+var stabilitySleepSlack = 10 * time.Second
+
+// shouldRunDeepCheck reports whether the daily health check may start now. It is a long read of the whole
+// repository, so like a scheduled snapshot it must not start while the system is about to sleep and stall it:
+// the check is held back (and tried again at the next tick) whenever the power/lid gate says so. Nothing is
+// asked of the gate unless the check is due.
+func shouldRunDeepCheck(due bool, stableReason func() string) bool {
+	return due && stableReason() == ""
 }

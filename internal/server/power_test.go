@@ -161,3 +161,85 @@ func TestCurrentPowerStateKeepsLastGoodValueOnError(t *testing.T) {
 	require.True(t, lidClosed, "a failed read must not overwrite the last known-good lid state")
 	require.False(t, onAC, "a failed read must not overwrite the last known-good power-source state")
 }
+
+// TestStableDeferralReasonDefersWhenTheSystemSleptDuringTheWait is the gap seen live 2026-01-01: the wait
+// began in one DarkWake and the Mac slept for minutes before it ended. The monotonic clock skipped the nap,
+// so the second reading came moments after the next wake and agreed with the first. Timed on the wall clock,
+// a wait that took far longer than asked is treated as "the system slept" and is not trusted.
+func TestStableDeferralReasonDefersWhenTheSystemSleptDuringTheWait(t *testing.T) {
+	orig := wallNow
+	t.Cleanup(func() { wallNow = orig })
+
+	now := time.Date(2027, 1, 1, 7, 2, 20, 0, time.UTC)
+	wallNow = func() time.Time { return now }
+
+	reason := stableDeferralReasonUsing(
+		func() string { return "" },
+		func(d time.Duration) { now = now.Add(d + 5*time.Minute) }, // the wait spanned a five-minute sleep
+	)
+
+	require.Contains(t, reason, "went to sleep")
+}
+
+// TestStableDeferralReasonTrustsAWaitThatTookAboutAsLongAsAsked confirms ordinary scheduling delay is not
+// mistaken for a sleep.
+func TestStableDeferralReasonTrustsAWaitThatTookAboutAsLongAsAsked(t *testing.T) {
+	orig := wallNow
+	t.Cleanup(func() { wallNow = orig })
+
+	now := time.Date(2027, 1, 1, 7, 2, 20, 0, time.UTC)
+	wallNow = func() time.Time { return now }
+
+	reason := stableDeferralReasonUsing(
+		func() string { return "" },
+		func(d time.Duration) { now = now.Add(d + time.Second) },
+	)
+
+	require.Empty(t, reason)
+}
+
+// TestCurrentPowerStateIsStaleAfterASleep confirms the power-state cache ages on the wall clock: a reading
+// taken before a nap is not "a few seconds old" just because the monotonic clock stood still.
+func TestCurrentPowerStateIsStaleAfterASleep(t *testing.T) {
+	origWall, origLid, origAC := wallNow, lidIsClosedFunc, onACPowerFunc
+	t.Cleanup(func() {
+		wallNow, lidIsClosedFunc, onACPowerFunc = origWall, origLid, origAC
+		powerStateMu.Lock()
+		powerStateCheckedAt = time.Time{}
+		powerStateMu.Unlock()
+	})
+
+	now := time.Date(2027, 1, 1, 7, 2, 20, 0, time.UTC)
+	wallNow = func() time.Time { return now }
+	lidClosed := false
+	lidIsClosedFunc = func() (bool, bool) { return lidClosed, true }
+	onACPowerFunc = func() (bool, bool) { return false, true }
+
+	powerStateMu.Lock()
+	powerStateCheckedAt = time.Time{}
+	powerStateMu.Unlock()
+
+	got, _ := currentPowerState()
+	require.False(t, got)
+
+	lidClosed = true
+	now = now.Add(2 * time.Second)
+
+	got, _ = currentPowerState()
+	require.False(t, got, "within the TTL the cached reading is used")
+
+	now = now.Add(5 * time.Minute) // a sleep: wall time moved on, and a fresh read must follow
+
+	got, _ = currentPowerState()
+	require.True(t, got)
+}
+
+// TestShouldRunDeepCheckWaitsForTheGate confirms the daily health check is held back exactly when the
+// power/lid gate defers, and that the gate is not consulted at all when the check isn't due.
+func TestShouldRunDeepCheckWaitsForTheGate(t *testing.T) {
+	never := func() string { t.Fatal("the gate must not be asked when nothing is due"); return "" }
+
+	require.False(t, shouldRunDeepCheck(false, never))
+	require.True(t, shouldRunDeepCheck(true, func() string { return "" }))
+	require.False(t, shouldRunDeepCheck(true, func() string { return "Lid closed on battery" }))
+}

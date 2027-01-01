@@ -679,7 +679,11 @@ func (v *verifier) tick(ctx context.Context) {
 	due := deepDue(now, v.status.LastDeep)
 	v.mu.Unlock()
 
-	if due {
+	// the daily check is a long read of the repository, so it waits for the same power/lid gate a scheduled
+	// snapshot does (Server.stableDeferralReason). While held back the cheap check below still runs, and
+	// the next tick (verifyQuickInterval) asks again. Confirmed 2026-01-01: this check started in a
+	// lid-closed, on-battery DarkWake with no gate at all and was canceled when the Mac went back to sleep.
+	if shouldRunDeepCheck(due, v.srv.stableDeferralReason) {
 		v.runDeep(ctx, "scheduled")
 		return
 	}
