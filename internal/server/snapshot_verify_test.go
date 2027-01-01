@@ -722,3 +722,99 @@ func TestVerifyReadsFolderListingsFromTheTargetUnlessToldNotTo(t *testing.T) {
 	fresh := verifyTrees(ctx, rep, roots, opts(false))
 	require.Positive(t, fresh.Errors, "damaged folder data on the target must fail a verify even though the folders were read before")
 }
+
+func autoVerify(snap, source, mode string, percent float64, at time.Time) *runningVerify {
+	return &runningVerify{SnapshotID: snap, Source: source, Mode: mode, Percent: percent, State: "queued", SnapshotTime: at, automatic: true}
+}
+
+// TestVerifyRegistryKeepsOneCheckPerSnapshot is the 2027-01-01 "duplicate waiting verifies" bug: after a
+// catch-up the Tasks page listed the data-it-added check and a 30% sample of the same snapshot side by side.
+// A stronger check replaces a weaker automatic one that is still waiting, and a weaker automatic one is not
+// added behind a stronger one.
+func TestVerifyRegistryKeepsOneCheckPerSnapshot(t *testing.T) {
+	var g snapVerifyRegistry
+
+	now := time.Now()
+
+	newData := autoVerify("s1", "u@h:/home", taskstore.VerifyModeNew, 100, now)
+	require.True(t, g.add(newData))
+
+	// the scheduled 30% sample of the same snapshot takes the waiting new-data check's place
+	sample := &runningVerify{SnapshotID: "s1", Source: "u@h:/home", Mode: taskstore.VerifyModeSample, Percent: 30, State: "queued", SnapshotTime: now}
+	require.True(t, g.add(sample))
+	require.True(t, newData.canceled)
+	require.False(t, sample.canceled)
+
+	// a weaker automatic check behind it is not worth queuing; neither is one of the same strength
+	require.False(t, g.add(autoVerify("s1", "u@h:/home", taskstore.VerifyModeNew, 100, now)))
+	require.False(t, g.add(autoVerify("s1", "u@h:/home", taskstore.VerifyModeSample, 30, now)))
+
+	// but somebody asking for a weaker one by hand still gets it
+	require.True(t, g.add(&runningVerify{SnapshotID: "s1", Source: "u@h:/home", Mode: taskstore.VerifyModeSample, Percent: 10, State: "queued", SnapshotTime: now}))
+}
+
+func TestVerifyRegistryNeverDropsARequestedOrRunningCheck(t *testing.T) {
+	var g snapVerifyRegistry
+
+	now := time.Now()
+
+	running := autoVerify("s1", "u@h:/a", taskstore.VerifyModeNew, 100, now)
+	running.State = "running"
+	require.True(t, g.add(running))
+
+	requested := &runningVerify{SnapshotID: "s2", Source: "u@h:/a", Mode: taskstore.VerifyModeSample, Percent: 5, State: "queued", SnapshotTime: now.Add(-time.Hour)}
+	require.True(t, g.add(requested))
+
+	// a full check of the running one's snapshot queues behind it; neither is dropped
+	require.True(t, g.add(&runningVerify{SnapshotID: "s1", Source: "u@h:/a", Mode: taskstore.VerifyModeFull, Percent: 100, State: "queued", SnapshotTime: now}))
+	require.False(t, running.canceled)
+
+	// a newer snapshot of the source does not drop a check somebody asked for
+	require.True(t, g.add(autoVerify("s3", "u@h:/a", taskstore.VerifyModeSample, 5, now.Add(time.Hour))))
+	require.False(t, requested.canceled)
+}
+
+func TestVerifyRegistryDropsAWaitingCheckOfAnOlderSnapshot(t *testing.T) {
+	var g snapVerifyRegistry
+
+	now := time.Now()
+
+	older := autoVerify("old", "u@h:/a", taskstore.VerifyModeSample, 5, now.Add(-time.Hour))
+	otherSource := autoVerify("b1", "u@h:/b", taskstore.VerifyModeSample, 5, now.Add(-time.Hour))
+	full := autoVerify("old2", "u@h:/a", taskstore.VerifyModeFull, 100, now.Add(-2*time.Hour))
+
+	require.True(t, g.add(older))
+	require.True(t, g.add(otherSource))
+	require.True(t, g.add(full))
+	require.True(t, g.add(autoVerify("new", "u@h:/a", taskstore.VerifyModeSample, 5, now)))
+
+	require.True(t, older.canceled, "a newer snapshot of the same source was taken")
+	require.False(t, otherSource.canceled, "another source is not affected")
+	require.False(t, full.canceled, "a full check is never dropped for a newer snapshot")
+}
+
+func TestAlreadyVerifiedNew(t *testing.T) {
+	s, h, _ := newHistoryServer(t)
+	m := &snapshot.Manifest{ID: "snap1"}
+
+	require.False(t, s.alreadyVerifiedNew("nas", m))
+
+	rec := func(ok bool, repoID string) {
+		t.Helper()
+
+		_, _, err := h.RecordVerification(taskstore.Verification{
+			RepoID: repoID, SnapshotID: "snap1", Source: "u@h:/a", Mode: taskstore.VerifyModeNew, Percent: 100,
+			StartedAt: time.Now(), FinishedAt: time.Now(), OK: ok,
+		}, nil)
+		require.NoError(t, err)
+	}
+
+	rec(true, "other")
+	require.False(t, s.alreadyVerifiedNew("nas", m), "another target's verification does not count")
+
+	rec(false, "nas")
+	require.False(t, s.alreadyVerifiedNew("nas", m), "a failed one does not count")
+
+	rec(true, "nas")
+	require.True(t, s.alreadyVerifiedNew("nas", m))
+}

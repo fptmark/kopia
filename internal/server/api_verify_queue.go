@@ -55,7 +55,7 @@ func (s *Server) queuedVerifies() []queuedVerify {
 		}
 
 		for _, r := range all {
-			if r.State != "queued" {
+			if r.State != "queued" || r.canceled {
 				continue
 			}
 

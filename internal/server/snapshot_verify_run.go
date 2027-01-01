@@ -47,6 +47,11 @@ type runningVerify struct {
 	// target for its folders, as it does for the file data.
 	cachedListings bool
 
+	// automatic marks a check the server queued on its own after a snapshot (see verifyNewData), as opposed to
+	// one somebody asked for or the verify schedule fired. Only an automatic check can be dropped to make room
+	// for a stronger one or a newer snapshot (see add); it is never allowed to crowd out a requested one.
+	automatic bool
+
 	// cancel is closed to take a queued verification out of the line (see cancelQueued); canceled says it was.
 	cancel   chan struct{}
 	canceled bool
@@ -84,7 +89,25 @@ func (g *snapVerifyRegistry) turn() chan struct{} {
 	return g.gate
 }
 
-// add registers a verification, or reports false when the same one is already queued or running.
+// strength ranks how much a check confirms about a snapshot: every file beats a sample of some files (the
+// bigger the share, the more), and a sample beats the check of only the data the snapshot added.
+func (r *runningVerify) strength() float64 {
+	switch r.Mode {
+	case taskstore.VerifyModeNew:
+		return 0
+	case taskstore.VerifyModeSample:
+		return r.Percent
+	default:
+		return 101
+	}
+}
+
+// add registers a verification, or reports false when it is not worth running: the same one is already queued
+// or running, or (for an automatic check only) the same snapshot is already being checked at least as well.
+//
+// A snapshot is not checked twice in the line: a stronger check takes the place of a weaker automatic one that
+// is still waiting. And an automatic check still waiting for an older snapshot of a source is dropped when a
+// newer snapshot of that source is checked -- the older one is not what anybody wants confirmed any more.
 func (g *snapVerifyRegistry) add(r *runningVerify) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -95,6 +118,35 @@ func (g *snapVerifyRegistry) add(r *runningVerify) bool {
 
 	if _, ok := g.running[r.key()]; ok {
 		return false
+	}
+
+	var drop []*runningVerify
+
+	for _, e := range g.running {
+		if e.canceled {
+			continue
+		}
+
+		if e.SnapshotID == r.SnapshotID {
+			if r.automatic && e.strength() >= r.strength() {
+				return false
+			}
+
+			if e.automatic && e.State == "queued" && e.strength() < r.strength() {
+				drop = append(drop, e)
+			}
+
+			continue
+		}
+
+		if e.automatic && e.State == "queued" && e.Source == r.Source && e.Mode != taskstore.VerifyModeFull && e.SnapshotTime.Before(r.SnapshotTime) {
+			drop = append(drop, e)
+		}
+	}
+
+	for _, e := range drop {
+		e.canceled = true
+		close(e.cancel)
 	}
 
 	r.cancel = make(chan struct{})
@@ -165,9 +217,14 @@ func (s *Server) startSnapshotVerify(ctx context.Context, id string, rep repo.Re
 
 // startSnapshotVerifyWith is startSnapshotVerify that says whether the folder walk may use the listing cache.
 func (s *Server) startSnapshotVerifyWith(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64, cachedListings bool) bool {
+	return s.startVerify(ctx, id, rep, m, mode, percent, cachedListings, false)
+}
+
+// startVerify is startSnapshotVerifyWith that also says whether the server is queuing the check on its own.
+func (s *Server) startVerify(ctx context.Context, id string, rep repo.Repository, m *snapshot.Manifest, mode string, percent float64, cachedListings, automatic bool) bool {
 	rv := &runningVerify{
 		SnapshotID: string(m.ID), Source: m.Source.String(), Mode: mode, Percent: percent, State: "queued", StartedAt: clock.Now(),
-		SnapshotTime: m.StartTime.ToTime(), cachedListings: cachedListings,
+		SnapshotTime: m.StartTime.ToTime(), cachedListings: cachedListings, automatic: automatic,
 	}
 
 	reg := s.snapVerifsFor(id)
@@ -484,7 +541,32 @@ func (s *Server) verifyNewData(ctx context.Context, id string, rep repo.Reposito
 	// the manifest is shared with the notification code after this returns
 	cp := *m
 
-	s.startSnapshotVerifyWith(ctx, id, rep, &cp, mode, percent, cachedListings)
+	if !saved && mode == taskstore.VerifyModeNew && s.alreadyVerifiedNew(id, &cp) {
+		return
+	}
+
+	s.startVerify(ctx, id, rep, &cp, mode, percent, cachedListings, true)
+}
+
+// alreadyVerifiedNew reports whether the data snapshot m added was already read back without a problem. Reading
+// it again would find the same thing: it is the same snapshot, so it added the same data.
+func (s *Server) alreadyVerifiedNew(id string, m *snapshot.Manifest) bool {
+	if s.options.TaskHistory == nil {
+		return false
+	}
+
+	vs, err := s.options.TaskHistory.LatestVerifications([]string{string(m.ID)})
+	if err != nil {
+		return false
+	}
+
+	for _, v := range vs {
+		if v.RepoID == id && v.OK && v.InterruptedCount == 0 && (v.Mode == taskstore.VerifyModeNew || v.Mode == taskstore.VerifyModeFull) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // spotCheckBytes is how much of a snapshot's data the automatic spot check reads back per run.

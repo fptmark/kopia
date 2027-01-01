@@ -1492,7 +1492,7 @@ func (s *Server) runSnapshotTask(ctx context.Context, id string, src snapshot.So
 
 	// nothing changed, so nothing was saved (result.Manifest.ID is empty) -- a sample/full AfterSnapshotVerify
 	// still has real, existing data worth re-checking, so verify the previous (unchanged) snapshot instead;
-	// verifyNewData itself skips AfterSnapshotVerifyNew in that case, since there is nothing new to check.
+	// AfterSnapshotVerifyNew re-checks it only until its data has been read back once (see verifyNewData).
 	verifyManifest := &result.Manifest
 	if err == nil && !result.Saved && result.Previous != nil {
 		verifyManifest = result.Previous
